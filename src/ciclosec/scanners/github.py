@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import lzma
 import re
 import tempfile
 import zipfile
+import zlib
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
@@ -21,6 +25,14 @@ MAX_ARCHIVE_MEMBERS = 100_000
 MAX_API_RESPONSE_BYTES = 16 * 1024 * 1024
 MAX_ALERTS = 100_000
 GITHUB_SLUG = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+GITHUB_COMMIT_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
+
+
+@dataclass(frozen=True)
+class RepositoryCheckout:
+    root: Path
+    archive_sha256: str
+    resolved_commit: str
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -58,10 +70,56 @@ def _http_failure(
             )
         return f"{message}; {guidance}."
     if status == 404:
-        if operation == "archive request":
+        if operation in {"archive request", "commit lookup"}:
             return f"{message}; repository, ref, or access may not be found."
         return f"{message}; repository, alerts, or access may not be found."
     return message
+
+
+def _resolve_commit(owner: str, repository: str, ref: str, token: str) -> str:
+    _validate_repository(owner, repository, ref)
+    if not token:
+        raise ScannerExecutionError("GitHub read-only credential is not configured")
+    url = (
+        f"{GITHUB_API}/repos/{quote(owner, safe='')}/{quote(repository, safe='')}"
+        f"/commits/{quote(ref, safe='')}"
+    )
+    request = Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": GITHUB_API_VERSION,
+            "User-Agent": "CicloSec-repository-scan/0.1",
+        },
+    )
+    try:
+        opener = build_opener(_NoRedirect())
+        with opener.open(request, timeout=30) as response:
+            payload = response.read(MAX_API_RESPONSE_BYTES + 1)
+    except HTTPError as error:
+        status = error.code
+        headers = error.headers
+        rate_remaining = headers.get("X-RateLimit-Remaining") if headers else None
+        retry_after = headers.get("Retry-After") if headers else None
+        error.close()
+        raise ScannerExecutionError(
+            _http_failure(
+                "commit lookup", status, rate_remaining=rate_remaining, retry_after=retry_after
+            )
+        ) from None
+    except (TimeoutError, URLError, OSError):
+        raise ScannerExecutionError("GitHub commit lookup failed") from None
+    if len(payload) > MAX_API_RESPONSE_BYTES:
+        raise ScannerExecutionError("GitHub commit response exceeded the size limit")
+    try:
+        document = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ScannerExecutionError("GitHub returned invalid commit JSON") from None
+    sha = document.get("sha") if isinstance(document, dict) else None
+    if not isinstance(sha, str) or not GITHUB_COMMIT_SHA.fullmatch(sha):
+        raise ScannerExecutionError("GitHub returned an invalid commit SHA")
+    return sha.lower()
 
 
 def _request_archive_url(owner: str, repository: str, ref: str, token: str) -> str:
@@ -127,6 +185,17 @@ def _extract_archive(archive_path: Path, destination: Path) -> Path:
         member_names: set[str] = set()
         for member in members:
             name = member.filename
+            if member.flag_bits & 1:
+                raise ScannerExecutionError("GitHub repository archive contains an encrypted file")
+            if member.compress_type not in {
+                zipfile.ZIP_STORED,
+                zipfile.ZIP_DEFLATED,
+                zipfile.ZIP_BZIP2,
+                zipfile.ZIP_LZMA,
+            }:
+                raise ScannerExecutionError(
+                    "GitHub repository archive uses unsupported compression"
+                )
             if "\\" in name or "\x00" in name:
                 raise ScannerExecutionError("GitHub repository archive contains an invalid path")
             if name in member_names:
@@ -163,20 +232,25 @@ def _extract_archive(archive_path: Path, destination: Path) -> Path:
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(member) as source, target.open("wb") as output:
-                copied = 0
-                while chunk := source.read(64 * 1024):
-                    copied += len(chunk)
-                    extracted_size += len(chunk)
-                    if copied > member.file_size or extracted_size > MAX_ARCHIVE_EXPANDED_BYTES:
+            try:
+                with archive.open(member) as source, target.open("wb") as output:
+                    copied = 0
+                    while chunk := source.read(64 * 1024):
+                        copied += len(chunk)
+                        extracted_size += len(chunk)
+                        if copied > member.file_size or extracted_size > MAX_ARCHIVE_EXPANDED_BYTES:
+                            raise ScannerExecutionError(
+                                "GitHub repository archive exceeded its expanded size limit"
+                            )
+                        output.write(chunk)
+                    if copied != member.file_size:
                         raise ScannerExecutionError(
-                            "GitHub repository archive exceeded its expanded size limit"
+                            "GitHub repository archive contained a truncated file"
                         )
-                    output.write(chunk)
-                if copied != member.file_size:
-                    raise ScannerExecutionError(
-                        "GitHub repository archive contained a truncated file"
-                    )
+            except (zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError):
+                raise ScannerExecutionError(
+                    "GitHub repository archive contains invalid file data"
+                ) from None
         return extraction_root
 
 
@@ -186,11 +260,12 @@ def checkout_github_repository(
     ref: str,
     token: str,
     destination: Path,
-) -> Path:
+) -> RepositoryCheckout:
     """Download and safely extract an authorized GitHub repository snapshot."""
     destination.mkdir(parents=True, exist_ok=True)
-    location = _request_archive_url(owner, repository, ref, token)
-    archive_path: Path | None = None
+    resolved_commit = _resolve_commit(owner, repository, ref, token)
+    location = _request_archive_url(owner, repository, resolved_commit, token)
+    digest = hashlib.sha256()
     try:
         with tempfile.NamedTemporaryFile(
             prefix="ciclosec-",
@@ -215,7 +290,13 @@ def checkout_github_repository(
                             "GitHub repository archive exceeds the download limit"
                         )
                     archive_file.write(chunk)
-        return _extract_archive(archive_path, destination)
+                    digest.update(chunk)
+        source = destination / "source"
+        source.mkdir()
+        root = _extract_archive(archive_path, source)
+        return RepositoryCheckout(
+            root=root, archive_sha256=digest.hexdigest(), resolved_commit=resolved_commit
+        )
     except HTTPError as error:
         status = error.code
         error.close()
@@ -224,9 +305,6 @@ def checkout_github_repository(
         ) from None
     except (TimeoutError, URLError, OSError, ValueError):
         raise ScannerExecutionError("GitHub repository archive download failed") from None
-    finally:
-        if archive_path is not None:
-            archive_path.unlink(missing_ok=True)
 
 
 def _decode_api_json(payload: bytes) -> list[dict[str, object]]:

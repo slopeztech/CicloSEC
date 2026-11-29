@@ -123,6 +123,79 @@ listed here.
 The page does not manage accounts or languages. It never contains credentials
 or restarts services.
 
+### Configuration catalogue and precedence
+
+The Pydantic defaults are used for omitted YAML fields; each process loads its
+own YAML at startup. Validated database overrides take precedence for the
+connected settings below. `/settings/` shows their current effective values
+for the web process; it does not prove that another process uses the same
+YAML or version. `B` means boolean, `N` positive integer and `D` a positive
+duration such as `6h`. Default values below are schema defaults, not a claim
+about the current installation. Every UI change is superuser-only, confirmed
+and audited; none of these fields contains a credential value.
+
+| Editable key | Type; default | Consumer and application | Security or operational consequence |
+|---|---|---|---|
+| `scanning.execution.allow_on_demand` | B; false | Web/API on request | Allows manual scan requests. |
+| `scanning.execution.allow_repository_scanners_with_network` | B; false | Admission and worker checks before sensitive operations | Authorizes network-capable repository scanners; does not interrupt an operation already started. |
+| `scanning.execution.repository_scanner_use_local_databases` | B; false | Worker at scan preparation; local doctor | Uses configured local databases, but does not prohibit all network access. |
+| `scanning.execution.timeout_seconds` | N; 900, maximum 86400 | Worker at scan preparation | Limits scanner execution; already running processes retain their selected timeout. |
+| `scanning.execution.max_concurrent_scans` | N; 2, maximum 64 | Worker at claim | Limits concurrent scans, without stopping running scans. |
+| `scanning.execution.max_queued_scans` | N; 50 | UI/API and scheduler at reservation | Limits admission, not existing queued scans. |
+| `scanning.schedules.repositories` | D; 24h | Scheduler and coverage calculation | Interval applies only to authorized assets. |
+| `scanning.schedules.container_images` | D; 24h | Scheduler and coverage calculation | Interval applies only to authorized assets. |
+| `docker.enabled` | B; false | UI/API and worker checks | Permits the configured local-image scan path. |
+| `docker.allow_local_daemon` | B; false | UI/API and worker checks | Authorizes access to a privileged local daemon; does not stop started operations. |
+| `intelligence.stale_after` | D; 24h | Web, API and MCP freshness calculation | Changes classification, not provider execution. |
+| `notifications.enabled` | B; true | Worker after scan | Requires configured console channels; notification is best effort. |
+| `mcp.enabled` | B; false | MCP startup and UI display | Does not stop an already running MCP server. |
+| `mcp.allow_intelligence_sync` | B; false | MCP before each protected request | Also requires active staff credentials and confirmation; accepted jobs continue. |
+| `mcp.allow_finding_decisions` | B; false | MCP before each protected request | Also requires active staff credentials and confirmation. |
+| `intelligence.providers.<provider>.enabled` | B; absent provider disabled | Beat startup snapshot | Enables scheduling, not a global provider or manual-sync switch. |
+| `intelligence.providers.<provider>.refresh_interval` | D; provider-specific | Beat startup snapshot | Requires a manual Beat restart to take effect; does not enable an absent provider. |
+
+`<provider>` is `nvd`, `osv`, `github_advisories`, `cisa_kev` or `epss`.
+Default Beat intervals are respectively 6h, 6h, 6h, 1h and 24h when no
+interval is configured. Provider and asset intervals are validated against
+the representable scheduler range; a provider's next deadline must also be
+representable at validation time. Changing a setting does not cancel an
+already accepted request. Beat keeps its startup snapshot; other connected
+consumers read effective settings at their documented operation boundaries.
+A check immediately before an external effect is not atomic with that effect.
+The protected MCP write transactions lock and recheck their individual feature
+setting before locking the actor. A setting disabled before that lock prevents
+the write; a later disable does not undo a committed decision or reservation.
+
+Other recognized configuration is not editable on this page:
+
+| YAML key | Type / default | Consumer and effect |
+|---|---|---|
+| `application.environment` | local/test/production; local | Django startup, including debug mode; restart processes after changing YAML. |
+| `application.timezone` | string; Europe/Madrid | Django/Celery startup; restart processes after changing YAML. A legacy DB override is recognized but does not change Django's startup timezone. |
+| `database.url_env` | environment-variable name; `CICLOSEC_DATABASE_URL` | Django startup; its environment value is a secret URL, not a settings form value. |
+| `tasks.broker_url_env`, `tasks.result_backend_url_env` | environment-variable names; `CICLOSEC_REDIS_URL` | Celery startup; environment values may contain credentials. |
+| `scanning.execution.repository_scanner_osv_db_cache_directory`, `repository_scanner_trivy_cache_directory` | path or null; null | Worker local-database preparation and local doctor; YAML changes require restarting those processes. Paths may be sensitive. |
+| `github.token_env`, `github.allowed_credential_envs` | environment-variable name and list; default token name and empty list | UI/API validation and worker credential selection; restart affected processes after a coordinated YAML change. Names are metadata; values remain in the worker environment. |
+| `docker.images` | list of image references; empty | Admission and worker allowlist; YAML changes require process restart. References may be sensitive. |
+| `notifications.channels` | list; empty | Worker; only the configured `console` type exists. Restart worker after changing YAML. |
+| `mcp.transport` | `stdio` | The MCP server uses stdio; no remote transport is provided. |
+
+The schema also accepts `application.name`, `github.enabled`,
+`github.repositories`, `infrastructure.enabled`, `infrastructure.servers`,
+`scanning.schedules.intelligence_default`,
+`scanning.schedules.intelligence_full_reconciliation`, provider `priority`,
+and `mcp.allow_run_scan`; these do not currently implement their apparent
+operational capability. Some are accepted as legacy database override keys,
+but are not offered as functional UI controls. Configure repositories through
+the asset interface, not `github.repositories`. Do not infer a feature or a
+network restriction from one of these unused keys.
+
+The diagnostic command reports YAML loading separately from effective
+configuration validation. Its local scanner-database check uses the effective
+setting in the diagnostic process; unavailable or invalid configuration is an
+error or unknown, not a fallback to YAML. It cannot verify the settings or
+local scanner caches of other processes.
+
 ## Scan completion notifications
 
 The configured `console` channel logs a short summary when a claimed scan
@@ -152,6 +225,11 @@ exposure.
 Repository configuration is stored in the database, not bootstrapped from the
 `github.repositories` YAML example. The scanner uses `credential_env` on the
 repository record, or the environment variable named by `github.token_env`.
+An administrator must add any other permitted GitHub token variable names to
+`github.allowed_credential_envs` in the protected YAML configuration. Existing
+sources using other names are blocked until corrected or explicitly authorized.
+The web process and worker must use the same policy and be restarted in a
+coordinated maintenance window; running processes do not reload this setting.
 In Docker Compose, `.env` is injected only into the worker so the GitHub token
 is not exposed to the web, migration, or Beat containers.
 
@@ -222,7 +300,9 @@ does not attest to local database freshness or network isolation.
 Repository snapshots and Dependabot alerts are read from GitHub. Configure a
 fine-grained token locally through the environment variable named by
 `github.token_env` (default: `CICLOSEC_GITHUB_TOKEN`) or a repository's
-`credential_env`. Grant only **Contents: read** and **Dependabot alerts: read**
+`credential_env` authorized in `github.allowed_credential_envs`. Never authorize
+database, Django or other non-GitHub secrets as token variables. Grant only
+**Contents: read** and **Dependabot alerts: read**
 for the authorized repository. Never put the token in source control or send
 it in chat. GitHub snapshots are downloaded to temporary storage and removed
 after the scan. Dependabot requests reject redirects and pagination links

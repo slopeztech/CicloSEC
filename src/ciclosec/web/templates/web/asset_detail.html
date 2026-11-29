@@ -2,8 +2,12 @@
 {% block title %}{{ asset.name }} · Activos · CicloSec{% endblock %}
 {% block content %}
   <a class="back-link" href="{% url 'assets' %}">← Todos los activos</a>
-  {% url 'asset-edit' asset.pk as edit_url %}
-  {% include "web/partials/page_heading.html" with eyebrow="Detalle del activo" title=asset.name description="Configuración, inventario y actividad de este activo." action_url=edit_url action_label="Editar activo" only %}
+  {% if user.is_staff or user.is_superuser %}
+    {% url 'asset-edit' asset.pk as edit_url %}
+    {% include "web/partials/page_heading.html" with eyebrow="Detalle del activo" title=asset.name description="Configuración, inventario y actividad de este activo." action_url=edit_url action_label="Editar activo" only %}
+  {% else %}
+    {% include "web/partials/page_heading.html" with eyebrow="Detalle del activo" title=asset.name description="Configuración, inventario y actividad de este activo." only %}
+  {% endif %}
   <div class="detail-grid">
     <section class="panel">
       <h2>Información</h2>
@@ -26,14 +30,14 @@
       <div class="form-actions">
         <a class="button button--secondary" href="{% url 'sbom' %}?asset={{ asset.pk }}">Ver SBOM</a>
         <a class="button button--quiet" href="{% url 'findings' %}?asset_id={{ asset.pk }}">Ver hallazgos</a>
-        {% if can_scan %}
+        {% if user.is_staff or user.is_superuser %}{% if can_scan %}
           <form method="post" action="{% url 'request-scan' asset.pk %}">
             {% csrf_token %}<input type="hidden" name="asset" value="{{ asset.pk }}">
             <button class="button button--primary" type="submit">Solicitar escaneo</button>
           </form>
         {% else %}
           <span class="field-help">{% if not manual_scans_enabled %}Escaneos bajo demanda deshabilitados.{% elif not asset.enabled %}Activo deshabilitado.{% elif active_scan %}Ya hay un escaneo activo: <a href="{% url 'web-scan-detail' active_scan.pk %}">escaneo #{{ active_scan.pk }}</a>.{% elif not scanner_network_authorized %}Autorización de red para escáneres de repositorios deshabilitada en la configuración de esta interfaz.{% else %}La fuente no está configurada o autorizada para escaneo.{% endif %}</span>
-        {% endif %}
+        {% endif %}{% endif %}
       </div>
     </section>
     <section class="panel">
@@ -44,7 +48,7 @@
         <p class="field-help">{% if scan_schedule.reason == 'scan_failed_or_partial' %}Un escaneo fue fallido o parcial; revisa el historial.{% elif scan_schedule.reason == 'scan_cancelled' %}El último escaneo programado se canceló.{% elif scan_schedule.reason == 'repository_network_disabled' %}Autorización de red para escáneres de repositorios deshabilitada en el proceso de programación.{% elif scan_schedule.reason == 'source_changed' %}La fuente cambió y requiere nueva autorización.{% elif scan_schedule.reason == 'invalid_source' %}El activo o su fuente no están habilitados o configurados para escaneo.{% else %}La programación tiene un estado inconsistente y requiere revisión.{% endif %}</p>
       {% endif %}
       {% if scan_schedule.last_scan_id %}<p><a href="{% url 'web-scan-detail' scan_schedule.last_scan_id %}">Último escaneo programado #{{ scan_schedule.last_scan_id }}</a></p>{% endif %}
-      {% if user.is_staff %}
+      {% if user.is_staff or user.is_superuser %}
         {% if scan_schedule.status != 'enabled' and not scanner_network_authorized %}
           <p class="field-help">Autorización de red para escáneres de repositorios deshabilitada en la configuración de esta interfaz.</p>
         {% elif scan_schedule.status != 'enabled' and scan_schedule.source %}

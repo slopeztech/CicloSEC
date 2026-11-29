@@ -8,8 +8,8 @@ with vulnerability intelligence.
 
 - Follow the [implementation guide](IMPLEMENTATION.md) for local setup,
   registering repositories, running scans, and production-readiness gates.
-- Use the [roadmap](roadmap.md) for the gated path to complete local use and
-  production readiness.
+- Use `roadmap2.md` in the repository root for the gated path to complete
+  local use. Production requires a separate plan and approval.
 - Read the [architecture](ARCHITECTURE.md) for modules and data flow.
 - Use the [development guide](DEVELOPMENT.md) for project checks and technical
   behavior.

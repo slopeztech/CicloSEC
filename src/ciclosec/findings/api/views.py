@@ -4,14 +4,16 @@ from typing import Any
 
 from django.contrib.auth import get_user_model
 from django.db.models import Q
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import never_cache
 from rest_framework import status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
 from ciclosec.common.api_pagination import LimitOffsetListMixin
+from ciclosec.common.permissions import OperatorOrReadOnly
 from ciclosec.findings.api.serializers import FindingSerializer
 from ciclosec.findings.models import Finding, FindingDecision
 from ciclosec.findings.services import (
@@ -21,6 +23,7 @@ from ciclosec.findings.services import (
 )
 
 
+@method_decorator(never_cache, name="dispatch")
 class FindingViewSet(LimitOffsetListMixin, ReadOnlyModelViewSet[Finding]):
     """List and retrieve persisted scan findings."""
 
@@ -41,7 +44,7 @@ class FindingViewSet(LimitOffsetListMixin, ReadOnlyModelViewSet[Finding]):
         .all()
     )
     serializer_class = FindingSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [OperatorOrReadOnly]
 
     def filter_queryset(self, queryset: Any) -> Any:
         asset_id = self.request.query_params.get("asset")
@@ -67,11 +70,6 @@ class FindingViewSet(LimitOffsetListMixin, ReadOnlyModelViewSet[Finding]):
 
     @action(detail=True, methods=["post"], url_path="decision")
     def decision(self, request: Request, pk: int | None = None) -> Response:
-        if not request.user.is_staff:
-            return Response(
-                {"detail": "Only administrators can review findings."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
         human_status = request.data.get("status")
         reason = request.data.get("reason")
         assignee_id = request.data.get("assignee")

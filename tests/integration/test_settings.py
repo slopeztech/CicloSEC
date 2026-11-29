@@ -2,12 +2,13 @@
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 
 import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
-from django.db import close_old_connections, connection, connections
+from django.db import close_old_connections, connection, connections, transaction
 from django.test import Client
 from rest_framework.test import APIClient
 
@@ -46,6 +47,26 @@ def test_changes_persist_as_overrides_and_are_audited(admin):
     assert event.key == "scanning.execution.max_queued_scans"
     assert event.old_value == 50
     assert event.new_value == 10
+
+
+def test_configuration_audit_failure_rolls_back_change(admin, monkeypatch):
+    from django.db import DatabaseError
+
+    def fail(*args, **kwargs):
+        raise DatabaseError("sensitive-audit-detail")
+
+    monkeypatch.setattr(ConfigurationChange.objects, "bulk_create", fail)
+    with pytest.raises(DatabaseError):
+        update_configuration(
+            actor=admin,
+            changes={"scanning.execution.max_queued_scans": 10},
+            expected_revision=0,
+            confirm=True,
+            base=CicloSecConfig(),
+        )
+    state = ConfigurationState.objects.get(pk=1)
+    assert state.revision == 0 and state.overrides == {}
+    assert not ConfigurationChange.objects.exists()
 
 
 @pytest.mark.parametrize(
@@ -232,6 +253,58 @@ def test_mcp_permission_check_redacts_configuration_database_errors(monkeypatch,
     assert "sensitive database detail" not in str(error.value)
 
 
+def test_mcp_review_rechecks_disabled_setting_after_authentication(admin, monkeypatch):
+    from ciclosec.assets.models import Asset
+    from ciclosec.findings.models import Finding, FindingDecisionEvent
+    from ciclosec.mcp import server
+    from ciclosec.scans.models import ScanRun
+
+    base = CicloSecConfig()
+    base.mcp.allow_finding_decisions = True
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", base)
+    asset = Asset.objects.create(name="fixture", kind=Asset.Kind.REPOSITORY)
+    scan = ScanRun.objects.create(asset=asset, scanner_name="fixture")
+    finding = Finding.objects.create(
+        scan_run=scan,
+        asset=asset,
+        source=Finding.Source.TRIVY,
+        kind=Finding.Kind.SECRET,
+        fingerprint="a" * 64,
+    )
+
+    def authorize():
+        ConfigurationState.objects.filter(pk=1).update(
+            revision=1, overrides={"mcp.allow_finding_decisions": False}
+        )
+        return admin
+
+    monkeypatch.setattr(server, "_finding_decision_operator", authorize)
+    with pytest.raises(PermissionError):
+        server.review_finding(finding_id=finding.pk, status="closed", reason="Review", confirm=True)
+    assert not FindingDecisionEvent.objects.exists()
+
+
+@pytest.mark.parametrize("failure", ["missing", "invalid"])
+def test_mcp_review_fails_closed_if_configuration_disappears_after_authentication(
+    admin, monkeypatch, failure
+):
+    from ciclosec.mcp import server
+
+    def authorize():
+        if failure == "missing":
+            ConfigurationState.objects.filter(pk=1).delete()
+        else:
+            ConfigurationState.objects.filter(pk=1).update(
+                overrides={"database.url_env": "secret-sentinel"}
+            )
+        return admin
+
+    monkeypatch.setattr(server, "_finding_decision_operator", authorize)
+    with pytest.raises(RuntimeError, match="could not be recorded") as error:
+        server.review_finding(finding_id=1, status="closed", reason="Review", confirm=True)
+    assert "secret-sentinel" not in str(error.value)
+
+
 def test_persisted_freshness_threshold_is_used(admin, monkeypatch):
     from datetime import timedelta
 
@@ -268,6 +341,12 @@ def test_settings_page_is_restricted_to_superusers(admin):
     assert response.status_code == 200
     assert "Desconocido" in response.content.decode()
     assert "intelligence.providers.nvd.enabled" in response.content.decode()
+    options = {item["key"]: item["form"] for item in response.context["options"]}
+    assert "no detiene un proceso ya iniciado" in options["mcp.enabled"]["value"].help_text
+    assert (
+        "antes de nuevas operaciones"
+        in options["scanning.execution.allow_repository_scanners_with_network"]["value"].help_text
+    )
 
 
 def test_provider_forms_show_defaults_and_warn_about_manual_sync(admin, monkeypatch):
@@ -326,7 +405,8 @@ def test_provider_schedule_changes_apply_only_to_the_next_beat_snapshot(admin, m
     ]
 
 
-def test_provider_interval_that_beat_cannot_represent_is_rejected(admin, monkeypatch):
+@pytest.mark.parametrize("value", ["9999999999999999999d", "999999999d"])
+def test_provider_interval_that_beat_cannot_represent_is_rejected(admin, monkeypatch, value):
     monkeypatch.setattr(settings, "CICLOSEC_CONFIG", CicloSecConfig())
     client = Client()
     client.force_login(admin)
@@ -337,12 +417,26 @@ def test_provider_interval_that_beat_cannot_represent_is_rejected(admin, monkeyp
         {
             "option": key,
             f"{prefix}-revision": "0",
-            f"{prefix}-value": "9999999999999999999d",
+            f"{prefix}-value": value,
             f"{prefix}-confirm": "on",
         },
     )
     assert response.status_code == 400
     assert not ConfigurationChange.objects.exists()
+
+
+@pytest.mark.parametrize("kind", ["repositories", "container_images"])
+def test_scan_interval_that_timedelta_cannot_represent_is_rejected(admin, kind):
+    with pytest.raises(ConfigurationError, match="scanning.schedules"):
+        update_configuration(
+            actor=admin,
+            changes={f"scanning.schedules.{kind}": "9999999999999999999d"},
+            expected_revision=0,
+            confirm=True,
+            base=CicloSecConfig(),
+        )
+    assert not ConfigurationChange.objects.exists()
+    assert ConfigurationState.objects.get(pk=1).revision == 0
 
 
 def test_settings_page_shows_beat_observations_without_claiming_unseen_instances(admin):
@@ -483,3 +577,182 @@ def test_concurrent_updates_reject_stale_revisions():
     assert sorted(results) == ["conflict", "saved"]
     assert ConfigurationChange.objects.count() == 1
     assert ConfigurationState.objects.get(pk=1).revision == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("first", ["revocation", "configuration"])
+def test_configuration_and_superuser_revocation_serialize(first, monkeypatch):
+    if connection.vendor != "postgresql":
+        pytest.skip("PostgreSQL row locking is required")
+    actor = get_user_model().objects.create_superuser(username="role-race", password="test")
+    locked, attempted, release = threading.Event(), threading.Event(), threading.Event()
+    create_events = ConfigurationChange.objects.bulk_create
+
+    def hold_configuration(*args, **kwargs):
+        events = create_events(*args, **kwargs)
+        locked.set()
+        assert release.wait(15)
+        return events
+
+    if first == "configuration":
+        monkeypatch.setattr(ConfigurationChange.objects, "bulk_create", hold_configuration)
+
+    def save():
+        close_old_connections()
+        try:
+
+            def observe(execute, sql, params, many, context):
+                if first == "revocation" and "FOR UPDATE" in sql and "auth_user" in sql:
+                    attempted.set()
+                return execute(sql, params, many, context)
+
+            with connection.execute_wrapper(observe):
+                try:
+                    update_configuration(
+                        actor=actor,
+                        changes={"scanning.execution.max_queued_scans": 10},
+                        expected_revision=0,
+                        confirm=True,
+                        base=CicloSecConfig(),
+                    )
+                except PermissionDenied:
+                    return "denied"
+                return "saved"
+        finally:
+            connection.close()
+
+    def revoke():
+        close_old_connections()
+        try:
+            if first == "revocation":
+                with transaction.atomic():
+                    user = get_user_model().objects.select_for_update().get(pk=actor.pk)
+                    user.is_superuser = False
+                    user.save(update_fields=["is_superuser"])
+                    locked.set()
+                    assert release.wait(15)
+            else:
+
+                def observe(execute, sql, params, many, context):
+                    if 'UPDATE "auth_user"' in sql:
+                        attempted.set()
+                    return execute(sql, params, many, context)
+
+                with connection.execute_wrapper(observe):
+                    get_user_model().objects.filter(pk=actor.pk).update(is_superuser=False)
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        initial = pool.submit(revoke if first == "revocation" else save)
+        try:
+            assert locked.wait(15)
+            concurrent = pool.submit(save if first == "revocation" else revoke)
+            assert attempted.wait(15)
+            assert not concurrent.done()
+        finally:
+            release.set()
+        initial_result = initial.result(timeout=15)
+        concurrent_result = concurrent.result(timeout=15)
+    result = concurrent_result if first == "revocation" else initial_result
+    assert result == ("denied" if first == "revocation" else "saved")
+    assert ConfigurationChange.objects.count() == int(first == "configuration")
+    assert ConfigurationState.objects.get(pk=1).revision == int(first == "configuration")
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("first", ["disable", "review"])
+def test_mcp_review_and_setting_revocation_serialize(first, monkeypatch):
+    if connection.vendor != "postgresql":
+        pytest.skip("PostgreSQL row locking is required")
+    from ciclosec.findings.models import Finding, FindingDecisionEvent
+    from ciclosec.mcp import server
+    from ciclosec.scans.models import ScanRun
+
+    base = CicloSecConfig()
+    base.mcp.allow_finding_decisions = True
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", base)
+    admin = get_user_model().objects.create_superuser(username="config-admin", password="test")
+    actor = get_user_model().objects.create_user(username="mcp-reviewer", is_staff=True)
+    asset = Asset.objects.create(name="fixture", kind=Asset.Kind.REPOSITORY)
+    scan = ScanRun.objects.create(asset=asset, scanner_name="fixture")
+    finding = Finding.objects.create(
+        scan_run=scan,
+        asset=asset,
+        source=Finding.Source.TRIVY,
+        kind=Finding.Kind.SECRET,
+        fingerprint="b" * 64,
+    )
+    monkeypatch.setattr(server, "_finding_decision_operator", lambda: actor)
+    locked, attempted, release = threading.Event(), threading.Event(), threading.Event()
+
+    def hold(original):
+        def inner(*args, **kwargs):
+            result = original(*args, **kwargs)
+            locked.set()
+            assert release.wait(15)
+            return result
+
+        return inner
+
+    if first == "disable":
+        monkeypatch.setattr(
+            ConfigurationChange.objects,
+            "bulk_create",
+            hold(ConfigurationChange.objects.bulk_create),
+        )
+    else:
+        monkeypatch.setattr(
+            FindingDecisionEvent.objects, "create", hold(FindingDecisionEvent.objects.create)
+        )
+
+    def observe(execute, sql, params, many, context):
+        if "FOR UPDATE" in sql and "common_configurationstate" in sql:
+            attempted.set()
+        return execute(sql, params, many, context)
+
+    def disable():
+        close_old_connections()
+        try:
+            wrapper = connection.execute_wrapper(observe) if first == "review" else nullcontext()
+            with wrapper:
+                update_configuration(
+                    actor=admin,
+                    changes={"mcp.allow_finding_decisions": False},
+                    expected_revision=0,
+                    confirm=True,
+                    base=base,
+                )
+        finally:
+            connection.close()
+
+    def review():
+        close_old_connections()
+        try:
+            wrapper = connection.execute_wrapper(observe) if first == "disable" else nullcontext()
+            with wrapper:
+                try:
+                    server.review_finding(
+                        finding_id=finding.pk, status="closed", reason="Review", confirm=True
+                    )
+                except PermissionError:
+                    return "denied"
+                return "saved"
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        initial = pool.submit(disable if first == "disable" else review)
+        try:
+            assert locked.wait(15)
+            concurrent = pool.submit(review if first == "disable" else disable)
+            assert attempted.wait(15)
+            assert not concurrent.done()
+        finally:
+            release.set()
+        initial_result = initial.result(timeout=15)
+        concurrent_result = concurrent.result(timeout=15)
+    result = concurrent_result if first == "disable" else initial_result
+    assert result == ("denied" if first == "disable" else "saved")
+    assert FindingDecisionEvent.objects.filter(finding=finding).count() == int(first == "review")
+    assert not effective_config(base).mcp.allow_finding_decisions

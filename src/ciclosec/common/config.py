@@ -20,6 +20,10 @@ class ConfigurationError(ValueError):
     """Raised when CicloSec configuration is missing or invalid."""
 
 
+class GitHubCredentialNotAuthorized(ConfigurationError):
+    """A repository requested an environment variable outside the local allowlist."""
+
+
 class StrictModel(BaseModel):
     """Base model that rejects unknown configuration keys and coercion."""
 
@@ -73,7 +77,14 @@ class GitHubRepositoryConfig(StrictModel):
 class GitHubConfig(StrictModel):
     enabled: bool = True
     token_env: EnvironmentName = "CICLOSEC_GITHUB_TOKEN"
+    allowed_credential_envs: list[EnvironmentName] = Field(default_factory=list)
     repositories: list[GitHubRepositoryConfig] = Field(default_factory=list)
+
+    def credential_name(self, requested: str) -> str:
+        name = requested or self.token_env
+        if name != self.token_env and name not in self.allowed_credential_envs:
+            raise GitHubCredentialNotAuthorized("GitHub credential variable is not authorized")
+        return name
 
 
 class DockerImageConfig(StrictModel):

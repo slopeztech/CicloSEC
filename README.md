@@ -17,9 +17,9 @@ finding risk, a bounded dashboard, and MCP query tools.
 - The dashboard/API phase is in progress.
 - Persistent settings are partial; the reader/operator/administrator permission
   matrix and full English/Spanish localization are not implemented yet.
-- Authenticated users currently have broader write access than the planned
-  reader role. Do not grant accounts to users who are not trusted to operate
-  the local installation.
+- Initial role restrictions cover asset and scan operations, but other access
+  paths remain unverified. Only grant accounts to trusted local users until
+  the complete permission matrix is validated.
 - Production deployment is **not ready**: the Compose application profile is
   for local development only, and production Django/web settings are incomplete.
 
@@ -46,8 +46,8 @@ never overwrite an existing `.env` or `config/ciclosec.yaml`.
 
 Use the [implementation guide](docs/IMPLEMENTATION.md) for repository
 registration, scan workflow, and production-readiness details.
-Follow the [roadmap](docs/roadmap.md) for verified steps toward complete local
-use and production readiness.
+Follow the [local roadmap](roadmap2.md) for the steps toward complete local
+use; production requires a separate plan and approval.
 The [development guide](docs/DEVELOPMENT.md) covers architecture-specific
 details and quality checks.
 
@@ -59,7 +59,6 @@ powerful access to the host daemon; use it only in a trusted local environment.
 ## Documentation
 
 - [Implementation and testing guide](docs/IMPLEMENTATION.md)
-- [Roadmap: local use and production readiness](docs/roadmap.md)
 - [Detailed local execution roadmap](roadmap2.md)
 - [Development and operations](docs/DEVELOPMENT.md)
 - [Local API](docs/API.md)

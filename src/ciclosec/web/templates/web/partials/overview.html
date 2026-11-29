@@ -9,7 +9,7 @@
     <div class="hero-actions">
       <a class="button button--primary" href="#assets">
         <span aria-hidden="true">+</span>
-        {% if manual_scans_enabled %}Escanear un activo{% else %}Ver activos{% endif %}
+        {% if manual_scans_enabled and user.is_staff or manual_scans_enabled and user.is_superuser %}Escanear un activo{% else %}Ver activos{% endif %}
       </a>
       <a class="button button--secondary" href="{% url 'api-dashboard' %}">
         <svg class="icon" aria-hidden="true"><use href="#icon-code"></use></svg>

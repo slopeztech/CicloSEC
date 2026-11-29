@@ -13,12 +13,27 @@
       {% if scan.metadata.repository_source %}
         <div><dt>Repositorio analizado</dt><dd>{{ scan.metadata.repository_source.owner }}/{{ scan.metadata.repository_source.repository }}@{{ scan.metadata.repository_source.ref }}</dd></div>
       {% endif %}
+      {% if scan.metadata.repository_resolved_commit %}
+        <div><dt>Commit informado por GitHub</dt><dd>{{ scan.metadata.repository_resolved_commit }}</dd></div>
+      {% endif %}
+      {% if scan.metadata.repository_archive_sha256 %}
+        <div><dt>SHA-256 del archivo descargado</dt><dd>{{ scan.metadata.repository_archive_sha256 }}</dd></div>
+      {% endif %}
       <div><dt>Solicitado</dt><dd>{{ scan.created_at|date:"DATETIME_FORMAT" }}</dd></div>
       <div><dt>Inicio</dt><dd>{{ scan.started_at|date:"DATETIME_FORMAT"|default:"—" }}</dd></div>
       <div><dt>Finalizado</dt><dd>{{ scan.finished_at|date:"DATETIME_FORMAT"|default:"—" }}</dd></div>
       <div><dt>Alertas</dt><dd>{{ scan.warnings|length }}{% if scan.error_summary %} · La ejecución registró un error{% endif %}</dd></div>
       <div><dt>Hallazgos</dt><dd>{{ scan.findings.count }}</dd></div>
     </dl>
+    {% if scan.metadata.repository_archive_sha256 %}
+      <p class="field-help">La huella identifica el archivo descargado, no un commit verificado ni necesariamente el contenido final analizado.</p>
+    {% endif %}
+    {% if scan.metadata.repository_resolved_commit %}
+      <p class="field-help">El ZIP se solicitó a GitHub por este commit; su contenido no se verificó criptográficamente contra él.</p>
+    {% endif %}
+    {% if scan.metadata.temporary_directory_retained %}
+      <p class="field-help">El directorio temporal {{ scan.metadata.temporary_directory_name }} se conservó para revisión. No lo elimines sin comprobar que ningún proceso o servicio lo usa.</p>
+    {% endif %}
     {% if scan.metadata.source_results %}
       <h3>Fuentes de resultados</h3>
       <ul class="field-help">
@@ -47,14 +62,14 @@
     {% if scan.status == 'cancelled' and scan.metadata.cancelled_by_user_id %}
       <p class="field-help">El escaneo se canceló antes de iniciarse. Los mensajes pendientes se descartarán cuando los reciban los workers actualizados.</p>
     {% endif %}
-    {% if scan.status == 'queued' and not scan.started_at %}
+    {% if user.is_staff or user.is_superuser %}{% if scan.status == 'queued' and not scan.started_at %}
       <form method="post" action="{% url 'cancel-queued-scan' scan.pk %}">
         {% csrf_token %}
         <p class="field-help">Solo se puede cancelar antes de que el worker inicie el escaneo. No se elimina el mensaje de la cola ni se vuelve a iniciar automáticamente.</p>
         <label><input type="checkbox" name="confirm" value="true" required> Confirmo que deseo cancelar este escaneo en cola.</label>
         <button class="button button--secondary" type="submit">Cancelar escaneo en cola</button>
       </form>
-    {% endif %}
+    {% endif %}{% endif %}
     {% if scan.status == 'partial' or scan.status == 'failed' %}
       <p class="field-help">La ejecución no tiene cobertura completa.</p>
       <ul class="field-help">

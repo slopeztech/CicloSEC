@@ -13,6 +13,9 @@ from django.db import DatabaseError, connection
 from django.db.migrations.executor import MigrationExecutor
 from kombu.exceptions import OperationalError
 
+from ciclosec.common.config import ConfigurationError
+from ciclosec.common.models import ConfigurationState
+from ciclosec.common.settings_service import get_effective_config
 from ciclosec.project.celery import app
 from ciclosec.scanners.adapters import inspect_local_scanner_databases, scanner_version
 from ciclosec.scanners.process import ScannerExecutionError
@@ -120,7 +123,7 @@ class Command(BaseCommand):
                 }
             )
 
-        add("configuration", True, "Configuración cargada.", "")
+        add("configuration", True, "Configuración YAML base cargada en este proceso.", "")
         try:
             available_mib = shutil.disk_usage(Path.cwd()).free // (1024 * 1024)
             add(
@@ -143,10 +146,27 @@ class Command(BaseCommand):
             "Base de datos no disponible o credenciales inválidas; revisa servicio y "
             "configuración.",
         )
+        effective = None
         if database_ok:
             try:
+                effective = get_effective_config()
+            except (DatabaseError, ConfigurationError, ConfigurationState.DoesNotExist):
+                add(
+                    "effective_configuration",
+                    False,
+                    "",
+                    "No se puede validar la configuración efectiva de este proceso.",
+                )
+            else:
+                add(
+                    "effective_configuration",
+                    True,
+                    "Configuración efectiva de este proceso validada.",
+                    "",
+                )
+            try:
                 queue = get_scan_queue_status()
-            except DatabaseError:
+            except (DatabaseError, ConfigurationError, ConfigurationState.DoesNotExist):
                 add(
                     "scan_queue",
                     False,
@@ -202,6 +222,13 @@ class Command(BaseCommand):
                 "Migraciones pendientes o no verificables; revisa manage.py migrate --plan.",
             )
         else:
+            checks.append(
+                {
+                    "name": "effective_configuration",
+                    "status": "unknown",
+                    "detail": "Base de datos no disponible.",
+                }
+            )
             checks.append(
                 {
                     "name": "migrations",
@@ -272,8 +299,16 @@ class Command(BaseCommand):
             else:
                 add(executable, True, version, "")
 
-        execution = settings.CICLOSEC_CONFIG.scanning.execution
-        if execution.repository_scanner_use_local_databases:
+        if effective is None:
+            checks.append(
+                {
+                    "name": "local_scanner_databases",
+                    "status": "unknown",
+                    "detail": "Configuración efectiva no disponible.",
+                }
+            )
+        elif effective.scanning.execution.repository_scanner_use_local_databases:
+            execution = effective.scanning.execution
             local_status = inspect_local_scanner_databases(
                 osv_cache_directory=execution.repository_scanner_osv_db_cache_directory,
                 trivy_cache_directory=execution.repository_scanner_trivy_cache_directory,

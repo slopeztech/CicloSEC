@@ -166,6 +166,7 @@ def test_offline_recovery_serializes_competing_operators() -> None:
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("configuration_state")
 def test_recovered_scan_delivery_is_ignored_after_worker_restart() -> None:
     from celery import Celery
     from celery.contrib.testing.worker import start_worker

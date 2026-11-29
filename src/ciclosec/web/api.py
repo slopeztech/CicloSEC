@@ -5,11 +5,11 @@ from typing import Any
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from rest_framework import serializers
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ciclosec.common.permissions import ActiveAuthenticated
 from ciclosec.findings.models import Finding
 from ciclosec.web.services import get_dashboard_summary
 
@@ -31,7 +31,7 @@ class DashboardQuerySerializer(serializers.Serializer[dict[str, Any]]):
 class DashboardSummaryView(APIView):
     """Return bounded dashboard data to authenticated users only."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ActiveAuthenticated]
 
     def get(self, request: Request) -> Response:
         query = DashboardQuerySerializer(data=request.query_params)

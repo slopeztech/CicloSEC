@@ -1,18 +1,25 @@
 """Authenticated REST viewsets for registered assets."""
 
-from collections.abc import Mapping
-from typing import Any
+from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any, Literal, TypeVar
+
+from django.contrib.admin.models import DELETION, LogEntry
+from django.contrib.auth import get_user_model
+from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
+from django.db.models import Model
+from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.serializers import BaseSerializer
 from rest_framework.viewsets import ModelViewSet
 
 from ciclosec.assets.api.serializers import (
@@ -22,7 +29,9 @@ from ciclosec.assets.api.serializers import (
     SBOMComponentsQuerySerializer,
 )
 from ciclosec.assets.models import Asset, ContainerImage, Repository
+from ciclosec.assets.services import ASSET_DELETION_AUDIT_MESSAGE, record_asset_write
 from ciclosec.common.api_pagination import LimitOffsetListMixin
+from ciclosec.common.permissions import OperatorOrReadOnlySuperuserDelete, lock_active_operator
 from ciclosec.inventory.services import list_asset_components
 from ciclosec.scans.models import ScanRun, ScanSchedule
 from ciclosec.scans.scheduling import (
@@ -37,15 +46,70 @@ from ciclosec.scans.services import (
     RepositoryScannerNetworkNotAuthorized,
     ScanQueueFullError,
     create_scan_for_locked_asset,
+    record_schedule_change,
 )
 
+_Model = TypeVar("_Model", bound=Model)
 
-class AssetViewSet(LimitOffsetListMixin, ModelViewSet[Asset]):
+
+@method_decorator(never_cache, name="dispatch")
+class ConfirmedDeletionViewSet(ModelViewSet[_Model]):
+    """Revalidate writes and require confirmation with audit for deletion."""
+
+    def perform_create(self, serializer: BaseSerializer[_Model]) -> None:
+        with transaction.atomic():
+            lock_active_operator(self.request.user)
+            obj = serializer.save()
+            record_asset_write(actor_id=self.request.user.pk, obj=obj, created=True, channel="API")
+
+    def perform_update(self, serializer: BaseSerializer[_Model]) -> None:
+        with transaction.atomic():
+            lock_active_operator(self.request.user)
+            obj = serializer.save()
+            record_asset_write(actor_id=self.request.user.pk, obj=obj, created=False, channel="API")
+
+    def destroy(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        if not isinstance(request.data, Mapping) or request.data.get("confirm") is not True:
+            return Response({"detail": "Explicit confirmation is required."}, status=400)
+        actor_id = request.user.pk
+        if actor_id is None:
+            raise PermissionDenied("An active superuser is required.")
+        try:
+            with transaction.atomic():
+                authorized = (
+                    get_user_model()
+                    .objects.select_for_update()
+                    .filter(pk=actor_id, is_active=True, is_superuser=True)
+                    .exists()
+                )
+                if not authorized:
+                    raise PermissionDenied("An active superuser is required.")
+                obj = self.get_object()
+                object_id = str(obj.pk)
+                object_label = obj._meta.label
+                content_type = ContentType.objects.get_for_model(obj)
+                self.perform_destroy(obj)
+                LogEntry.objects.create(
+                    user_id=actor_id,
+                    content_type=content_type,
+                    object_id=object_id,
+                    object_repr=f"{object_label} #{object_id}",
+                    action_flag=DELETION,
+                    change_message=ASSET_DELETION_AUDIT_MESSAGE,
+                )
+        except ProtectedError:
+            return Response(
+                {"detail": "This resource is referenced and cannot be deleted."}, status=409
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AssetViewSet(LimitOffsetListMixin, ConfirmedDeletionViewSet[Asset]):
     """List and manage registered assets."""
 
     queryset = Asset.objects.all()
     serializer_class = AssetSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [OperatorOrReadOnlySuperuserDelete]
 
     def filter_queryset(self, queryset: Any) -> Any:
         kind = self.request.query_params.get("kind")
@@ -63,11 +127,17 @@ class AssetViewSet(LimitOffsetListMixin, ModelViewSet[Asset]):
 
     @action(detail=True, methods=["get", "post"], url_path="scan-schedule")
     @method_decorator(never_cache)
-    def scan_schedule(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+    def scan_schedule(
+        self,
+        request: Request,
+        *args: Any,
+        audit_channel: Literal["API", "dashboard"] = "API",
+        **kwargs: Any,
+    ) -> Response:
         asset = self.get_object()
         if request.method == "GET":
             return Response(describe_schedule(asset))
-        if not request.user.is_staff:
+        if not (request.user.is_staff or request.user.is_superuser):
             raise PermissionDenied("Only administrators can change scan schedules.")
         data = request.data if isinstance(request.data, Mapping) else {}
         enabled = data.get("enabled")
@@ -81,12 +151,19 @@ class AssetViewSet(LimitOffsetListMixin, ModelViewSet[Asset]):
             return Response({"detail": "Review the source before authorizing it."}, status=400)
         dispatch_failed = False
         with transaction.atomic():
+            lock_active_operator(request.user)
             asset = Asset.objects.select_for_update().get(pk=asset.pk)
             schedule = ScanSchedule.objects.select_for_update().filter(asset=asset).first()
             if not enabled:
-                if schedule is not None:
+                if schedule is not None and schedule.enabled:
                     schedule.enabled = False
                     schedule.save(update_fields=["enabled"])
+                    record_schedule_change(
+                        asset=asset,
+                        actor_id=request.user.pk,
+                        operation="disable",
+                        channel=audit_channel,
+                    )
                 return Response({"status": "disabled"})
             source = source_snapshot(asset)
             if expected_source != source_fingerprint(source):
@@ -126,6 +203,12 @@ class AssetViewSet(LimitOffsetListMixin, ModelViewSet[Asset]):
             schedule.paused_reason = ""
             schedule.source_snapshot = source
             schedule.save()
+            record_schedule_change(
+                asset=asset,
+                actor_id=request.user.pk,
+                operation="enable",
+                channel=audit_channel,
+            )
 
             def dispatch() -> None:
                 nonlocal dispatch_failed
@@ -158,12 +241,12 @@ class AssetViewSet(LimitOffsetListMixin, ModelViewSet[Asset]):
         )
 
 
-class RepositoryViewSet(LimitOffsetListMixin, ModelViewSet[Repository]):
+class RepositoryViewSet(LimitOffsetListMixin, ConfirmedDeletionViewSet[Repository]):
     """List and manage configured GitHub repositories."""
 
     queryset = Repository.objects.select_related("asset").all()
     serializer_class = RepositorySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [OperatorOrReadOnlySuperuserDelete]
 
     def filter_queryset(self, queryset: Any) -> Any:
         search = self.request.query_params.get("search")
@@ -176,12 +259,12 @@ class RepositoryViewSet(LimitOffsetListMixin, ModelViewSet[Repository]):
         return queryset.order_by("owner", "repository_name", "id")
 
 
-class ContainerImageViewSet(LimitOffsetListMixin, ModelViewSet[ContainerImage]):
+class ContainerImageViewSet(LimitOffsetListMixin, ConfirmedDeletionViewSet[ContainerImage]):
     """List and manage configured container image references."""
 
     queryset = ContainerImage.objects.select_related("asset").all()
     serializer_class = ContainerImageSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [OperatorOrReadOnlySuperuserDelete]
 
     def filter_queryset(self, queryset: Any) -> Any:
         search = self.request.query_params.get("search")

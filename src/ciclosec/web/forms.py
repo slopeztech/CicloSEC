@@ -1,11 +1,13 @@
 """Forms for managing assets and filtering the local interface."""
 
 from django import forms
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.http import QueryDict
 
 from ciclosec.assets.models import Asset, ContainerImage, Repository
+from ciclosec.common.config import GitHubCredentialNotAuthorized
 from ciclosec.findings.models import Finding, FindingDecision
 from ciclosec.scanners.adapters import validate_local_image_reference
 from ciclosec.scanners.github import _validate_repository
@@ -56,6 +58,41 @@ PROVIDER_SCHEDULE_OPTIONS = {
 }
 SETTINGS_OPTIONS.update(PROVIDER_SCHEDULE_OPTIONS)
 
+SETTINGS_HELP = {
+    "scanning.execution.allow_on_demand": "Web y API lo comprueban al solicitar un escaneo.",
+    "scanning.execution.allow_repository_scanners_with_network": (
+        "Web, API y workers comprueban esta autorización antes de nuevas operaciones; "
+        "no detiene operaciones ya iniciadas."
+    ),
+    "scanning.execution.repository_scanner_use_local_databases": (
+        "El worker lo consulta al preparar un escaneo; no elimina toda comunicación de red."
+    ),
+    "scanning.execution.timeout_seconds": "El worker lo consulta al preparar un escaneo.",
+    "scanning.execution.max_concurrent_scans": "Los workers lo consultan al reclamar un escaneo.",
+    "scanning.execution.max_queued_scans": (
+        "Web, API y programaciones lo consultan al reservar un escaneo."
+    ),
+    "scanning.schedules.repositories": (
+        "El worker lo consulta al programar repositorios; también afecta a la cobertura."
+    ),
+    "scanning.schedules.container_images": (
+        "El worker lo consulta al programar imágenes; también afecta a la cobertura."
+    ),
+    "docker.enabled": "Web, API y workers lo comprueban para escaneos de imágenes locales.",
+    "docker.allow_local_daemon": (
+        "Web, API y workers comprueban la autorización; no detiene operaciones ya iniciadas."
+    ),
+    "intelligence.stale_after": "Se consulta al calcular la antigüedad de inteligencia.",
+    "notifications.enabled": "El worker lo consulta al finalizar; requiere un canal configurado.",
+    "mcp.enabled": (
+        "Se comprueba al arrancar MCP; deshabilitarlo no detiene un proceso ya iniciado."
+    ),
+    "mcp.allow_intelligence_sync": (
+        "MCP lo comprueba al autenticar y al reservar; no cancela trabajos aceptados."
+    ),
+    "mcp.allow_finding_decisions": "MCP lo comprueba al autenticar y al guardar una decisión.",
+}
+
 
 class ConfigurationOptionForm(forms.Form):
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
@@ -83,6 +120,14 @@ class ConfigurationOptionForm(forms.Form):
                 max_length=20,
                 help_text="Duración positiva, por ejemplo 6h o 7d.",
             )
+        if key in PROVIDER_SCHEDULE_OPTIONS:
+            help_text = (
+                "Solo modifica la programación al próximo arranque de Beat; "
+                "no bloquea la sincronización manual ni cancela trabajos."
+            )
+        else:
+            help_text = SETTINGS_HELP[key]
+        field.help_text = f"{field.help_text} {help_text}".strip()
         self.fields["value"] = field
         self.fields["revision"].initial = revision
         self.fields["value"].initial = value
@@ -117,6 +162,16 @@ class RepositoryForm(forms.ModelForm):  # type: ignore[type-arg]
                 "Déjalo vacío para usar la configuración predeterminada."
             ),
         }
+
+    def clean_credential_env(self) -> str:
+        value: str = self.cleaned_data["credential_env"]
+        try:
+            settings.CICLOSEC_CONFIG.github.credential_name(value)
+        except GitHubCredentialNotAuthorized:
+            raise ValidationError(
+                "La variable de credencial no está autorizada en la configuración local."
+            ) from None
+        return value
 
     def clean(self) -> dict[str, object]:
         super().clean()

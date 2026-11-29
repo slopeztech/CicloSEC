@@ -2,7 +2,7 @@
 {% block title %}Inteligencia · CicloSec{% endblock %}
 {% block content %}
   {% include "web/partials/page_heading.html" with eyebrow="Fuentes externas" title="Inteligencia" description="Supervisa la frescura y las últimas sincronizaciones de los proveedores." only %}
-  {% if user.is_staff %}
+  {% if can_sync %}
     <section class="panel">
       <h2>Actualizar proveedores</h2>
       <p class="field-help">La actualización consulta fuentes externas y puede tardar. Enviar una solicitud no confirma que haya terminado.</p>

@@ -12,6 +12,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import DatabaseError
 
+from ciclosec.common.config import CicloSecConfig
 from ciclosec.common.management.commands import ciclosec_doctor as doctor
 from ciclosec.scanners.process import ScannerExecutionError
 
@@ -65,6 +66,7 @@ def test_web_probe_uses_an_allowed_host_header() -> None:
 def healthy(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
     web_calls: list[tuple[str, int]] = []
     monkeypatch.setattr(doctor, "_database", lambda: True)
+    monkeypatch.setattr(doctor, "get_effective_config", lambda: CicloSecConfig())
     monkeypatch.setattr(doctor, "_migrations_pending", lambda: False)
     monkeypatch.setattr(doctor, "_broker", lambda: True)
     monkeypatch.setattr(doctor, "_worker", lambda: True)
@@ -132,7 +134,16 @@ def test_diagnostics_report_all_checks_without_claiming_beat_is_running(
     assert healthy == [(host, port)]
     assert all(
         checks[name]["status"] == "ok"
-        for name in ("configuration", "disk", "database", "migrations", "redis", "worker", "web")
+        for name in (
+            "configuration",
+            "effective_configuration",
+            "disk",
+            "database",
+            "migrations",
+            "redis",
+            "worker",
+            "web",
+        )
     )
     assert checks["trivy"]["status"] == checks["osv-scanner"]["status"] == "ok"
     assert checks["beat"]["status"] == "unknown"
@@ -199,7 +210,57 @@ def test_unavailable_database_and_broker_are_sanitized_and_skip_dependent_probes
     assert checks["database"]["status"] == checks["redis"]["status"] == "error"
     assert checks["migrations"]["status"] == checks["worker"]["status"] == "unknown"
     assert checks["scan_queue"]["status"] == checks["scan_history"]["status"] == "unknown"
+    assert checks["effective_configuration"]["status"] == "unknown"
+    assert checks["local_scanner_databases"]["status"] == "unknown"
     assert checks["web"]["status"] == "ok"
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("configuration_state")
+def test_diagnostics_use_persisted_local_database_mode(
+    healthy: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from django.conf import settings
+
+    from ciclosec.common.models import ConfigurationState
+    from ciclosec.common.settings_service import get_effective_config
+
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", CicloSecConfig())
+    monkeypatch.setattr(doctor, "get_effective_config", get_effective_config)
+    ConfigurationState.objects.filter(pk=1).update(
+        overrides={"scanning.execution.repository_scanner_use_local_databases": True}
+    )
+    inspected: list[bool] = []
+
+    def inspect(**kwargs: object) -> dict[str, dict[str, object]]:
+        inspected.append(True)
+        return {"osv": {"available": True, "cache_directory": "fixture"}}
+
+    monkeypatch.setattr(doctor, "inspect_local_scanner_databases", inspect)
+    output = io.StringIO()
+    call_command("ciclosec_doctor", mode="native", min_free_mib=0, as_json=True, stdout=output)
+    checks = {item["name"]: item for item in json.loads(output.getvalue())["checks"]}
+    assert inspected == [True]
+    assert checks["osv_local_database"]["status"] == "ok"
+    assert "local_scanner_databases" not in checks
+
+
+def test_diagnostics_fail_closed_when_effective_configuration_is_invalid(
+    healthy: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ciclosec.common.config import ConfigurationError
+
+    def invalid() -> CicloSecConfig:
+        raise ConfigurationError("private configuration detail")
+
+    monkeypatch.setattr(doctor, "get_effective_config", invalid)
+    output = io.StringIO()
+    with pytest.raises(CommandError):
+        call_command("ciclosec_doctor", mode="native", min_free_mib=0, as_json=True, stdout=output)
+    checks = {item["name"]: item for item in json.loads(output.getvalue())["checks"]}
+    assert checks["effective_configuration"]["status"] == "error"
+    assert checks["local_scanner_databases"]["status"] == "unknown"
+    assert "private configuration detail" not in output.getvalue()
 
 
 def test_partial_failures_are_reported_without_exposing_scanner_errors(

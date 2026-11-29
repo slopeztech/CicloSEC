@@ -1,6 +1,5 @@
 """URL routes for CicloSec."""
 
-from django.contrib import admin
 from django.http import HttpResponse, JsonResponse
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
@@ -12,6 +11,7 @@ from ciclosec.assets.api.views import (
 )
 from ciclosec.findings.api.views import FindingViewSet
 from ciclosec.intelligence.api import ManualSyncView
+from ciclosec.project.admin import admin_site
 from ciclosec.scans.api.views import ScanRunViewSet
 
 router = DefaultRouter()
@@ -43,7 +43,7 @@ def openapi_contract(request: object) -> JsonResponse:
             "version": "1.0.0",
             "description": (
                 "Authenticated local API. Reading history is read-only; "
-                "finding decisions require staff."
+                "finding decisions require an active operator or superuser."
             ),
         },
         "servers": [{"url": "/"}],
@@ -114,7 +114,7 @@ def openapi_contract(request: object) -> JsonResponse:
             },
             "/api/findings/{id}/decision/": {
                 "post": {
-                    "summary": "Record an administrator finding decision",
+                    "summary": "Record an operator finding decision",
                     "parameters": [
                         {
                             "name": "id",
@@ -177,7 +177,7 @@ POST /api/findings/364/decision/
 
 
 urlpatterns = [
-    path("admin/", admin.site.urls),
+    path("admin/", admin_site.urls),
     path("", include("ciclosec.web.urls")),
     path("api/intelligence/sync/", ManualSyncView.as_view(), name="intelligence-sync"),
     path("api/openapi.json", openapi_contract, name="api-openapi"),

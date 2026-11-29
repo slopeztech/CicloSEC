@@ -14,16 +14,19 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
+from rest_framework.exceptions import PermissionDenied as DRFPermissionDenied
 
 from ciclosec.assets.api.views import AssetViewSet
 from ciclosec.assets.models import Asset, ContainerImage, Repository
 from ciclosec.assets.services import (
+    record_asset_write,
     scan_source_status_for_asset,
     update_container_image_source,
     update_repository_source,
 )
 from ciclosec.common.config import ConfigurationError
 from ciclosec.common.models import ConfigurationState
+from ciclosec.common.permissions import OPERATOR_REVOKED, lock_active_operator
 from ciclosec.common.settings_service import (
     ConfigurationConflict,
     beat_instance_statuses,
@@ -39,7 +42,7 @@ from ciclosec.intelligence.manual_sync_service import (
     get_manual_sync_status,
     request_manual_sync,
 )
-from ciclosec.intelligence.models import AdvisoryRecord, SyncRun
+from ciclosec.intelligence.models import AdvisoryRecord, ManualSyncAuditEntry, SyncRun
 from ciclosec.intelligence.services import get_source_freshness
 from ciclosec.inventory.services import list_asset_components
 from ciclosec.project.celery import schedule_entries
@@ -68,6 +71,11 @@ from ciclosec.web.forms import (
 
 PAGE_SIZE = 25
 logger = logging.getLogger(__name__)
+
+
+def _require_operator(request: HttpRequest) -> None:
+    if not request.user.is_active or not (request.user.is_staff or request.user.is_superuser):
+        raise PermissionDenied
 
 
 @never_cache
@@ -243,7 +251,12 @@ def asset_detail(request: HttpRequest, pk: int) -> HttpResponse:
 @login_required
 @require_POST
 def change_scan_schedule(request: HttpRequest, pk: int) -> HttpResponse:
-    response = AssetViewSet.as_view({"post": "scan_schedule"})(request, pk=str(pk))
+    _require_operator(request)
+    response = AssetViewSet.as_view({"post": "scan_schedule"})(
+        request, pk=str(pk), audit_channel="dashboard"
+    )
+    if response.status_code == 403 and response.data.get("code") == OPERATOR_REVOKED:
+        return HttpResponse("La cuenta ya no tiene permisos de operador.", status=403)
     if response.status_code == 202:
         messages.success(request, "Programación habilitada y primer escaneo solicitado.")
     elif response.status_code == 200:
@@ -273,6 +286,7 @@ def change_scan_schedule(request: HttpRequest, pk: int) -> HttpResponse:
 @never_cache
 @login_required
 def asset_edit(request: HttpRequest, pk: int | None = None) -> HttpResponse:
+    _require_operator(request)
     asset = get_object_or_404(Asset, pk=pk) if pk is not None else None
     kind = asset.kind if asset else request.GET.get("kind", Asset.Kind.REPOSITORY)
     if kind not in Asset.Kind.values:
@@ -293,34 +307,55 @@ def asset_edit(request: HttpRequest, pk: int | None = None) -> HttpResponse:
     if request.method == "POST" and asset_valid and source_valid:
         try:
             with transaction.atomic():
-                saved_asset = asset_form.save(commit=False)
-                saved_asset.kind = kind
-                saved_asset.save()
-                saved_source = source_form.save(commit=False)
-                saved_source.asset = saved_asset
-                if isinstance(saved_source, ContainerImage) and saved_source.pk:
-                    update_container_image_source(
-                        saved_source,
-                        asset=saved_asset,
-                        image_reference=saved_source.image_reference,
-                    )
-                elif isinstance(saved_source, Repository) and saved_source.pk:
-                    update_repository_source(
-                        saved_source,
-                        asset=saved_asset,
-                        provider=saved_source.provider,
-                        owner=saved_source.owner,
-                        repository_name=saved_source.repository_name,
-                        ref=saved_source.ref,
-                        credential_env=saved_source.credential_env,
+                lock_active_operator(request.user)
+                try:
+                    with transaction.atomic():
+                        saved_asset = asset_form.save(commit=False)
+                        saved_asset.kind = kind
+                        saved_asset.save()
+                        saved_source = source_form.save(commit=False)
+                        saved_source.asset = saved_asset
+                        if isinstance(saved_source, ContainerImage) and saved_source.pk:
+                            update_container_image_source(
+                                saved_source,
+                                asset=saved_asset,
+                                image_reference=saved_source.image_reference,
+                            )
+                        elif isinstance(saved_source, Repository) and saved_source.pk:
+                            update_repository_source(
+                                saved_source,
+                                asset=saved_asset,
+                                provider=saved_source.provider,
+                                owner=saved_source.owner,
+                                repository_name=saved_source.repository_name,
+                                ref=saved_source.ref,
+                                credential_env=saved_source.credential_env,
+                            )
+                        else:
+                            saved_source.save()
+                except IntegrityError:
+                    source_form.add_error(
+                        None, "No se pudo guardar el activo por un conflicto de datos."
                     )
                 else:
-                    saved_source.save()
-        except IntegrityError:
-            source_form.add_error(None, "No se pudo guardar el activo por un conflicto de datos.")
-        else:
-            messages.success(request, "Activo guardado correctamente.")
-            return redirect("web-asset-detail", pk=saved_asset.pk)
+                    record_asset_write(
+                        actor_id=request.user.pk,
+                        obj=saved_asset,
+                        created=asset is None,
+                        channel="dashboard",
+                    )
+                    record_asset_write(
+                        actor_id=request.user.pk,
+                        obj=saved_source,
+                        created=source is None,
+                        channel="dashboard",
+                    )
+                    messages.success(request, "Activo guardado correctamente.")
+                    return redirect("web-asset-detail", pk=saved_asset.pk)
+        except DRFPermissionDenied as error:
+            if not isinstance(error.detail, dict) or error.detail.get("code") != OPERATOR_REVOKED:
+                raise
+            return HttpResponse("La cuenta ya no tiene permisos de operador.", status=403)
     return render(
         request,
         "web/asset_form.html",
@@ -338,13 +373,19 @@ def asset_edit(request: HttpRequest, pk: int | None = None) -> HttpResponse:
 @login_required
 @require_POST
 def request_scan(request: HttpRequest, pk: int) -> HttpResponse:
+    _require_operator(request)
     asset = get_object_or_404(Asset, pk=pk)
     live_request = request.headers.get("X-CicloSec-Live") == "dashboard"
     if request.POST.get("asset") != str(pk):
         if live_request:
             return JsonResponse({"detail": "El activo indicado no coincide."}, status=400)
         return HttpResponse("El activo indicado no coincide.", status=400)
-    response = ScanRunViewSet.as_view({"post": "create"})(request)
+    response = ScanRunViewSet.as_view({"post": "create"})(request, audit_channel="dashboard")
+    if response.status_code == 403 and response.data.get("code") == OPERATOR_REVOKED:
+        detail = "La cuenta ya no tiene permisos de operador."
+        if live_request:
+            return JsonResponse({"detail": detail}, status=403)
+        return HttpResponse(detail, status=403)
     if response.status_code == 202:
         scan_id = response.data["id"]
         detail = f"Escaneo #{scan_id} solicitado."
@@ -474,7 +515,8 @@ def finding_detail(request: HttpRequest, pk: int) -> HttpResponse:
             "active_nav": "findings",
             "finding": finding,
             "decision_form": FindingDecisionForm(initial=initial),
-            "can_review": request.user.is_staff,
+            "can_review": request.user.is_active
+            and (request.user.is_staff or request.user.is_superuser),
             "decision_events": finding.decision_events.select_related("actor", "assignee").order_by(
                 "-created_at", "-id"
             )[:50],
@@ -489,8 +531,7 @@ def finding_detail(request: HttpRequest, pk: int) -> HttpResponse:
 @login_required
 @require_POST
 def review_finding_view(request: HttpRequest, pk: int) -> HttpResponse:
-    if not request.user.is_staff:
-        raise PermissionDenied("Only administrators can review findings.")
+    _require_operator(request)
     finding = get_object_or_404(Finding, pk=pk)
     form = FindingDecisionForm(request.POST)
     if not form.is_valid():
@@ -611,7 +652,12 @@ def scan_detail(request: HttpRequest, pk: int) -> HttpResponse:
 @login_required
 @require_POST
 def cancel_queued_scan(request: HttpRequest, pk: int) -> HttpResponse:
-    response = ScanRunViewSet.as_view({"post": "cancel_queued"})(request, pk=str(pk))
+    _require_operator(request)
+    response = ScanRunViewSet.as_view({"post": "cancel_queued"})(
+        request, pk=str(pk), audit_channel="dashboard"
+    )
+    if response.status_code == 403 and response.data.get("code") == OPERATOR_REVOKED:
+        return HttpResponse("La cuenta ya no tiene permisos de operador.", status=403)
     if response.status_code == 200:
         messages.success(request, "Escaneo en cola cancelado. No se ha iniciado otro escaneo.")
     elif response.status_code == 400:
@@ -626,6 +672,7 @@ def cancel_queued_scan(request: HttpRequest, pk: int) -> HttpResponse:
 @never_cache
 @login_required
 def intelligence(request: HttpRequest) -> HttpResponse:
+    can_sync = request.user.is_active and (request.user.is_staff or request.user.is_superuser)
     sources = [
         {"label": label, "freshness": get_source_freshness(provider)}
         for provider, label in AdvisoryRecord.Provider.choices
@@ -638,9 +685,8 @@ def intelligence(request: HttpRequest) -> HttpResponse:
             "active_nav": "intelligence",
             "sources": sources,
             "runs": runs,
-            "manual_sync": (
-                get_manual_sync_status(actor=request.user) if request.user.is_staff else None
-            ),
+            "can_sync": can_sync,
+            "manual_sync": get_manual_sync_status(actor=request.user) if can_sync else None,
         },
     )
 
@@ -649,11 +695,12 @@ def intelligence(request: HttpRequest) -> HttpResponse:
 @login_required
 @require_POST
 def request_intelligence_update(request: HttpRequest) -> HttpResponse:
-    if not request.user.is_staff or not request.user.is_active:
-        raise PermissionDenied
+    _require_operator(request)
     try:
         result = request_manual_sync(
-            actor=request.user, confirm=request.POST.get("confirm") == "true"
+            actor=request.user,
+            confirm=request.POST.get("confirm") == "true",
+            channel=ManualSyncAuditEntry.Channel.WEB,
         )
     except ManualSyncConfirmationRequired:
         messages.error(request, "Confirma que deseas consultar las fuentes externas.")

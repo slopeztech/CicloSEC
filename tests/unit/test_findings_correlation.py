@@ -1,14 +1,22 @@
 """Finding correlation and explainable risk-priority tests."""
 
 import json
+import pickle
+import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from typing import Any
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied
+from django.db import close_old_connections, connection, transaction
+from django.test import Client
 from rest_framework.test import APIClient
 
 from ciclosec.assets.models import Asset
+from ciclosec.findings import tasks as finding_tasks
 from ciclosec.findings.models import (
     Finding,
     FindingDecision,
@@ -83,6 +91,72 @@ def create_osv_record(
         external_id="PYSEC-2026-1",
         raw_record={"affected": affected},
     )
+
+
+def test_reevaluation_task_sanitizes_correlation_failure_and_rolls_back(
+    correlation_case: tuple[Finding, Vulnerability], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ciclosec.findings import services
+
+    finding, _vulnerability = correlation_case
+    original_evidence = finding.evidence
+    original_status = finding.affected_status
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise services.CorrelationError("private-correlation-sentinel")
+
+    monkeypatch.setattr(services, "_risk_assessment", fail)
+    with pytest.raises(services.CorrelationError) as caught:
+        finding_tasks.reevaluate_findings_task.run()
+
+    assert str(caught.value) == "Finding correlation failed."
+    assert "private-correlation-sentinel" not in "".join(traceback.format_exception(caught.value))
+    assert b"private-correlation-sentinel" not in pickle.dumps(caught.value)
+    finding.refresh_from_db()
+    assert finding.evidence == original_evidence
+    assert finding.affected_status == original_status
+    assert finding.evaluated_at is None
+    assert not RiskAssessment.objects.filter(finding=finding).exists()
+
+
+def test_reevaluation_task_does_not_hide_unexpected_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail() -> int:
+        raise RuntimeError("unexpected failure")
+
+    monkeypatch.setattr(finding_tasks, "reevaluate_findings", fail)
+    with pytest.raises(RuntimeError, match="unexpected failure"):
+        finding_tasks.reevaluate_findings_task.run()
+
+
+def test_reevaluation_task_eager_failure_excludes_internal_details(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ciclosec.findings.services import CorrelationError
+
+    def fail() -> int:
+        raise CorrelationError("private-correlation-sentinel")
+
+    monkeypatch.setattr(finding_tasks, "reevaluate_findings", fail)
+    monkeypatch.setitem(
+        finding_tasks.reevaluate_findings_task.app.conf, "task_store_eager_result", False
+    )
+    result = finding_tasks.reevaluate_findings_task.apply(throw=False)
+
+    assert result.failed()
+    assert isinstance(result.result, CorrelationError)
+    assert str(result.result) == "Finding correlation failed."
+    assert "private-correlation-sentinel" not in result.traceback
+
+
+def test_reevaluation_task_returns_completed_count(
+    correlation_case: tuple[Finding, Vulnerability],
+) -> None:
+    finding, _vulnerability = correlation_case
+
+    assert finding_tasks.reevaluate_findings_task.run() == 1
+    finding.refresh_from_db()
+    assert finding.evaluated_at is not None
+    assert RiskAssessment.objects.filter(finding=finding).exists()
 
 
 def test_alias_relinking_and_risk_assessment_do_not_rerun_scanners(
@@ -326,3 +400,218 @@ def test_finding_api_accepts_staff_decision_and_rejects_regular_user(
     )
     assert response.status_code == 200
     assert response.data["decision"]["status"] == FindingDecision.Status.FALSE_POSITIVE
+
+
+@pytest.mark.parametrize(
+    ("role", "allowed"),
+    [("reader", False), ("operator", True), ("superuser", True), ("inactive", False)],
+)
+@pytest.mark.parametrize("channel", ["web", "api"])
+def test_finding_review_role_matrix(
+    correlation_case: tuple[Finding, Vulnerability], role: str, allowed: bool, channel: str
+) -> None:
+    finding, _ = correlation_case
+    user = get_user_model().objects.create_user(
+        username=role,
+        is_staff=role in {"operator", "inactive"},
+        is_superuser=role == "superuser",
+        is_active=role != "inactive",
+    )
+    client = Client()
+    client.force_login(user)
+    if channel == "web":
+        detail = client.get(f"/findings/{finding.pk}/")
+        if role != "inactive":
+            assert (b"Registrar decisi" in detail.content) is allowed
+        path = f"/findings/{finding.pk}/review/"
+    else:
+        path = f"/api/findings/{finding.pk}/decision/"
+    response = client.post(path, {"status": "closed", "reason": "Synthetic review"})
+    expected = (
+        (302 if channel == "web" else 200)
+        if allowed
+        else (302 if channel == "web" and role == "inactive" else 403)
+    )
+    assert response.status_code == expected
+    assert FindingDecisionEvent.objects.filter(finding=finding).count() == int(allowed)
+
+
+@pytest.mark.parametrize("channel", ["web", "api"])
+def test_finding_review_rejects_anonymous_and_requires_csrf(
+    correlation_case: tuple[Finding, Vulnerability], channel: str
+) -> None:
+    finding, _ = correlation_case
+    path = (
+        f"/findings/{finding.pk}/review/"
+        if channel == "web"
+        else f"/api/findings/{finding.pk}/decision/"
+    )
+    client = Client(enforce_csrf_checks=True)
+    data = {"status": "closed", "reason": "Synthetic review"}
+    assert client.post(path, data).status_code in {302, 403}
+    actor = get_user_model().objects.create_user(username="csrf-reviewer", is_staff=True)
+    client.force_login(actor)
+    assert client.post(path, data).status_code == 403
+    assert not FindingDecisionEvent.objects.filter(finding=finding).exists()
+
+
+def test_review_rechecks_stale_actor_and_rolls_back_on_audit_failure(
+    correlation_case: tuple[Finding, Vulnerability], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    finding, _ = correlation_case
+    actor = get_user_model().objects.create_user(username="stale-reviewer", is_staff=True)
+    get_user_model().objects.filter(pk=actor.pk).update(is_staff=False)
+    with pytest.raises(PermissionDenied):
+        review_finding(finding_id=finding.pk, status="closed", reason="Review", actor=actor)
+    assert not FindingDecision.objects.filter(finding=finding).exists()
+
+    get_user_model().objects.filter(pk=actor.pk).update(is_staff=True)
+
+    def fail_event(**kwargs: object) -> None:
+        raise RuntimeError("Synthetic audit failure")
+
+    monkeypatch.setattr(FindingDecisionEvent.objects, "create", fail_event)
+    with pytest.raises(RuntimeError, match="Synthetic audit failure"):
+        review_finding(finding_id=finding.pk, status="closed", reason="Review", actor=actor)
+    assert not FindingDecision.objects.filter(finding=finding).exists()
+    assert not FindingDecisionEvent.objects.filter(finding=finding).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("configuration_state")
+@pytest.mark.parametrize("channel", ["web", "mcp"])
+def test_concurrent_revocation_prevents_finding_review(
+    correlation_case: tuple[Finding, Vulnerability],
+    monkeypatch: pytest.MonkeyPatch,
+    channel: str,
+) -> None:
+    if connection.vendor != "postgresql":
+        pytest.skip("Finding review concurrency requires PostgreSQL row locking")
+    finding, _ = correlation_case
+    actor = get_user_model().objects.create_user(
+        username="concurrent-reviewer", is_staff=True, is_superuser=channel == "mcp"
+    )
+    if channel == "mcp":
+        from django.conf import settings
+
+        from ciclosec.mcp import server
+
+        monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_finding_decisions", True)
+        monkeypatch.setattr(server, "_finding_decision_operator", lambda: actor)
+    locked, attempted, release = Event(), Event(), Event()
+
+    def revoke() -> None:
+        close_old_connections()
+        try:
+            with transaction.atomic():
+                user = get_user_model().objects.select_for_update().get(pk=actor.pk)
+                user.is_staff = False
+                user.save(update_fields=["is_staff"])
+                locked.set()
+                assert release.wait(15)
+        finally:
+            connection.close()
+
+    def review() -> None:
+        close_old_connections()
+        try:
+
+            def observe(execute, sql, params, many, context):
+                if "FOR UPDATE" in sql and "auth_user" in sql:
+                    attempted.set()
+                return execute(sql, params, many, context)
+
+            error = PermissionError if channel == "mcp" else PermissionDenied
+            with connection.execute_wrapper(observe), pytest.raises(error):
+                if channel == "mcp":
+                    server.review_finding(
+                        finding_id=finding.pk, status="closed", reason="Review", confirm=True
+                    )
+                else:
+                    review_finding(
+                        finding_id=finding.pk, status="closed", reason="Review", actor=actor
+                    )
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        revocation = executor.submit(revoke)
+        try:
+            assert locked.wait(15)
+            decision = executor.submit(review)
+            assert attempted.wait(15)
+            assert not decision.done()
+        finally:
+            release.set()
+        revocation.result(timeout=15)
+        decision.result(timeout=15)
+    assert not FindingDecision.objects.filter(finding=finding).exists()
+    assert not FindingDecisionEvent.objects.filter(finding=finding).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("configuration_state")
+def test_mcp_review_finishes_before_later_staff_revocation(
+    correlation_case: tuple[Finding, Vulnerability], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if connection.vendor != "postgresql":
+        pytest.skip("Finding review concurrency requires PostgreSQL row locking")
+    from django.conf import settings
+
+    from ciclosec.mcp import server
+
+    finding, _ = correlation_case
+    actor = get_user_model().objects.create_user(
+        username="review-before-revocation", is_staff=True, is_superuser=True
+    )
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_finding_decisions", True)
+    monkeypatch.setattr(server, "_finding_decision_operator", lambda: actor)
+    locked, attempted, release = Event(), Event(), Event()
+    create_event = FindingDecisionEvent.objects.create
+
+    def wait_after_event(**kwargs: Any) -> FindingDecisionEvent:
+        event = create_event(**kwargs)
+        locked.set()
+        assert release.wait(15)
+        return event
+
+    monkeypatch.setattr(FindingDecisionEvent.objects, "create", wait_after_event)
+
+    def review() -> None:
+        close_old_connections()
+        try:
+            server.review_finding(
+                finding_id=finding.pk, status="closed", reason="Review", confirm=True
+            )
+        finally:
+            connection.close()
+
+    def revoke() -> None:
+        close_old_connections()
+        try:
+
+            def observe(execute, sql, params, many, context):
+                if 'UPDATE "auth_user"' in sql:
+                    attempted.set()
+                return execute(sql, params, many, context)
+
+            with connection.execute_wrapper(observe):
+                get_user_model().objects.filter(pk=actor.pk).update(is_staff=False)
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        decision = executor.submit(review)
+        try:
+            assert locked.wait(15)
+            revocation = executor.submit(revoke)
+            assert attempted.wait(15)
+            assert not revocation.done()
+        finally:
+            release.set()
+        decision.result(timeout=15)
+        revocation.result(timeout=15)
+    actor.refresh_from_db()
+    assert actor.is_superuser and not actor.is_staff
+    assert FindingDecision.objects.get(finding=finding).status == "closed"
+    assert FindingDecisionEvent.objects.filter(finding=finding).count() == 1

@@ -3,7 +3,6 @@
 import hashlib
 import json
 import logging
-from datetime import timedelta
 from typing import Any
 
 from django.conf import settings
@@ -167,7 +166,7 @@ def process_schedule(asset_id: int) -> None:
             return
         key = "repositories" if asset.kind == Asset.Kind.REPOSITORY else "container_images"
         interval = duration_seconds(get_effective_config().scanning.schedules.get(key, "24h"))
-        if latest.finished_at + timedelta(seconds=interval) > timezone.now():
+        if (timezone.now() - latest.finished_at).total_seconds() < interval:
             return
         try:
             scan = create_scan_for_locked_asset(asset)

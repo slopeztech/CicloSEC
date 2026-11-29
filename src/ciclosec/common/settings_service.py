@@ -97,11 +97,23 @@ def _validated_config(base: CicloSecConfig, overrides: Mapping[str, object]) -> 
     for provider, provider_config in result.intelligence.providers.items():
         if provider_config.refresh_interval is not None:
             try:
-                timedelta(seconds=duration_seconds(provider_config.refresh_interval))
+                provider_interval = timedelta(
+                    seconds=duration_seconds(provider_config.refresh_interval)
+                )
+                timezone.now() + provider_interval
             except (OverflowError, ValueError):
                 raise ConfigurationError(
                     "Invalid configuration field: "
                     f"intelligence.providers.{provider}.refresh_interval"
+                ) from None
+    for key in ("repositories", "container_images"):
+        interval = result.scanning.schedules.get(key)
+        if interval is not None:
+            try:
+                timedelta(seconds=duration_seconds(interval))
+            except (OverflowError, ValueError):
+                raise ConfigurationError(
+                    f"Invalid configuration field: scanning.schedules.{key}"
                 ) from None
     if "application.timezone" in overrides:
         try:
@@ -136,6 +148,15 @@ def get_effective_config() -> CicloSecConfig:
     return effective_config(settings.CICLOSEC_CONFIG)
 
 
+def lock_mcp_permission(
+    option: Literal["allow_intelligence_sync", "allow_finding_decisions"],
+) -> None:
+    """Recheck a protected MCP option while holding the configuration row lock."""
+    state = ConfigurationState.objects.select_for_update().get(pk=1)
+    if not getattr(_validated_config(settings.CICLOSEC_CONFIG, state.overrides).mcp, option):
+        raise PermissionDenied("MCP operation is disabled.")
+
+
 def update_configuration(
     *,
     actor: AbstractBaseUser,
@@ -152,7 +173,10 @@ def update_configuration(
     with transaction.atomic():
         state = ConfigurationState.objects.select_for_update().get(pk=1)
         authorized = (
-            get_user_model().objects.filter(pk=actor.pk, is_active=True, is_superuser=True).exists()
+            get_user_model()
+            .objects.select_for_update()
+            .filter(pk=actor.pk, is_active=True, is_superuser=True)
+            .exists()
         )
         if not authorized:
             raise PermissionDenied("An active superuser is required.")

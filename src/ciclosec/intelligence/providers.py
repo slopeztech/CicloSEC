@@ -604,7 +604,6 @@ def _finish_success(
 def _finish_failure(
     source: IntelligenceSource,
     run: SyncRun,
-    error: ProviderSyncError,
     *,
     records_fetched: int = 0,
     records_processed: int = 0,
@@ -617,7 +616,7 @@ def _finish_failure(
     run.records_processed = records_processed
     run.records_failed = 1
     run.cursor_after = dict(source.confirmed_cursor)
-    run.error_summary = str(error)[:1000]
+    run.error_summary = "Provider synchronization failed; check the provider and retry."
     run.save(
         update_fields=[
             "status",
@@ -634,7 +633,7 @@ def _finish_failure(
         if source.last_success_at
         else IntelligenceSource.Status.UNAVAILABLE
     )
-    source.last_error = str(error)[:1000]
+    source.last_error = run.error_summary
     source.save(update_fields=["status", "last_error"])
 
 
@@ -935,11 +934,10 @@ def sync_github_advisories() -> SyncOutcome:
             cursor=cursor,
             coverage_complete=False,
         )
-    except ProviderSyncError as error:
+    except ProviderSyncError:
         _finish_failure(
             source,
             run,
-            error,
             records_fetched=records_fetched,
             records_processed=records_processed,
         )
@@ -1250,11 +1248,10 @@ def sync_nvd() -> SyncOutcome:
             cursor=cursor,
             coverage_complete=False,
         )
-    except ProviderSyncError as error:
+    except ProviderSyncError:
         _finish_failure(
             source,
             run,
-            error,
             records_fetched=records_fetched,
             records_processed=records_processed,
         )
@@ -1496,11 +1493,10 @@ def sync_epss() -> SyncOutcome:
             coverage_complete=False,
             continue_bootstrap=has_more,
         )
-    except ProviderSyncError as error:
+    except ProviderSyncError:
         _finish_failure(
             source,
             run,
-            error,
             records_fetched=records_fetched,
             records_processed=records_processed,
         )
@@ -1625,8 +1621,8 @@ def sync_cisa_kev() -> SyncOutcome:
             cursor=cursor,
             coverage_complete=True,
         )
-    except ProviderSyncError as error:
-        _finish_failure(source, run, error)
+    except ProviderSyncError:
+        _finish_failure(source, run)
         raise
 
 
@@ -1640,8 +1636,8 @@ def sync_osv() -> SyncOutcome:
         with transaction.atomic():
             source = IntelligenceSource.objects.select_for_update().get(pk=source.pk)
             return _sync_osv_batch(source, run)
-    except ProviderSyncError as error:
-        _finish_failure(source, run, error)
+    except ProviderSyncError:
+        _finish_failure(source, run)
         raise
 
 

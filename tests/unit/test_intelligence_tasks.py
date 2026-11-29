@@ -1,9 +1,13 @@
 """Provider tasks enqueue finding reevaluation after successful imports."""
 
+import pickle
+import traceback
+
 import pytest
+from celery.exceptions import Retry
 
 from ciclosec.intelligence import tasks
-from ciclosec.intelligence.providers import SyncOutcome
+from ciclosec.intelligence.providers import ProviderSyncError, SyncOutcome
 
 
 @pytest.mark.parametrize(
@@ -44,6 +48,64 @@ def test_provider_task_schedules_finding_reevaluation(
 
     assert result["provider"] == provider
     assert scheduled == [True]
+
+
+@pytest.mark.parametrize(
+    ("task_name", "sync_name"),
+    [
+        ("sync_cisa_kev_task", "sync_cisa_kev"),
+        ("sync_osv_task", "sync_osv"),
+        ("sync_github_advisories_task", "sync_github_advisories"),
+        ("sync_nvd_task", "sync_nvd"),
+        ("sync_epss_task", "sync_epss"),
+    ],
+)
+@pytest.mark.parametrize("retries", [0, 5])
+def test_provider_task_failure_excludes_internal_exception(
+    monkeypatch: pytest.MonkeyPatch, task_name: str, sync_name: str, retries: int
+) -> None:
+    task = getattr(tasks, task_name)
+    retry_arguments = []
+
+    def fail() -> None:
+        raise ProviderSyncError("private-provider-sentinel")
+
+    def retry(**kwargs: object) -> None:
+        retry_arguments.append(kwargs)
+        raise Retry(exc=kwargs["exc"])
+
+    monkeypatch.setattr(tasks, sync_name, fail)
+    monkeypatch.setattr(tasks, "_task_retry_delay", lambda _retries: 7)
+    monkeypatch.setattr(task, "retry", retry)
+    monkeypatch.setattr(
+        tasks.reevaluate_findings_task, "delay", lambda: pytest.fail("No reevaluation on failure")
+    )
+    task.push_request(id=None, retries=retries)
+    try:
+        with pytest.raises(Retry if retries == 0 else ProviderSyncError) as caught:
+            task.run()
+    finally:
+        task.pop_request()
+
+    assert "private-provider-sentinel" not in "".join(traceback.format_exception(caught.value))
+    assert b"private-provider-sentinel" not in pickle.dumps(caught.value)
+    if retries == 0:
+        assert len(retry_arguments) == 1
+        assert retry_arguments[0]["countdown"] == 7
+        assert isinstance(retry_arguments[0]["exc"], ProviderSyncError)
+        assert str(retry_arguments[0]["exc"]) == "Provider synchronization failed."
+    else:
+        assert not retry_arguments
+        assert str(caught.value) == "Provider synchronization failed."
+
+
+def test_provider_task_does_not_hide_unexpected_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail() -> None:
+        raise RuntimeError("unexpected failure")
+
+    monkeypatch.setattr(tasks, "sync_cisa_kev", fail)
+    with pytest.raises(RuntimeError, match="unexpected failure"):
+        tasks.sync_cisa_kev_task.run()
 
 
 @pytest.mark.parametrize(

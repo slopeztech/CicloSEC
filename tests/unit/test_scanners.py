@@ -1,12 +1,15 @@
 """Scanner output parsing, process isolation, and finding persistence tests."""
 
+import hashlib
 import io
 import json
 import os
 import shutil
 import socket
+import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -14,12 +17,15 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from email.message import Message
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import Request
 
 import pytest
+from django.contrib.auth import get_user_model
 from django.db import close_old_connections, connection, connections, transaction
+from rest_framework.test import APIClient
 
 from ciclosec.assets.models import Asset, ContainerImage, Repository
 from ciclosec.common.config import CicloSecConfig
@@ -34,6 +40,7 @@ from ciclosec.scanners.process import (
     run_process,
 )
 from ciclosec.scans.models import ScanConcurrencyGate, ScanRun
+from ciclosec.scans.services import scan_diagnostic_messages
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "scanners"
 SBOM_FIXTURE = Path(__file__).parents[1] / "fixtures" / "sbom" / "cyclonedx-1.7.json"
@@ -46,6 +53,25 @@ def authorize_repository_scanners_for_existing_tests(monkeypatch: pytest.MonkeyP
         services.settings.CICLOSEC_CONFIG.scanning.execution,
         "allow_repository_scanners_with_network",
         True,
+    )
+    monkeypatch.setattr(
+        services.settings.CICLOSEC_CONFIG.github,
+        "allowed_credential_envs",
+        [
+            "TEST_GITHUB_TOKEN",
+            "CICLOSEC_TEST_GITHUB_TOKEN",
+            "MISSING_TEST_TOKEN",
+            "ORIGINAL_TEST_TOKEN",
+        ],
+    )
+
+
+@pytest.fixture(autouse=True)
+def isolate_retained_scan_directories(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(
+        services,
+        "tempfile",
+        SimpleNamespace(mkdtemp=lambda *, prefix: tempfile.mkdtemp(prefix=prefix, dir=tmp_path)),
     )
 
 
@@ -700,6 +726,103 @@ def test_process_runner_bounds_wait_for_escaped_descendant(tmp_path: Path) -> No
     assert marker.exists()
 
 
+def test_github_commit_lookup_resolves_ref_without_following_redirects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requested: list[Request] = []
+
+    class FakeOpener:
+        def open(self, request: Request, timeout: int) -> io.BytesIO:
+            requested.append(request)
+            return io.BytesIO(json.dumps({"sha": "AB" * 20}).encode())
+
+    def opener(*handlers: object) -> FakeOpener:
+        assert any(isinstance(handler, github._NoRedirect) for handler in handlers)
+        return FakeOpener()
+
+    monkeypatch.setattr(github, "build_opener", opener)
+    assert github._resolve_commit("example", "repo", "release/1", "test-token") == "ab" * 20
+    assert requested[0].full_url == "https://api.github.com/repos/example/repo/commits/release%2F1"
+    assert requested[0].get_header("Authorization") == "Bearer test-token"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"not-json",
+        b"[]",
+        b"{}",
+        b'{"sha": null}',
+        b'{"sha": "abc"}',
+        b'{"sha": "g' + b"0" * 39 + b'"}',
+    ],
+)
+def test_github_commit_lookup_rejects_invalid_responses(
+    monkeypatch: pytest.MonkeyPatch, payload: bytes
+) -> None:
+    class FakeOpener:
+        def open(self, request: Request, timeout: int) -> io.BytesIO:
+            return io.BytesIO(payload)
+
+    monkeypatch.setattr(github, "build_opener", lambda *_handlers: FakeOpener())
+    with pytest.raises(ScannerExecutionError, match="invalid commit"):
+        github._resolve_commit("example", "repo", "main", "test-token")
+
+
+def test_github_commit_lookup_rejects_oversized_response_and_missing_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(github, "MAX_API_RESPONSE_BYTES", 10)
+
+    class FakeOpener:
+        def open(self, request: Request, timeout: int) -> io.BytesIO:
+            return io.BytesIO(b"x" * 11)
+
+    monkeypatch.setattr(github, "build_opener", lambda *_handlers: FakeOpener())
+    with pytest.raises(ScannerExecutionError, match="size limit"):
+        github._resolve_commit("example", "repo", "main", "test-token")
+    with pytest.raises(ScannerExecutionError, match="credential"):
+        github._resolve_commit("example", "repo", "main", "")
+
+
+def test_github_commit_lookup_rejects_redirect_without_disclosing_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers = Message()
+    headers["Location"] = "https://untrusted.example/collect"
+    requested: list[Request] = []
+
+    class FakeOpener:
+        def open(self, request: Request, timeout: int) -> None:
+            requested.append(request)
+            raise HTTPError(request.full_url, 302, "SECRET_SENTINEL", headers, None)
+
+    def opener(*handlers: object) -> FakeOpener:
+        assert any(isinstance(handler, github._NoRedirect) for handler in handlers)
+        return FakeOpener()
+
+    monkeypatch.setattr(github, "build_opener", opener)
+    with pytest.raises(ScannerExecutionError, match="HTTP 302") as error:
+        github._resolve_commit("example", "repo", "main", "SECRET_SENTINEL")
+    assert len(requested) == 1
+    assert "SECRET_SENTINEL" not in str(error.value)
+
+
+def test_github_checkout_stops_when_commit_lookup_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def fail(*_args: object) -> str:
+        raise ScannerExecutionError("lookup failed")
+
+    monkeypatch.setattr(github, "_resolve_commit", fail)
+    monkeypatch.setattr(
+        github, "_request_archive_url", lambda *_args: pytest.fail("Archive must not be requested")
+    )
+    with pytest.raises(ScannerExecutionError, match="lookup failed"):
+        github.checkout_github_repository("example", "repo", "main", "test-token", tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
 def test_github_archive_request_uses_zipball_endpoint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -745,10 +868,11 @@ def test_github_archive_rejects_untrusted_redirect_url(
         github._request_archive_url("example", "repo", "main", "SECRET_SENTINEL")
 
 
-def test_github_archive_download_rejects_further_redirects_and_cleans_up(
+def test_github_archive_download_rejects_further_redirects_and_retains_temporary_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     location = "https://codeload.github.com/example/repo/legacy.zip/main?secret=SECRET_SENTINEL"
+    monkeypatch.setattr(github, "_resolve_commit", lambda *_args: "b" * 40)
     monkeypatch.setattr(github, "_request_archive_url", lambda *_args: location)
     requested: list[Request] = []
     headers = Message()
@@ -770,14 +894,21 @@ def test_github_archive_download_rejects_further_redirects_and_cleans_up(
     assert requested[0].full_url == location
     assert not requested[0].has_header("Authorization")
     assert "SECRET_SENTINEL" not in str(error.value)
-    assert list(tmp_path.iterdir()) == []
+    assert len(list(tmp_path.glob("*.zip"))) == 1
 
 
 def test_github_archive_download_extracts_without_forwarding_token(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     location = "https://codeload.github.com/example/repo/legacy.zip/main"
-    monkeypatch.setattr(github, "_request_archive_url", lambda *_args: location)
+    monkeypatch.setattr(github, "_resolve_commit", lambda *_args: "b" * 40)
+    requested_refs: list[str] = []
+
+    def archive_url(owner: str, repository: str, ref: str, token: str) -> str:
+        requested_refs.append(ref)
+        return location
+
+    monkeypatch.setattr(github, "_request_archive_url", archive_url)
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as zipped:
         zipped.writestr("repo-main/requirements.txt", "example==1.0\n")
@@ -801,11 +932,46 @@ def test_github_archive_download_extracts_without_forwarding_token(
     result = github.checkout_github_repository(
         "example", "repo", "main", "SECRET_SENTINEL", tmp_path
     )
-    assert (result / "requirements.txt").read_text(encoding="utf-8") == "example==1.0\n"
-    assert list(tmp_path.glob("*.zip")) == []
+    assert (result.root / "requirements.txt").read_text(encoding="utf-8") == "example==1.0\n"
+    assert result.archive_sha256 == hashlib.sha256(archive.getvalue()).hexdigest()
+    assert result.resolved_commit == "b" * 40
+    assert requested_refs == ["b" * 40]
+    archives = list(tmp_path.glob("*.zip"))
+    assert len(archives) == 1
+    assert archives[0].read_bytes() == archive.getvalue()
+    assert not list(result.root.glob("*.zip"))
 
 
-@pytest.mark.parametrize("operation", ["archive", "dependabot"])
+@pytest.mark.parametrize("declared_length", [True, False])
+def test_github_archive_download_enforces_byte_limit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, declared_length: bool
+) -> None:
+    monkeypatch.setattr(github, "MAX_ARCHIVE_BYTES", 10)
+    monkeypatch.setattr(github, "_resolve_commit", lambda *_args: "b" * 40)
+    monkeypatch.setattr(
+        github, "_request_archive_url", lambda *_args: "https://codeload.github.com/test"
+    )
+
+    class FakeResponse(io.BytesIO):
+        headers: Message
+
+    class FakeOpener:
+        def open(self, request: Request, timeout: int) -> FakeResponse:
+            assert not request.has_header("Authorization")
+            response = FakeResponse(b"x" * 11)
+            response.headers = Message()
+            if declared_length:
+                response.headers["Content-Length"] = "11"
+            return response
+
+    monkeypatch.setattr(github, "build_opener", lambda *_handlers: FakeOpener())
+    with pytest.raises(ScannerExecutionError, match="download limit"):
+        github.checkout_github_repository("example", "repo", "main", "test-token", tmp_path)
+    assert len(list(tmp_path.glob("*.zip"))) == 1
+    assert not (tmp_path / "source").exists()
+
+
+@pytest.mark.parametrize("operation", ["archive", "dependabot", "commit"])
 @pytest.mark.parametrize(
     ("status", "headers", "expected"),
     [
@@ -847,6 +1013,8 @@ def test_github_errors_report_safe_actionable_diagnostics(
     with pytest.raises(ScannerExecutionError) as error:
         if operation == "archive":
             github._request_archive_url("example", "repo", "main", "SECRET_SENTINEL")
+        elif operation == "commit":
+            github._resolve_commit("example", "repo", "main", "SECRET_SENTINEL")
         else:
             github.list_dependabot_alerts("example", "repo", "SECRET_SENTINEL")
 
@@ -942,6 +1110,31 @@ def test_dependabot_accepts_valid_pagination(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(github, "build_opener", lambda *_handlers: FakeOpener())
     assert len(github.list_dependabot_alerts("example", "repo", "SECRET_SENTINEL")) == 2
     assert len(requests) == 2
+
+
+@pytest.mark.parametrize("limit", ["response", "alerts"])
+def test_dependabot_rejects_responses_over_configured_limits(
+    monkeypatch: pytest.MonkeyPatch, limit: str
+) -> None:
+    if limit == "response":
+        monkeypatch.setattr(github, "MAX_API_RESPONSE_BYTES", 3)
+        expected = "size limit"
+    else:
+        monkeypatch.setattr(github, "MAX_ALERTS", 1)
+        expected = "alert limit"
+
+    class FakeResponse(io.BytesIO):
+        headers: Message
+
+    class FakeOpener:
+        def open(self, request: Request, timeout: int) -> FakeResponse:
+            response = FakeResponse(b"[{},{}]")
+            response.headers = Message()
+            return response
+
+    monkeypatch.setattr(github, "build_opener", lambda *_handlers: FakeOpener())
+    with pytest.raises(ScannerExecutionError, match=expected):
+        github.list_dependabot_alerts("example", "repo", "test-token")
 
 
 @pytest.mark.parametrize("entrypoint", ["registered", "checkout", "task"])
@@ -1043,7 +1236,9 @@ def test_repository_scan_rechecks_revocation_between_external_operations(
         ),
     )
     monkeypatch.setattr(
-        services, "checkout_github_repository", lambda *_a: operation("checkout", tmp_path)
+        services,
+        "checkout_github_repository",
+        lambda *_a: operation("checkout", github.RepositoryCheckout(tmp_path, "a" * 64, "b" * 40)),
     )
     monkeypatch.setattr(
         services,
@@ -1190,7 +1385,7 @@ def test_repository_scan_fails_without_credential_before_checkout(
 
     result.refresh_from_db()
     assert result.status == ScanRun.Status.FAILED
-    assert "MISSING_TEST_TOKEN" in result.error_summary
+    assert result.error_summary == "Repository credential is unavailable in the worker environment."
     assert result.metadata["diagnostic_codes"] == ["credential_missing"]
     assert result.metadata["repository_source"] == {
         "provider": "github",
@@ -1198,6 +1393,38 @@ def test_repository_scan_fails_without_credential_before_checkout(
         "repository": "repo",
         "ref": "main",
     }
+
+
+def test_repository_scan_fails_before_download_and_scanners_if_commit_lookup_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(
+        asset=asset, owner="example", repository_name="repo", credential_env="TEST_GITHUB_TOKEN"
+    )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    monkeypatch.setenv("TEST_GITHUB_TOKEN", "test-token")
+
+    def fail_lookup(*_args: object) -> str:
+        raise ScannerExecutionError("lookup failed")
+
+    monkeypatch.setattr(github, "_resolve_commit", fail_lookup)
+    monkeypatch.setattr(
+        github, "_request_archive_url", lambda *_args: pytest.fail("Archive must not be requested")
+    )
+    monkeypatch.setattr(services, "run_trivy_sbom", lambda *_a, **_k: pytest.fail("No scan"))
+    monkeypatch.setattr(
+        services, "list_dependabot_alerts", lambda *_args: pytest.fail("No Dependabot request")
+    )
+
+    result = services.scan_registered_repository(scan.pk)
+
+    result.refresh_from_db()
+    assert result.status == ScanRun.Status.FAILED
+    assert result.metadata["diagnostic_codes"] == ["repository_checkout_failed"]
+    assert "repository_resolved_commit" not in result.metadata
+    assert "repository_archive_sha256" not in result.metadata
+    assert not result.sbom_documents.exists()
 
 
 @pytest.mark.parametrize("change", ["none", "owner", "ref", "credential", "asset", "delete"])
@@ -1219,13 +1446,16 @@ def test_repository_scan_keeps_original_source_when_configuration_changes(
     monkeypatch.setenv("OTHER_TEST_TOKEN", "OTHER_SECRET_SENTINEL")
     calls: list[tuple[str, str, str]] = []
 
-    def checkout(owner: str, repository: str, ref: str, token: str, root: Path) -> Path:
+    def checkout(
+        owner: str, repository: str, ref: str, token: str, root: Path
+    ) -> github.RepositoryCheckout:
         assert (owner, repository, ref, token) == (
             "example",
             "repo",
             "main",
             "ORIGINAL_SECRET_SENTINEL",
         )
+        (root / "synthetic-source").write_text("test", encoding="utf-8")
         if change == "owner":
             Repository.objects.filter(pk=source.pk).update(owner="different")
         elif change == "ref":
@@ -1236,7 +1466,7 @@ def test_repository_scan_keeps_original_source_when_configuration_changes(
             Repository.objects.filter(pk=source.pk).update(asset=other_asset)
         elif change == "delete":
             Repository.objects.filter(pk=source.pk).delete()
-        return root
+        return github.RepositoryCheckout(root, "a" * 64, "b" * 40)
 
     def dependabot(owner: str, repository: str, token: str) -> list:
         calls.append((owner, repository, token))
@@ -1269,6 +1499,11 @@ def test_repository_scan_keeps_original_source_when_configuration_changes(
         "repository": "repo",
         "ref": "main",
     }
+    assert result.metadata["repository_archive_sha256"] == "a" * 64
+    assert result.metadata["repository_resolved_commit"] == "b" * 40
+    directory = tmp_path / result.metadata["temporary_directory_name"]
+    assert result.metadata["temporary_directory_retained"] is True
+    assert (directory / "synthetic-source").read_text(encoding="utf-8") == "test"
     assert "SECRET_SENTINEL" not in json.dumps(result.metadata)
     if change != "none":
         assert any("source changed" in warning for warning in result.warnings)
@@ -1335,12 +1570,12 @@ def test_repository_scan_marks_running_before_checkout_and_finishes_after_disabl
     sbom = json.loads(SBOM_FIXTURE.read_text(encoding="utf-8"))
     monkeypatch.setenv("TEST_GITHUB_TOKEN", "test-token")
 
-    def checkout(*_args: object, **_kwargs: object) -> Path:
+    def checkout(*_args: object, **_kwargs: object) -> github.RepositoryCheckout:
         scan.refresh_from_db()
         assert scan.status == ScanRun.Status.RUNNING
         assert scan.started_at is not None
         Asset.objects.filter(pk=asset.pk).update(enabled=False)
-        return tmp_path
+        return github.RepositoryCheckout(tmp_path, "a" * 64, "b" * 40)
 
     monkeypatch.setattr(services, "checkout_github_repository", checkout)
     monkeypatch.setattr(
@@ -1362,6 +1597,147 @@ def test_repository_scan_marks_running_before_checkout_and_finishes_after_disabl
     assert result.sbom_documents.count() == 1
     asset.refresh_from_db()
     assert asset.enabled is False
+
+
+@pytest.mark.parametrize("kind", [Asset.Kind.REPOSITORY, Asset.Kind.CONTAINER_IMAGE])
+def test_failed_scan_retains_directory_while_child_uses_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    asset = Asset.objects.create(name="occupied", kind=kind)
+    if kind == Asset.Kind.REPOSITORY:
+        Repository.objects.create(
+            asset=asset, owner="example", repository_name="repo", credential_env="TEST_GITHUB_TOKEN"
+        )
+        monkeypatch.setenv("TEST_GITHUB_TOKEN", "test-token")
+    else:
+        ContainerImage.objects.create(asset=asset, image_reference="ciclosec:fixture")
+        monkeypatch.setattr(
+            services.settings,
+            "CICLOSEC_CONFIG",
+            CicloSecConfig.model_validate(
+                {
+                    "docker": {
+                        "enabled": True,
+                        "allow_local_daemon": True,
+                        "images": [{"reference": "ciclosec:fixture"}],
+                    }
+                }
+            ),
+        )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    children: list[subprocess.Popen[bytes]] = []
+
+    def fail_with_open_file(root: Path) -> None:
+        script = (
+            "import pathlib,sys; "
+            "f=open(sys.argv[1], 'w'); f.write('occupied'); f.flush(); "
+            "pathlib.Path(sys.argv[2]).touch(); sys.stdin.buffer.read(1); f.close()"
+        )
+        child = subprocess.Popen(
+            [sys.executable, "-c", script, str(root / "held"), str(root / "ready")],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        children.append(child)
+        deadline = time.monotonic() + 10
+        while not (root / "ready").exists() and time.monotonic() < deadline:
+            assert child.poll() is None
+            time.sleep(0.02)
+        assert (root / "ready").exists()
+        raise ScannerExecutionError("synthetic scanner failure")
+
+    if kind == Asset.Kind.REPOSITORY:
+        monkeypatch.setattr(
+            services,
+            "checkout_github_repository",
+            lambda _owner, _repo, _ref, _token, root: fail_with_open_file(root),
+        )
+    else:
+        monkeypatch.setattr(
+            services,
+            "resolve_local_docker_image",
+            lambda _reference, root, **_kwargs: fail_with_open_file(root),
+        )
+
+    try:
+        if kind == Asset.Kind.REPOSITORY:
+            result = services.scan_registered_repository(scan.pk)
+        else:
+            result = services.scan_registered_container_image(scan.pk)
+        result.refresh_from_db()
+        directory = tmp_path / result.metadata["temporary_directory_name"]
+        assert result.status == ScanRun.Status.FAILED
+        assert result.metadata["temporary_directory_retained"] is True
+        assert children[0].poll() is None
+        assert (directory / "held").read_text(encoding="utf-8") == "occupied"
+    finally:
+        for child in children:
+            if child.stdin:
+                child.stdin.close()
+            try:
+                child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait(timeout=10)
+
+
+@pytest.mark.parametrize("kind", [Asset.Kind.REPOSITORY, Asset.Kind.CONTAINER_IMAGE])
+def test_scan_records_temporary_directory_creation_failure(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    asset = Asset.objects.create(name="no-space", kind=kind)
+    if kind == Asset.Kind.REPOSITORY:
+        Repository.objects.create(
+            asset=asset, owner="example", repository_name="repo", credential_env="TEST_GITHUB_TOKEN"
+        )
+        monkeypatch.setenv("TEST_GITHUB_TOKEN", "test-token")
+    else:
+        ContainerImage.objects.create(asset=asset, image_reference="ciclosec:fixture")
+        monkeypatch.setattr(
+            services.settings,
+            "CICLOSEC_CONFIG",
+            CicloSecConfig.model_validate(
+                {
+                    "docker": {
+                        "enabled": True,
+                        "allow_local_daemon": True,
+                        "images": [{"reference": "ciclosec:fixture"}],
+                    }
+                }
+            ),
+        )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+
+    def fail_directory(*_args: object, **_kwargs: object) -> str:
+        raise OSError("private filesystem detail")
+
+    def unexpected_source(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("The scan must not access the source without a working directory")
+
+    monkeypatch.setattr(services.tempfile, "mkdtemp", fail_directory)
+    monkeypatch.setattr(services, "checkout_github_repository", unexpected_source)
+    monkeypatch.setattr(services, "resolve_local_docker_image", unexpected_source)
+
+    if kind == Asset.Kind.REPOSITORY:
+        result = services.scan_registered_repository(scan.pk)
+    else:
+        result = services.scan_registered_container_image(scan.pk)
+
+    result.refresh_from_db()
+    assert result.status == ScanRun.Status.FAILED
+    assert result.finished_at is not None
+    assert result.metadata["diagnostic_codes"] == ["temporary_directory_unavailable"]
+    assert "temporary_directory_retained" not in result.metadata
+    assert "private filesystem detail" not in result.error_summary
+    assert "directorio temporal" in scan_diagnostic_messages(result)[0]
+    reader = get_user_model().objects.create_user(username="temporary-error-reader")
+    client = APIClient()
+    client.force_authenticate(reader)
+    response = client.get(f"/api/scans/{scan.pk}/")
+    assert response.status_code == 200
+    assert response.data["metadata"]["diagnostic_codes"] == ["temporary_directory_unavailable"]
+    assert "private filesystem detail" not in json.dumps(response.data)
 
 
 def test_already_running_repository_scan_cannot_be_started_twice() -> None:
@@ -1796,7 +2172,7 @@ def test_cancelled_scan_delivery_is_ignored_by_celery_worker(
         pytest.fail("CICLOSEC_TEST_REDIS_URL must point to an isolated loopback Redis")
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
-    user = get_user_model().objects.create_user(username="cancel-operator")
+    user = get_user_model().objects.create_user(username="cancel-operator", is_staff=True)
     client = APIClient()
     client.force_authenticate(user=user)
 
@@ -1893,7 +2269,7 @@ def test_cancellation_wins_against_a_blocked_worker() -> None:
         pytest.skip("Row locking requires PostgreSQL")
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
-    user = get_user_model().objects.create_user(username="cancel-operator")
+    user = get_user_model().objects.create_user(username="cancel-operator", is_staff=True)
     client = APIClient()
     client.force_authenticate(user=user)
     started = threading.Event()
@@ -1962,7 +2338,7 @@ def test_repository_scan_records_archive_access_failure(
 
     result.refresh_from_db()
     assert result.status == ScanRun.Status.FAILED
-    assert "HTTP 404" in result.error_summary
+    assert "checkout failed" in result.error_summary
     assert "ref" in result.error_summary
     assert "access" in result.error_summary
     assert "SECRET_SENTINEL" not in result.error_summary
@@ -1996,9 +2372,161 @@ def test_repository_scan_records_rejected_archive_download_redirect(
 
     result.refresh_from_db()
     assert result.status == ScanRun.Status.FAILED
-    assert "HTTP 302" in result.error_summary
+    assert "checkout failed" in result.error_summary
     assert "SECRET_SENTINEL" not in result.error_summary
     assert result.sbom_documents.count() == 0
+
+
+def test_repository_scan_records_corrupt_archive_member(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(
+        asset=asset, owner="example", repository_name="repo", credential_env="TEST_GITHUB_TOKEN"
+    )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    monkeypatch.setenv("TEST_GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(
+        github, "_request_archive_url", lambda *_args: "https://codeload.github.com/test"
+    )
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as zipped:
+        zipped.writestr("repo-main/file.txt", "safe-file-contents")
+    payload = archive.getvalue().replace(b"safe-file-contents", b"fake-file-contents", 1)
+
+    class FakeResponse(io.BytesIO):
+        headers: Message
+
+    class FakeOpener:
+        def open(self, request: Request, timeout: int) -> FakeResponse:
+            response = FakeResponse(payload)
+            response.headers = Message()
+            return response
+
+    monkeypatch.setattr(github, "build_opener", lambda *_handlers: FakeOpener())
+    result = services.scan_registered_repository(scan.pk)
+
+    result.refresh_from_db()
+    assert result.status == ScanRun.Status.FAILED
+    assert result.metadata["diagnostic_codes"] == ["repository_checkout_failed"]
+    assert result.metadata["temporary_directory_retained"] is True
+    assert result.sbom_documents.count() == 0
+
+
+@pytest.mark.parametrize(
+    ("stage", "exception_type", "code", "summary"),
+    [
+        (
+            "credential",
+            services.ConfigurationError,
+            "credential_missing",
+            "Repository credential is unavailable in the worker environment.",
+        ),
+        (
+            "checkout",
+            ScannerExecutionError,
+            "repository_checkout_failed",
+            "Repository checkout failed; check the reference, access, and connection.",
+        ),
+        (
+            "sbom",
+            ScannerExecutionError,
+            "repository_sbom_failed",
+            "Required repository SBOM scan failed.",
+        ),
+        (
+            "sbom",
+            services.SBOMValidationError,
+            "repository_sbom_failed",
+            "Required repository SBOM scan failed.",
+        ),
+        (
+            "parse",
+            services.SBOMValidationError,
+            "sbom_invalid",
+            "Generated SBOM failed validation.",
+        ),
+        (
+            "ingest",
+            services.SBOMValidationError,
+            "sbom_invalid",
+            "Generated SBOM failed validation.",
+        ),
+    ],
+)
+def test_repository_failure_summary_does_not_expose_exception(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    stage: str,
+    exception_type: type[Exception],
+    code: str,
+    summary: str,
+) -> None:
+    asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(
+        asset=asset, owner="example", repository_name="repo", credential_env="TEST_GITHUB_TOKEN"
+    )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    sbom = json.loads(SBOM_FIXTURE.read_text(encoding="utf-8"))
+    monkeypatch.setenv("TEST_GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(
+        services,
+        "checkout_github_repository",
+        lambda *_a, **_k: github.RepositoryCheckout(tmp_path, "a" * 64, "b" * 40),
+    )
+    monkeypatch.setattr(
+        services, "run_trivy_sbom", lambda *_a, **_k: (ProcessResult(0, b"", b""), sbom)
+    )
+    monkeypatch.setattr(
+        services, "run_osv_scanner", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(
+        services, "run_trivy_findings", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(services, "scanner_version", lambda *_a, **_k: "1.0")
+    monkeypatch.setattr(services, "list_dependabot_alerts", lambda *_a: [])
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise exception_type("private-failure-sentinel")
+
+    target = {
+        "credential": "resolve_environment_value",
+        "checkout": "checkout_github_repository",
+        "sbom": "run_trivy_sbom",
+        "parse": "parse_sbom",
+        "ingest": "ingest_sbom",
+    }[stage]
+    monkeypatch.setattr(services, target, fail)
+    services.scan_registered_repository(scan.pk)
+    scan.refresh_from_db()
+
+    assert scan.status == ScanRun.Status.FAILED
+    assert scan.finished_at is not None
+    assert scan.error_summary == summary
+    assert scan.metadata["diagnostic_codes"] == [code]
+    if stage in {"sbom", "parse", "ingest"}:
+        assert scan.metadata["repository_archive_sha256"] == "a" * 64
+        assert scan.metadata["repository_resolved_commit"] == "b" * 40
+    else:
+        assert "repository_archive_sha256" not in scan.metadata
+        assert "repository_resolved_commit" not in scan.metadata
+    if stage == "credential":
+        assert "temporary_directory_retained" not in scan.metadata
+    else:
+        assert scan.metadata["temporary_directory_retained"] is True
+    assert not scan.sbom_documents.exists()
+    reader = get_user_model().objects.create_user(username="failed-repository-reader")
+    client = APIClient()
+    client.force_authenticate(reader)
+    for path in ("/api/scans/", f"/api/scans/{scan.pk}/"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert "private-failure-sentinel" not in json.dumps(response.data)
+        if stage in {"sbom", "parse", "ingest"}:
+            assert "a" * 64 in json.dumps(response.data)
+            assert "b" * 40 in json.dumps(response.data)
+        if stage != "credential":
+            assert scan.metadata["temporary_directory_name"] in json.dumps(response.data)
 
 
 def test_dependabot_denial_keeps_scan_partial_and_preserves_sbom(
@@ -2035,16 +2563,103 @@ def test_dependabot_denial_keeps_scan_partial_and_preserves_sbom(
     result.refresh_from_db()
     assert result.status == ScanRun.Status.PARTIAL
     assert result.sbom_documents.count() == 1
-    assert "HTTP 403" in result.warnings[0]
     assert "permissions" in result.warnings[0]
     assert "SECRET_SENTINEL" not in result.warnings[0]
     assert "Dependabot alerts: read" in result.warnings[0]
-    assert "Dependabot alerts are enabled" in result.warnings[0]
+    assert "alerts are enabled" in result.warnings[0]
     assert "dependabot_unavailable" in result.metadata["diagnostic_codes"]
     assert result.metadata["source_results"]["github_dependabot"] == {
         "status": "unavailable",
         "finding_count": None,
     }
+
+
+@pytest.mark.parametrize(
+    ("alerts_case", "source_status", "finding_count"),
+    [
+        ("valid_then_invalid", "unavailable", None),
+        ("invalid_then_valid", "unavailable", None),
+        ("valid", "available", 1),
+        ("empty", "available", 0),
+    ],
+)
+def test_dependabot_results_are_atomic_and_coverage_is_honest(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    osv_output: bytes,
+    alerts_case: str,
+    source_status: str,
+    finding_count: int | None,
+) -> None:
+    asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(
+        asset=asset, owner="example", repository_name="repo", credential_env="TEST_GITHUB_TOKEN"
+    )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    sbom = json.loads(SBOM_FIXTURE.read_text(encoding="utf-8"))
+    valid_alert = {
+        "number": 123,
+        "dependency": {"package": {"name": "Flask", "ecosystem": "pip"}},
+        "security_advisory": {"ghsa_id": "GHSA-aaaa-bbbb-cccc"},
+        "security_vulnerability": {"vulnerable_version_range": "< 2.0"},
+    }
+    invalid_alert = {"number": 456, "private": "SENTINEL_PRIVATE_ALERT"}
+    alerts = {
+        "valid_then_invalid": [valid_alert, invalid_alert],
+        "invalid_then_valid": [invalid_alert, valid_alert],
+        "valid": [valid_alert],
+        "empty": [],
+    }[alerts_case]
+    monkeypatch.setenv("TEST_GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(
+        services, "run_trivy_sbom", lambda *_a, **_k: (ProcessResult(0, b"", b""), sbom)
+    )
+    monkeypatch.setattr(
+        services,
+        "run_osv_scanner",
+        lambda *_a, **_k: (
+            ProcessResult(0, osv_output, b""),
+            adapters.parse_osv_output(osv_output, tmp_path),
+        ),
+    )
+    monkeypatch.setattr(
+        services, "run_trivy_findings", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(services, "scanner_version", lambda *_a, **_k: "1.0")
+    monkeypatch.setattr(services, "list_dependabot_alerts", lambda *_a: alerts)
+
+    result = services.scan_repository_checkout(scan, tmp_path)
+    result.refresh_from_db()
+
+    assert result.status == (
+        ScanRun.Status.PARTIAL if source_status == "unavailable" else ScanRun.Status.SUCCEEDED
+    )
+    assert result.metadata["source_results"]["github_dependabot"] == {
+        "status": source_status,
+        "finding_count": finding_count,
+    }
+    assert result.sbom_documents.count() == 1
+    assert result.findings.filter(source=Finding.Source.OSV_SCANNER).count() == 1
+    assert result.findings.filter(source=Finding.Source.GITHUB_DEPENDABOT).count() == (
+        finding_count if finding_count is not None else 0
+    )
+    assert "SENTINEL_PRIVATE_ALERT" not in json.dumps(result.metadata)
+    assert "SENTINEL_PRIVATE_ALERT" not in json.dumps(result.warnings)
+    user = get_user_model().objects.create_user(username="dependabot-reader")
+    client = APIClient()
+    client.force_login(user)
+    response = client.get(f"/api/scans/{scan.pk}/")
+    assert response.status_code == 200
+    assert response.data["metadata"]["source_results"]["github_dependabot"] == {
+        "status": source_status,
+        "finding_count": finding_count,
+    }
+    detail = " ".join(client.get(f"/history/{scan.pk}/").content.decode().split())
+    if source_status == "unavailable":
+        assert "GitHub Dependabot: no disponible" in detail
+    else:
+        assert f"GitHub Dependabot: disponible · {finding_count} hallazgos" in detail
+    assert "SENTINEL_PRIVATE_ALERT" not in detail
 
 
 def test_github_archive_extraction_rejects_path_traversal(tmp_path: Path) -> None:
@@ -2056,6 +2671,45 @@ def test_github_archive_extraction_rejects_path_traversal(tmp_path: Path) -> Non
         github._extract_archive(archive_path, tmp_path / "extract")
 
     assert not (tmp_path / "escape.txt").exists()
+
+
+@pytest.mark.parametrize("invalid", ["encrypted", "compression"])
+def test_github_archive_rejects_unreadable_members(tmp_path: Path, invalid: str) -> None:
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr("repo-main/file.txt", "test")
+    data = bytearray(archive.getvalue())
+    local = data.index(b"PK\x03\x04")
+    central = data.index(b"PK\x01\x02")
+    if invalid == "encrypted":
+        struct.pack_into("<H", data, local + 6, 1)
+        struct.pack_into("<H", data, central + 8, 1)
+    else:
+        struct.pack_into("<H", data, local + 8, 99)
+        struct.pack_into("<H", data, central + 10, 99)
+    path = tmp_path / "archive.zip"
+    path.write_bytes(data)
+    destination = tmp_path / "checkout"
+    destination.mkdir()
+
+    with pytest.raises(ScannerExecutionError):
+        github._extract_archive(path, destination)
+    assert not (destination / "file.txt").exists()
+
+
+def test_github_archive_rejects_excessive_expanded_size(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(github, "MAX_ARCHIVE_EXPANDED_BYTES", 3)
+    archive = tmp_path / "archive.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr("repo-main/file.txt", "test")
+    destination = tmp_path / "checkout"
+    destination.mkdir()
+
+    with pytest.raises(ScannerExecutionError, match="expanded size limit"):
+        github._extract_archive(archive, destination)
+    assert not (destination / "file.txt").exists()
 
 
 def test_github_archive_extraction_accepts_expected_repository_layout(
@@ -2230,9 +2884,7 @@ def test_scanner_partial_result_keeps_sbom_and_warnings(
 
     assert result.status == ScanRun.Status.PARTIAL
     assert result.sbom_documents.count() == 1
-    assert result.warnings == [
-        "OSV-Scanner scan unavailable: Required scanner is unavailable: osv-scanner"
-    ]
+    assert result.warnings == ["OSV-Scanner scan unavailable."]
     assert result.metadata["source_results"]["osv_scanner"] == {
         "status": "unavailable",
         "finding_count": None,
@@ -2280,7 +2932,7 @@ def test_malformed_trivy_findings_make_repository_scan_partial(
     assert result.status == ScanRun.Status.PARTIAL
     assert result.sbom_documents.count() == 1
     assert result.findings.filter(source=Finding.Source.OSV_SCANNER).count() == 1
-    assert "Trivy scan unavailable: Trivy returned an invalid vulnerability list" in result.warnings
+    assert "Trivy scan unavailable." in result.warnings
     assert "trivy_unavailable" in result.metadata["diagnostic_codes"]
     assert result.metadata["source_results"]["trivy"] == {
         "status": "unavailable",
@@ -2320,6 +2972,64 @@ def test_diagnostics_survive_multiple_warnings_and_correlation_failure(
         "dependabot_unavailable",
         "correlation_unavailable",
     ]
+    assert "private correlation error" not in json.dumps(scan.warnings)
+    assert "Finding correlation unavailable." in scan.warnings
+    reader = get_user_model().objects.create_user(username="diagnostic-reader")
+    client = APIClient()
+    client.force_authenticate(reader)
+    response = client.get(f"/api/scans/{scan.pk}/")
+    assert response.status_code == 200
+    assert "private correlation error" not in json.dumps(response.data)
+    assert "correlation_unavailable" in response.data["metadata"]["diagnostic_codes"]
+
+
+@pytest.mark.parametrize("dependabot_error", [ScannerExecutionError, services.ConfigurationError])
+def test_repository_optional_errors_do_not_expose_exception_text(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, dependabot_error: type[Exception]
+) -> None:
+    asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(
+        asset=asset, owner="example", repository_name="repo", credential_env="TEST_GITHUB_TOKEN"
+    )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    sbom = json.loads(SBOM_FIXTURE.read_text(encoding="utf-8"))
+    monkeypatch.setenv("TEST_GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(
+        services, "run_trivy_sbom", lambda *_a, **_k: (ProcessResult(0, b"", b""), sbom)
+    )
+
+    def fail_scanner(*_args: object, **_kwargs: object) -> None:
+        raise ScannerExecutionError("private-scanner-sentinel")
+
+    def fail_dependabot(*_args: object, **_kwargs: object) -> None:
+        raise dependabot_error("private-dependabot-sentinel")
+
+    monkeypatch.setattr(services, "run_osv_scanner", fail_scanner)
+    monkeypatch.setattr(services, "run_trivy_findings", fail_scanner)
+    monkeypatch.setattr(services, "scanner_version", fail_scanner)
+    monkeypatch.setattr(services, "list_dependabot_alerts", fail_dependabot)
+
+    services.scan_repository_checkout(scan, tmp_path)
+    scan.refresh_from_db()
+
+    assert scan.status == ScanRun.Status.PARTIAL
+    assert scan.sbom_documents.count() == 1
+    assert scan.metadata["diagnostic_codes"] == [
+        "osv_unavailable",
+        "trivy_unavailable",
+        "trivy_version_unavailable",
+        "osv_version_unavailable",
+        "dependabot_unavailable",
+    ]
+    assert scan.metadata["source_results"]["github_dependabot"]["status"] == "unavailable"
+    assert "private-" not in json.dumps(scan.warnings)
+    reader = get_user_model().objects.create_user(username="optional-error-reader")
+    client = APIClient()
+    client.force_authenticate(reader)
+    for path in ("/api/scans/", f"/api/scans/{scan.pk}/"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert "private-" not in json.dumps(response.data)
 
 
 def test_invalid_generated_sbom_stops_before_optional_scans(
@@ -2351,6 +3061,88 @@ def test_invalid_generated_sbom_stops_before_optional_scans(
     assert result.status == ScanRun.Status.FAILED
     assert result.metadata["diagnostic_codes"] == ["sbom_invalid"]
     assert "Generated SBOM failed validation" in result.error_summary
+    assert not result.sbom_documents.exists()
+
+
+def test_repository_scan_rejects_unapproved_credential_before_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(
+        asset=asset,
+        owner="example",
+        repository_name="repo",
+        credential_env="CICLOSEC_DJANGO_SECRET_KEY",
+    )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+
+    def unexpected_call(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Unapproved credentials must not be resolved or sent")
+
+    monkeypatch.setattr(services, "resolve_environment_value", unexpected_call)
+    monkeypatch.setattr(services, "checkout_github_repository", unexpected_call)
+    result = services.scan_registered_repository(scan.pk)
+    result.refresh_from_db()
+    assert result.status == ScanRun.Status.FAILED
+    assert result.metadata["diagnostic_codes"] == ["credential_not_authorized"]
+
+
+def test_checkout_scan_rejects_unapproved_credential_before_scanners(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(
+        asset=asset,
+        owner="example",
+        repository_name="repo",
+        credential_env="CICLOSEC_DATABASE_URL",
+    )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+
+    def unexpected_call(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("A source with an unapproved credential must not execute scanners")
+
+    monkeypatch.setattr(services, "run_trivy_sbom", unexpected_call)
+    monkeypatch.setattr(services, "resolve_environment_value", unexpected_call)
+    result = services.scan_repository_checkout(scan, tmp_path)
+    result.refresh_from_db()
+    assert result.status == ScanRun.Status.FAILED
+    assert result.metadata["diagnostic_codes"] == ["credential_not_authorized"]
+
+
+def test_repository_scan_rechecks_credential_policy_before_dependabot(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(
+        asset=asset, owner="example", repository_name="repo", credential_env="TEST_GITHUB_TOKEN"
+    )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    sbom = json.loads(SBOM_FIXTURE.read_text(encoding="utf-8"))
+    monkeypatch.setattr(
+        services, "run_trivy_sbom", lambda *_a, **_k: (ProcessResult(0, b"", b""), sbom)
+    )
+    monkeypatch.setattr(
+        services, "run_osv_scanner", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(
+        services, "run_trivy_findings", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+
+    def revoke(*_args: object, **_kwargs: object) -> str:
+        services.settings.CICLOSEC_CONFIG.github.allowed_credential_envs = []
+        return "test"
+
+    def unexpected_call(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("A revoked credential must not be resolved or sent")
+
+    monkeypatch.setattr(services, "scanner_version", revoke)
+    monkeypatch.setattr(services, "resolve_environment_value", unexpected_call)
+    monkeypatch.setattr(services, "list_dependabot_alerts", unexpected_call)
+    result = services.scan_repository_checkout(scan, tmp_path)
+    result.refresh_from_db()
+    assert result.status == ScanRun.Status.FAILED
+    assert result.metadata["diagnostic_codes"] == ["credential_not_authorized"]
     assert not result.sbom_documents.exists()
 
 
@@ -2417,7 +3209,10 @@ def test_local_container_image_scan_persists_sbom_findings_and_digest(
         lambda *_args, **_kwargs: image_id,
     )
 
-    def run_image_sbom(*_args: object, **_kwargs: object) -> tuple[ProcessResult, dict]:
+    def run_image_sbom(
+        _image_id: str, root: Path, *_args: object, **_kwargs: object
+    ) -> tuple[ProcessResult, dict]:
+        (root / "synthetic-cache").write_text("test", encoding="utf-8")
         if source_change != "none":
             update_container_image_source(container_image, image_reference="ciclosec:other")
             if source_change == "restore":
@@ -2442,6 +3237,9 @@ def test_local_container_image_scan_persists_sbom_findings_and_digest(
     result = services.scan_registered_container_image(scan_run.pk)
 
     container_image.refresh_from_db()
+    directory = tmp_path / result.metadata["temporary_directory_name"]
+    assert result.metadata["temporary_directory_retained"] is True
+    assert (directory / "synthetic-cache").read_text(encoding="utf-8") == "test"
     assert result.status == (
         ScanRun.Status.SUCCEEDED if source_change == "none" else ScanRun.Status.PARTIAL
     )
@@ -2463,6 +3261,54 @@ def test_local_container_image_scan_persists_sbom_findings_and_digest(
     assert result.metadata["image_digest"] == image_id
     secret_finding = result.findings.get(kind=Finding.Kind.SECRET)
     assert "SECRET_VALUE_SENTINEL" not in json.dumps(secret_finding.evidence)
+
+
+def test_image_optional_errors_do_not_expose_exception_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    image_reference = "ciclosec:fixture"
+    asset = Asset.objects.create(name="local-image", kind=Asset.Kind.CONTAINER_IMAGE)
+    ContainerImage.objects.create(asset=asset, image_reference=image_reference)
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    sbom = json.loads(SBOM_FIXTURE.read_text(encoding="utf-8"))
+    config = CicloSecConfig.model_validate(
+        {
+            "docker": {
+                "enabled": True,
+                "allow_local_daemon": True,
+                "images": [{"reference": image_reference}],
+            }
+        }
+    )
+    monkeypatch.setattr(services.settings, "CICLOSEC_CONFIG", config)
+    monkeypatch.setattr(
+        services, "resolve_local_docker_image", lambda *_a, **_k: "sha256:" + "a" * 64
+    )
+    monkeypatch.setattr(
+        services, "run_trivy_image_sbom", lambda *_a, **_k: (ProcessResult(0, b"", b""), sbom)
+    )
+
+    def fail_scanner(*_args: object, **_kwargs: object) -> None:
+        raise ScannerExecutionError("private-image-sentinel")
+
+    monkeypatch.setattr(services, "run_trivy_image_findings", fail_scanner)
+    monkeypatch.setattr(services, "scanner_version", fail_scanner)
+    services.scan_registered_container_image(scan.pk)
+    scan.refresh_from_db()
+
+    assert scan.status == ScanRun.Status.PARTIAL
+    assert scan.sbom_documents.count() == 1
+    assert scan.metadata["diagnostic_codes"] == [
+        "image_findings_unavailable",
+        "trivy_version_unavailable",
+    ]
+    assert scan.warnings == ["Trivy image findings unavailable.", "Trivy version unavailable."]
+    reader = get_user_model().objects.create_user(username="image-error-reader")
+    client = APIClient()
+    client.force_authenticate(reader)
+    response = client.get(f"/api/scans/{scan.pk}/")
+    assert response.status_code == 200
+    assert "private-image-sentinel" not in json.dumps(response.data)
 
 
 def test_local_container_image_scan_rejects_non_allowlisted_reference(
@@ -2518,9 +3364,101 @@ def test_local_container_image_scan_fails_when_docker_is_unavailable(
 
     container_image.refresh_from_db()
     assert result.status == ScanRun.Status.FAILED
-    assert "Docker daemon is unavailable" in result.error_summary
+    assert result.error_summary == (
+        "Required local image SBOM scan failed; check Docker and the local scanner."
+    )
     assert container_image.resolved_digest == ""
     assert result.sbom_documents.count() == 0
+
+
+@pytest.mark.parametrize(
+    ("stage", "exception_type", "code", "summary"),
+    [
+        (
+            "resolve",
+            ScannerExecutionError,
+            "image_sbom_failed",
+            "Required local image SBOM scan failed; check Docker and the local scanner.",
+        ),
+        (
+            "sbom",
+            ScannerExecutionError,
+            "image_sbom_failed",
+            "Required local image SBOM scan failed; check Docker and the local scanner.",
+        ),
+        (
+            "sbom",
+            services.SBOMValidationError,
+            "image_sbom_failed",
+            "Required local image SBOM scan failed; check Docker and the local scanner.",
+        ),
+        (
+            "ingest",
+            services.SBOMValidationError,
+            "sbom_invalid",
+            "Generated image SBOM failed validation.",
+        ),
+    ],
+)
+def test_image_failure_summary_does_not_expose_exception(
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+    exception_type: type[Exception],
+    code: str,
+    summary: str,
+) -> None:
+    image_reference = "ciclosec:fixture"
+    asset = Asset.objects.create(name="local-image", kind=Asset.Kind.CONTAINER_IMAGE)
+    image = ContainerImage.objects.create(asset=asset, image_reference=image_reference)
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    sbom = json.loads(SBOM_FIXTURE.read_text(encoding="utf-8"))
+    config = CicloSecConfig.model_validate(
+        {
+            "docker": {
+                "enabled": True,
+                "allow_local_daemon": True,
+                "images": [{"reference": image_reference}],
+            }
+        }
+    )
+    monkeypatch.setattr(services.settings, "CICLOSEC_CONFIG", config)
+    monkeypatch.setattr(
+        services, "resolve_local_docker_image", lambda *_a, **_k: "sha256:" + "a" * 64
+    )
+    monkeypatch.setattr(
+        services, "run_trivy_image_sbom", lambda *_a, **_k: (ProcessResult(0, b"", b""), sbom)
+    )
+    monkeypatch.setattr(
+        services, "run_trivy_image_findings", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(services, "scanner_version", lambda *_a, **_k: "1.0")
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise exception_type("private-failure-sentinel")
+
+    target = {
+        "resolve": "resolve_local_docker_image",
+        "sbom": "run_trivy_image_sbom",
+        "ingest": "ingest_sbom",
+    }[stage]
+    monkeypatch.setattr(services, target, fail)
+    services.scan_registered_container_image(scan.pk)
+    scan.refresh_from_db()
+    image.refresh_from_db()
+
+    assert scan.status == ScanRun.Status.FAILED
+    assert scan.finished_at is not None
+    assert scan.error_summary == summary
+    assert scan.metadata["diagnostic_codes"] == [code]
+    assert not scan.sbom_documents.exists()
+    assert image.resolved_digest == ""
+    reader = get_user_model().objects.create_user(username="failed-image-reader")
+    client = APIClient()
+    client.force_authenticate(reader)
+    for path in ("/api/scans/", f"/api/scans/{scan.pk}/"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert "private-failure-sentinel" not in json.dumps(response.data)
 
 
 def test_scan_request_requires_local_on_demand_opt_in(
@@ -2534,7 +3472,7 @@ def test_scan_request_requires_local_on_demand_opt_in(
 
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     Repository.objects.create(asset=asset, owner="ciclogreen", repository_name="backend")
-    user = get_user_model().objects.create_user(username="scan-test")
+    user = get_user_model().objects.create_user(username="scan-test", is_staff=True)
     client = APIClient()
     client.force_authenticate(user=user)
 
@@ -2562,7 +3500,9 @@ def test_scan_request_rejects_repository_without_network_authorization(
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     Repository.objects.create(asset=asset, owner="example", repository_name="repo")
     client = APIClient()
-    client.force_authenticate(user=get_user_model().objects.create_user(username="no-network"))
+    client.force_authenticate(
+        user=get_user_model().objects.create_user(username="no-network", is_staff=True)
+    )
     queued: list[int] = []
     monkeypatch.setattr(scan_views.scan_repository_task, "delay", queued.append)
 
@@ -2582,7 +3522,7 @@ def test_scan_request_rejects_disabled_asset(monkeypatch: pytest.MonkeyPatch, ki
     config = CicloSecConfig.model_validate({"scanning": {"execution": {"allow_on_demand": True}}})
     monkeypatch.setattr(services.settings, "CICLOSEC_CONFIG", config)
     asset = Asset.objects.create(name="disabled", kind=kind, enabled=False)
-    user = get_user_model().objects.create_user(username="disabled-scan-test")
+    user = get_user_model().objects.create_user(username="disabled-scan-test", is_staff=True)
     client = APIClient()
     client.force_authenticate(user=user)
 
@@ -2625,7 +3565,7 @@ def test_scan_request_queues_an_allowlisted_local_image(
     )
     asset = Asset.objects.create(name="local-image", kind=Asset.Kind.CONTAINER_IMAGE)
     ContainerImage.objects.create(asset=asset, image_reference=image_reference)
-    user = get_user_model().objects.create_user(username="image-scan-test")
+    user = get_user_model().objects.create_user(username="image-scan-test", is_staff=True)
     client = APIClient()
     client.force_authenticate(user=user)
 
@@ -2651,7 +3591,7 @@ def test_scan_request_rejects_an_existing_active_scan(
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     Repository.objects.create(asset=asset, owner="example", repository_name="repo")
     existing = ScanRun.objects.create(asset=asset, scanner_name="test", status=existing_status)
-    user = get_user_model().objects.create_user(username="duplicate-scan")
+    user = get_user_model().objects.create_user(username="duplicate-scan", is_staff=True)
     client = APIClient()
     client.force_authenticate(user=user)
     queued: list[int] = []
@@ -2678,7 +3618,7 @@ def test_scan_request_allows_new_scan_after_completion(monkeypatch: pytest.Monke
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     Repository.objects.create(asset=asset, owner="example", repository_name="repo")
     ScanRun.objects.create(asset=asset, scanner_name="test", status=ScanRun.Status.FAILED)
-    user = get_user_model().objects.create_user(username="new-scan")
+    user = get_user_model().objects.create_user(username="new-scan", is_staff=True)
     client = APIClient()
     client.force_authenticate(user=user)
     queued: list[int] = []
@@ -2704,7 +3644,7 @@ def test_scan_request_rejects_full_default_queue(monkeypatch: pytest.MonkeyPatch
     ScanRun.objects.bulk_create([ScanRun(asset=old_asset, scanner_name="test") for _ in range(50)])
     asset = Asset.objects.create(name="new", kind=Asset.Kind.REPOSITORY)
     Repository.objects.create(asset=asset, owner="example", repository_name="repo")
-    user = get_user_model().objects.create_user(username="queue-full")
+    user = get_user_model().objects.create_user(username="queue-full", is_staff=True)
     client = APIClient()
     client.force_authenticate(user=user)
     queued: list[int] = []
@@ -2736,7 +3676,7 @@ def test_queue_capacity_counts_only_queued_and_is_released_after_cancel(
     ScanRun.objects.create(asset=asset, scanner_name="test", status=ScanRun.Status.RUNNING)
     new_asset = Asset.objects.create(name="new", kind=Asset.Kind.REPOSITORY)
     Repository.objects.create(asset=new_asset, owner="example", repository_name="repo")
-    user = get_user_model().objects.create_user(username="queue-release")
+    user = get_user_model().objects.create_user(username="queue-release", is_staff=True)
     client = APIClient()
     client.force_authenticate(user=user)
     queued: list[int] = []
@@ -2772,7 +3712,9 @@ def test_duplicate_scan_conflict_is_preserved_when_queue_is_full(
     Repository.objects.create(asset=asset, owner="example", repository_name="repo")
     pending = ScanRun.objects.create(asset=asset, scanner_name="test")
     client = APIClient()
-    client.force_authenticate(user=get_user_model().objects.create_user(username="queue-duplicate"))
+    client.force_authenticate(
+        user=get_user_model().objects.create_user(username="queue-duplicate", is_staff=True)
+    )
 
     response = client.post("/api/scans/", {"asset": asset.pk}, format="json")
 
@@ -2801,7 +3743,7 @@ def test_simultaneous_requests_respect_configured_queue_capacity(
     assets = [Asset.objects.create(name=f"asset-{i}", kind=Asset.Kind.REPOSITORY) for i in range(2)]
     for i, asset in enumerate(assets):
         Repository.objects.create(asset=asset, owner="example", repository_name=f"repo-{i}")
-    user = get_user_model().objects.create_user(username="concurrent-queue")
+    user = get_user_model().objects.create_user(username="concurrent-queue", is_staff=True)
     barrier = threading.Barrier(2)
     worker_pids: list[int] = []
 
@@ -2864,7 +3806,7 @@ def test_simultaneous_scan_requests_for_same_asset_are_serialized(
     monkeypatch.setattr(scan_views.scan_repository_task, "delay", queued.append)
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     Repository.objects.create(asset=asset, owner="example", repository_name="repo")
-    user = get_user_model().objects.create_user(username="concurrent-scan")
+    user = get_user_model().objects.create_user(username="concurrent-scan", is_staff=True)
     barrier = threading.Barrier(2)
 
     def request_scan() -> tuple[int, int]:
@@ -2908,7 +3850,7 @@ def test_scan_request_waits_for_asset_lock_before_checking_active_scans(
     monkeypatch.setattr(scan_views.scan_repository_task, "delay", unexpected_dispatch)
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     Repository.objects.create(asset=asset, owner="example", repository_name="repo")
-    user = get_user_model().objects.create_user(username="waiting-scan")
+    user = get_user_model().objects.create_user(username="waiting-scan", is_staff=True)
     started = threading.Event()
     worker_pid: list[int] = []
 
@@ -2970,7 +3912,7 @@ def test_scan_task_is_sent_only_after_transaction_commit(
     monkeypatch.setattr(scan_views.scan_repository_task, "delay", queued.append)
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     Repository.objects.create(asset=asset, owner="example", repository_name="repo")
-    user = get_user_model().objects.create_user(username="transactional-scan")
+    user = get_user_model().objects.create_user(username="transactional-scan", is_staff=True)
     client = APIClient()
     client.force_authenticate(user=user)
 
@@ -3024,7 +3966,7 @@ def test_scan_dispatch_failure_is_uncertain_without_overwriting_worker_state(
         Repository.objects.create(asset=asset, owner="example", repository_name="repo")
     else:
         ContainerImage.objects.create(asset=asset, image_reference="ciclosec:fixture")
-    user = get_user_model().objects.create_user(username="broker-failure")
+    user = get_user_model().objects.create_user(username="broker-failure", is_staff=True)
     client = APIClient()
     client.force_authenticate(user=user)
 
@@ -3065,7 +4007,7 @@ def test_deferred_dispatch_failure_is_recorded_after_outer_commit(
     )
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     Repository.objects.create(asset=asset, owner="example", repository_name="repo")
-    user = get_user_model().objects.create_user(username="deferred-broker-failure")
+    user = get_user_model().objects.create_user(username="deferred-broker-failure", is_staff=True)
     client = APIClient()
     client.force_authenticate(user=user)
 
@@ -3099,7 +4041,7 @@ def test_unreachable_local_broker_records_uncertain_dispatch(
     )
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     Repository.objects.create(asset=asset, owner="example", repository_name="repo")
-    user = get_user_model().objects.create_user(username="unreachable-broker")
+    user = get_user_model().objects.create_user(username="unreachable-broker", is_staff=True)
     client = APIClient()
     client.force_authenticate(user=user)
 

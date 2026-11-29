@@ -19,6 +19,20 @@ its working directory and the required environment variables. The server reads
 the same local configuration and environment variables as Django. `stdout` is
 reserved for MCP protocol messages; diagnostics are sent to `stderr`.
 
+The read-only tools do not authenticate a separate Django user for each call
+or enforce per-asset access. Anyone controlling the MCP host and its stdio
+connection can read their results. Asset names, component identities, paths,
+finding descriptions and human decision reasons can be sensitive; host or
+client processing may transmit them elsewhere. Only connect trusted hosts and
+review the data-sharing policy before exposing real results.
+
+The six general read-only tools below rely on this host boundary, not on a
+Django role. The manual synchronization status tool additionally requires
+the enabled synchronization feature and an authenticated active staff
+account. Both write tools require their respective opt-in, confirmation and an
+authenticated active staff account, including when that account is a
+superuser. These rules differ from the UI/API role matrix in [API](API.md).
+
 ## Read-only tools
 
 - `list_assets`: paginated asset identities and operational context; no
@@ -81,7 +95,17 @@ complete. `get_manual_intelligence_sync_status` reports the latest manual
 request per provider and requires the same enabled setting and authentication.
 An uncertain delivery must be investigated before retrying; it does not prove
 that the broker rejected the task. This write tool is marked as having external
-effects; all other tools are read-only.
+effects; `review_finding` also writes, but does not contact providers.
+The reservation transaction locks and rechecks the synchronization setting
+and then the account's active and staff flags, including for superusers.
+Disabling the setting or revoking the account before the corresponding lock prevents
+publication; revocation after the reservations commit does not cancel those
+tasks. Status reads recheck those flags but do not lock them for the entire
+read. Authentication happens before these checks; the password is not checked
+again under the lock. Authorized requests are
+audited per provider with the actor and MCP channel before publication;
+reservation outcomes do not prove delivery or completion. Failed authorization
+and requests made before the audit migration are not attributed retroactively.
 
 ## Human finding decisions
 
@@ -92,7 +116,13 @@ credentials used by the MCP server. The tool requires `confirm: true`, a
 finding ID, a status (`open`, `assigned`, `accepted_risk`, `false_positive`,
 or `closed`), and a reason. It may accept an active user's `assignee_id`.
 
-The decision is recorded as an immutable audit event and remains separate from
+The decision is recorded as an audit event and remains separate from
 the technical affected status and risk assessment. The REST API exposes the
-same operation through `POST /api/findings/{id}/decision/` for staff users.
-Neither interface reruns scanners or overwrites scanner findings.
+same operation through `POST /api/findings/{id}/decision/` for active operators
+and superusers. The MCP decision transaction locks and rechecks the decision
+setting, then the active and staff flags, including for superusers: a
+revocation committed before the corresponding lock prevents the decision;
+a later revocation does not undo a committed
+decision. Authentication occurs before the lock, not again during it.
+Neither interface reruns scanners or overwrites scanner findings. Direct
+database access is outside these guarantees.

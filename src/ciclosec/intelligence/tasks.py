@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from collections.abc import Callable
 from typing import Any
 
 from celery import shared_task
@@ -25,6 +26,20 @@ def _task_retry_delay(retries: int) -> int:
     base = min(300, 2**retries)
     jitter = int(random.randint(0, max(1, base // 2)))
     return int(base + jitter)
+
+
+def _run_provider(task: Any, sync: Callable[[], SyncOutcome]) -> SyncOutcome:
+    try:
+        return sync()
+    except ProviderSyncError:
+        failure = ProviderSyncError("Provider synchronization failed.")
+    if task.request.retries >= task.max_retries:
+        raise failure
+    raise retry_manual_sync(
+        task,
+        exc=failure,
+        countdown=_task_retry_delay(task.request.retries),
+    )
 
 
 def _outcome_payload(outcome: SyncOutcome) -> dict[str, Any]:
@@ -59,16 +74,7 @@ def _schedule_finding_reevaluation(
 @track_manual_sync
 def sync_cisa_kev_task(self: Any) -> dict[str, Any]:
     """Synchronize the complete KEV snapshot, retrying transient failures."""
-    try:
-        outcome = sync_cisa_kev()
-    except ProviderSyncError as error:
-        if self.request.retries >= self.max_retries:
-            raise
-        raise retry_manual_sync(
-            self,
-            exc=error,
-            countdown=_task_retry_delay(self.request.retries),
-        ) from error
+    outcome = _run_provider(self, sync_cisa_kev)
     payload = _outcome_payload(outcome)
     _schedule_finding_reevaluation(outcome, self, payload)
     return payload
@@ -88,16 +94,7 @@ def sync_osv_task(self: Any, batches_remaining: int = 1) -> dict[str, Any]:
         raise ValueError("OSV batches_remaining must be an integer between 1 and 10")
     if not 1 <= batches_remaining <= 10:
         raise ValueError("OSV batches_remaining must be an integer between 1 and 10")
-    try:
-        outcome = sync_osv()
-    except ProviderSyncError as error:
-        if self.request.retries >= self.max_retries:
-            raise
-        raise retry_manual_sync(
-            self,
-            exc=error,
-            countdown=_task_retry_delay(self.request.retries),
-        ) from error
+    outcome = _run_provider(self, sync_osv)
 
     payload = _outcome_payload(outcome)
     if outcome.continue_bootstrap and batches_remaining > 1:
@@ -124,16 +121,7 @@ def sync_osv_task(self: Any, batches_remaining: int = 1) -> dict[str, Any]:
 @track_manual_sync
 def sync_github_advisories_task(self: Any) -> dict[str, Any]:
     """Synchronize reviewed GitHub advisories, retrying transient failures."""
-    try:
-        outcome = sync_github_advisories()
-    except ProviderSyncError as error:
-        if self.request.retries >= self.max_retries:
-            raise
-        raise retry_manual_sync(
-            self,
-            exc=error,
-            countdown=_task_retry_delay(self.request.retries),
-        ) from error
+    outcome = _run_provider(self, sync_github_advisories)
     payload = _outcome_payload(outcome)
     _schedule_finding_reevaluation(outcome, self, payload)
     return payload
@@ -149,16 +137,7 @@ def sync_github_advisories_task(self: Any) -> dict[str, Any]:
 @track_manual_sync
 def sync_nvd_task(self: Any) -> dict[str, Any]:
     """Synchronize NVD CVE changes, retrying transient failures."""
-    try:
-        outcome = sync_nvd()
-    except ProviderSyncError as error:
-        if self.request.retries >= self.max_retries:
-            raise
-        raise retry_manual_sync(
-            self,
-            exc=error,
-            countdown=_task_retry_delay(self.request.retries),
-        ) from error
+    outcome = _run_provider(self, sync_nvd)
     payload = _outcome_payload(outcome)
     _schedule_finding_reevaluation(outcome, self, payload)
     return payload
@@ -174,16 +153,7 @@ def sync_nvd_task(self: Any) -> dict[str, Any]:
 @track_manual_sync
 def sync_epss_task(self: Any) -> dict[str, Any]:
     """Refresh EPSS scores for known CVEs and continue bounded batches."""
-    try:
-        outcome = sync_epss()
-    except ProviderSyncError as error:
-        if self.request.retries >= self.max_retries:
-            raise
-        raise retry_manual_sync(
-            self,
-            exc=error,
-            countdown=_task_retry_delay(self.request.retries),
-        ) from error
+    outcome = _run_provider(self, sync_epss)
 
     payload = _outcome_payload(outcome)
     _schedule_finding_reevaluation(outcome, self, payload)

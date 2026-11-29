@@ -2,9 +2,11 @@
 
 from typing import Any
 
+from django.conf import settings
 from rest_framework import serializers
 
 from ciclosec.assets.models import Asset, ContainerImage
+from ciclosec.common.config import GitHubCredentialNotAuthorized
 from ciclosec.common.settings_service import get_effective_config
 from ciclosec.scans.models import ScanRun
 
@@ -48,6 +50,12 @@ class ScanRunSerializer(serializers.ModelSerializer[ScanRun]):
                 raise serializers.ValidationError(
                     "Repository source configuration is required before scanning."
                 )
+            try:
+                settings.CICLOSEC_CONFIG.github.credential_name(asset.repository.credential_env)
+            except GitHubCredentialNotAuthorized:
+                raise serializers.ValidationError(
+                    "The repository credential variable is not authorized by local configuration."
+                ) from None
             return asset
         if asset.kind == Asset.Kind.CONTAINER_IMAGE:
             try:

@@ -1,7 +1,7 @@
 """Authenticated API for requesting and viewing repository scans."""
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal
 
 from django.conf import settings
 from django.db import transaction
@@ -13,13 +13,13 @@ from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.mixins import CreateModelMixin, ListModelMixin, RetrieveModelMixin
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 
 from ciclosec.assets.models import Asset
 from ciclosec.common.api_pagination import LimitOffsetListMixin
+from ciclosec.common.permissions import OperatorOrReadOnly, lock_active_operator
 from ciclosec.common.settings_service import effective_config
 from ciclosec.scanners.tasks import scan_container_image_task, scan_repository_task
 from ciclosec.scans.api.serializers import ScanRunSerializer
@@ -31,9 +31,11 @@ from ciclosec.scans.services import (
     create_scan_for_locked_asset,
     dispatch_scan,
     get_scan_queue_status,
+    record_scan_action,
 )
 
 
+@method_decorator(never_cache, name="dispatch")
 class ScanRunViewSet(
     LimitOffsetListMixin,
     CreateModelMixin,
@@ -45,7 +47,7 @@ class ScanRunViewSet(
 
     queryset = ScanRun.objects.select_related("asset").all()
     serializer_class = ScanRunSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [OperatorOrReadOnly]
     http_method_names = ["get", "post", "head", "options"]
 
     def filter_queryset(self, queryset: Any) -> Any:
@@ -69,6 +71,7 @@ class ScanRunViewSet(
         self,
         request: Request,
         *args: Any,
+        audit_channel: Literal["API", "dashboard"] = "API",
         **kwargs: Any,
     ) -> Response:
         if not effective_config(settings.CICLOSEC_CONFIG).scanning.execution.allow_on_demand:
@@ -77,6 +80,7 @@ class ScanRunViewSet(
         serializer.is_valid(raise_exception=True)
         dispatch_failed = False
         with transaction.atomic():
+            lock_active_operator(request.user)
             asset = Asset.objects.select_for_update().get(pk=serializer.validated_data["asset"].pk)
             serializer.validate_asset(asset)
             try:
@@ -108,6 +112,9 @@ class ScanRunViewSet(
                 )
 
             serializer.instance = scan_run
+            record_scan_action(
+                scan=scan_run, actor_id=request.user.pk, operation="request", channel=audit_channel
+            )
 
             def dispatch() -> None:
                 nonlocal dispatch_failed
@@ -134,7 +141,12 @@ class ScanRunViewSet(
         return Response(serializer.data, status=status.HTTP_202_ACCEPTED, headers=headers)
 
     @action(detail=True, methods=["post"], url_path="cancel-queued")
-    def cancel_queued(self, request: Request, pk: str | None = None) -> Response:
+    def cancel_queued(
+        self,
+        request: Request,
+        pk: str | None = None,
+        audit_channel: Literal["API", "dashboard"] = "API",
+    ) -> Response:
         confirmation = request.data.get("confirm") if isinstance(request.data, Mapping) else None
         if confirmation is not True and confirmation != "true":
             return Response(
@@ -142,6 +154,7 @@ class ScanRunViewSet(
                 status=status.HTTP_400_BAD_REQUEST,
             )
         with transaction.atomic():
+            lock_active_operator(request.user)
             scan = get_object_or_404(ScanRun.objects.select_for_update(), pk=pk)
             if scan.status != ScanRun.Status.QUEUED or scan.started_at is not None:
                 return Response(
@@ -154,4 +167,7 @@ class ScanRunViewSet(
             scan.finished_at = timezone.now()
             scan.metadata = {**scan.metadata, "cancelled_by_user_id": request.user.pk}
             scan.save(update_fields=["status", "finished_at", "metadata"])
+            record_scan_action(
+                scan=scan, actor_id=request.user.pk, operation="cancel", channel=audit_channel
+            )
         return Response({"id": scan.pk, "status": scan.status})

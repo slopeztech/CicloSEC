@@ -16,6 +16,7 @@ if not apps.ready:
 
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.models import AbstractBaseUser
+from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError
 from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
@@ -31,7 +32,7 @@ from ciclosec.intelligence.manual_sync_service import (
     get_manual_sync_status,
     request_manual_sync,
 )
-from ciclosec.intelligence.models import AdvisoryRecord
+from ciclosec.intelligence.models import AdvisoryRecord, ManualSyncAuditEntry
 from ciclosec.intelligence.services import get_source_freshness
 from ciclosec.inventory import services as inventory_services
 from ciclosec.mcp.schemas import (
@@ -216,10 +217,14 @@ def review_finding(
             reason=reason,
             actor=operator,
             assignee=assignee,
+            require_staff=True,
+            require_mcp_permission=True,
         )
     except finding_services.FindingDecisionError as error:
         raise ValueError(str(error)) from None
-    except DatabaseError:
+    except PermissionDenied:
+        raise PermissionError("MCP administrator authorization was revoked.") from None
+    except (DatabaseError, ConfigurationError, ConfigurationState.DoesNotExist):
         raise RuntimeError("The human finding decision could not be recorded.") from None
     return FindingDecisionResult(
         finding_id=decision.finding_id,
@@ -253,7 +258,11 @@ def get_manual_intelligence_sync_status() -> ManualSyncResult:
     """Report manually requested intelligence synchronization status to an administrator."""
     operator = _intelligence_operator()
     try:
-        return ManualSyncResult.model_validate(get_manual_sync_status(actor=operator))
+        return ManualSyncResult.model_validate(
+            get_manual_sync_status(actor=operator, require_staff=True)
+        )
+    except PermissionDenied:
+        raise PermissionError("MCP administrator authorization was revoked.") from None
     except DatabaseError:
         raise RuntimeError("Intelligence synchronization status is unavailable.") from None
 
@@ -265,8 +274,19 @@ def request_intelligence_sync(confirm: StrictBool) -> ManualSyncResult:
         raise ValueError("Explicit confirmation is required.")
     operator = _intelligence_operator()
     try:
-        return ManualSyncResult.model_validate(request_manual_sync(actor=operator, confirm=True))
-    except (DatabaseError, ManualSyncUnavailable):
+        return ManualSyncResult.model_validate(
+            request_manual_sync(
+                actor=operator, confirm=True, channel=ManualSyncAuditEntry.Channel.MCP
+            )
+        )
+    except PermissionDenied:
+        raise PermissionError("MCP administrator authorization was revoked.") from None
+    except (
+        DatabaseError,
+        ConfigurationError,
+        ConfigurationState.DoesNotExist,
+        ManualSyncUnavailable,
+    ):
         raise RuntimeError(
             "Intelligence synchronization is unavailable; inspect its status before retrying."
         ) from None

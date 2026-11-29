@@ -5,8 +5,8 @@
 Completar los 14 ámbitos pendientes para que una persona autorizada pueda
 instalar CicloSec, configurarlo, analizar activos permitidos, interpretar y
 gestionar los resultados y recuperarse de fallos. Este documento desarrolla
-operativamente el hito local del [roadmap vigente](docs/roadmap.md); no declara
-terminadas sus puertas ni sustituye el plan de producción.
+operativamente el hito local; no declara terminadas sus puertas ni sustituye
+un plan de producción.
 
 El orden propuesto respeta las dependencias, pero no exige ejecutar pruebas
 externas anticipadamente: los casos reales que requieran autorización pueden
@@ -17,8 +17,7 @@ qué funciona, qué no se ha probado y por qué.
 **Fuera de alcance de este documento:** declarar listo el despliegue de
 producción, exponer MCP por red, habilitar infraestructura SSH o registros
 remotos, y prometer cobertura universal. Esas capacidades requieren alcance y
-aprobación propios. El [roadmap vigente](docs/roadmap.md) conserva las fases de
-producción.
+aprobación propios. La producción requiere un plan y una aprobación separados.
 
 ## 2. Estado y reglas comunes
 
@@ -108,6 +107,13 @@ y mantener su fase y cualquier aceptación dependiente abiertas.
 **Objetivo:** una sección segura y modular que administre las opciones
 existentes y refleje qué configuración utiliza cada proceso.
 
+**Estado:** la fase 2 de `next-steps.md` queda cerrada para las opciones
+existentes y los estados comprobables. El [catálogo de configuración](docs/DEVELOPMENT.md#configuration-catalogue-and-precedence)
+documenta consumidores, precedencia y opciones sin efecto operativo. Esta fase
+del roadmap permanece en curso: idiomas y capacidades futuras siguen fuera de
+la sección y no hay observación por instancia de web, workers o MCP externo.
+No se han desplegado automáticamente los cambios recientes.
+
 **Pasos**
 1. Completar el catálogo de opciones: tipo, validación, sensibilidad,
    categoría, proceso consumidor y si requiere reinicio. Distinguir opciones
@@ -147,9 +153,83 @@ ningún servicio presentado como actualizado sin evidencia.
 **Objetivo:** administrar cuentas y aplicar de manera consistente la matriz de
 acceso del hito local.
 
+**Estado:** la fase de permisos de `next-steps.md` queda cerrada para las
+operaciones existentes y las decisiones aprobadas, con pruebas aisladas en
+PostgreSQL y Redis. Este apartado del roadmap conserva como pendientes las
+capacidades futuras indicadas a continuación; no implica despliegue ni
+preparación para producción.
+
+**Matriz objetivo:** las operaciones disponibles y sus condiciones concretas
+se detallan en la [matriz vigente](docs/API.md#matriz-de-acceso-vigente).
+Las capacidades todavía inexistentes no se presentan como implementadas:
+
+| Acción | Anónimo | Lector | Operador | Administrador |
+|---|---|---|---|---|
+| Iniciar sesión | Sí | Sí | Sí | Sí |
+| Consultar panel, activos, historial, componentes, hallazgos y frescura | No | Sí | Sí | Sí |
+| Crear, editar, habilitar o deshabilitar activos y fuentes | No | No | Sí | Sí |
+| Solicitar escaneo o sincronización manual autorizada | No | No | Sí | Sí |
+| Revisar, asignar o registrar decisiones sobre hallazgos | No | No | Sí | Sí |
+| Exportar un SBOM completo | Pendiente | Pendiente | Pendiente | Pendiente |
+| Administrar usuarios | No | No | No | Sí |
+| Administrar canales de notificación | Pendiente | Pendiente | Pendiente | Pendiente |
+| Revertir una equivalencia desde UI/API | Pendiente | Pendiente | Pendiente | Pendiente |
+
+Como asignación aprobada, los usuarios no staff serán lectores, los staff
+operadores y los superadministradores administrarán cuentas y configuración;
+no se modificarán cuentas existentes automáticamente. Los permisos no
+especificados requieren una decisión explícita. Para borrados se ha acordado
+restringir la eliminación de activos y fuentes a superadministradores, con
+confirmación, y no permitir eliminar cuentas. Los cambios de activos y fuentes,
+la solicitud y cancelación de escaneos y el acceso al administrador Django
+disponen de controles iniciales. Al crear o editar activos y fuentes desde UI
+o API, y al solicitar, programar o cancelar escaneos, el actor se comprueba
+de nuevo bajo bloqueo PostgreSQL antes de guardar; la validación previa de
+formularios y serializers no es atómica con esa comprobación. Este control no
+cubre comandos ni accesos directos a la base. Las altas y guardados por UI/API
+quedan registrados con actor, canal y tipo e ID del recurso, sin valores; el
+fallo de auditoría revierte la escritura. El historial no es inmutable ni
+reconstruye cambios anteriores. Un listado de solo lectura en Django admin,
+limitado a superadministradores activos, muestra los eventos reconocidos de
+activos, fuentes, solicitudes manuales, cancelaciones y cambios de programación
+de todos los actores, sin valores de recursos. Las solicitudes manuales y
+cancelaciones UI/API registran actor, canal e ID de escaneo en la misma
+transacción; si falla la auditoría, no se conserva la reserva ni se cancela el
+escaneo. La habilitación o reautorización y deshabilitación efectiva registran
+el ID del activo en la misma transacción; fallar la auditoría revierte el cambio.
+Estos eventos no acreditan entrega ni ejecución; las pausas automáticas y
+escaneos programados no se atribuyen a usuarios. En escaneos,
+revocarlo después no cancela lo ya aceptado ni deshabilita programaciones.
+La reversión solo está disponible mediante consola con operador autodeclarado,
+sin autenticación de roles de sesión; no existe aún en UI, API ni MCP.
+Los formularios de cuentas de Django admin
+protegen al último superadministrador activo en PostgreSQL; no protegen cambios
+efectuados por comandos externos o mediante acceso directo a la base. Los
+grupos tienen confirmación y auditoría en Django admin; la guía de implementación
+describe la recuperación interactiva local. Las decisiones de hallazgos desde
+UI y API admiten operadores y superadministradores activos; su servicio
+recomprueba al actor con bloqueo PostgreSQL antes de guardar la auditoría. MCP
+conserva sus requisitos de habilitación, credenciales y staff, que se
+revalidan para escrituras incluso si el actor sigue siendo superadministrador.
+La sincronización manual admite operadores y superadministradores activos y
+revalida al actor antes de reservar trabajos; audita actor, canal y resultado de
+la reserva por proveedor. Una revocación posterior no cancela trabajos ya
+aceptados; los registros históricos previos no se atribuyen retroactivamente.
+La guía de API inventaría los datos que ve un lector: no hay aislamiento por
+activo y los textos y metadatos persistidos pueden contener información
+sensible. Las API de activos, fuentes, escaneos y hallazgos indican a los
+clientes que no almacenen las respuestas en caché; no eliminan datos ya
+guardados ni controlan clientes o registros externos. MCP no autentica un
+usuario Django por cada lectura, por lo que su host debe ser de confianza.
+Las fuentes GitHub solo pueden seleccionar el token predeterminado o nombres
+autorizados explícitamente en el YAML local. Los workers actualizados verifican
+la política antes de usar la credencial; las fuentes anteriores con nombres
+no autorizados quedan bloqueadas hasta corregirlas o autorizarlas. El cambio
+requiere una actualización coordinada de web y workers, sin modificar fuentes
+automáticamente.
+
 **Pasos**
-1. Contrastar la matriz lector/operador/administrador del
-   [roadmap vigente](docs/roadmap.md) con los permisos reales de Django y las
+1. Contrastar la matriz anterior con los permisos reales de Django y las
    decisiones recientes: la gestión de cuentas, activación y roles existentes
    queda restringida a superadministradores. Resolver explícitamente cualquier
    cambio de comportamiento necesario antes de retirar permisos actuales.
@@ -262,6 +342,20 @@ de que un trabajo existente no es sobrescrito ni relanzado sin revisión.
 **Cierre:** límites y recuperación documentados y demostrados en entornos
 aislados, con estados y limitaciones visibles en UI y API.
 
+**Avance:** los nuevos checkout de GitHub registran la huella del ZIP
+descargado, no un commit verificado. Se validaron 416 pruebas con PostgreSQL y
+Redis propios, dos pruebas de reinicio de servicios propios y procesos
+sintéticos Windows y Linux. La ejecución Linux no fue la suite completa.
+Continúan abiertos la limpieza segura de temporales usados por procesos
+escapados y los límites efectivos de CPU, memoria, disco y red. No desplegado.
+Se ha elegido diseñar aislamiento verificable para Linux y Windows, con
+escáneres sin red; es un diseño pendiente, no una garantía implementada.
+Los nuevos trabajos conservan sus temporales para revisión, también ante
+fallos; las pruebas sintéticas con archivos abiertos pasaron en Windows y Linux.
+Esto consume disco y no reemplaza el aislamiento ni verifica que estén libres.
+Errores de creación de directorio y archivos ZIP corruptos o incompatibles
+producen fallos registrados antes de iniciar los escáneres.
+
 ### 06. GitHub y Dependabot
 
 **Objetivo:** validar acceso mínimo y resultados para repositorios autorizados,
@@ -289,6 +383,14 @@ credenciales. Registrar solo evidencia saneada.
 
 **Cierre:** caso privado y Dependabot probados realmente, con resultados y
 limitaciones visibles en UI y API. Sin caso autorizado, mantener fase abierta.
+
+**Avance simulado:** una respuesta Dependabot con una alerta inválida se marca
+no disponible sin guardar alertas parciales, preservando las demás fuentes. Se
+validaron cero alertas frente a fuente no disponible y límites mediante
+fixtures. Los checkout nuevos resuelven la ref mediante GitHub y solicitan el
+ZIP por el SHA informado; si falla la resolución, el escaneo se detiene.
+No se verifica criptográficamente el ZIP contra ese SHA. La aceptación real
+sigue bloqueada hasta obtener autorización.
 
 ### 07. SBOM y ecosistemas
 

@@ -5,8 +5,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
+from django.contrib.admin.models import ADDITION, CHANGE, LogEntry
+from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
-from django.db.models import OuterRef, Subquery
+from django.db.models import Model, OuterRef, Subquery
 from django.utils import timezone
 
 from ciclosec.assets.models import Asset, ContainerImage, Repository
@@ -15,6 +17,11 @@ from ciclosec.common.settings_service import get_effective_config
 from ciclosec.scans.models import ScanRun
 
 SourceStatus = Literal["matched", "changed", "unknown"]
+ASSET_WRITE_AUDIT_MESSAGES = {
+    ADDITION: {"API": "Created via API", "dashboard": "Created via dashboard"},
+    CHANGE: {"API": "Saved via API", "dashboard": "Saved via dashboard"},
+}
+ASSET_DELETION_AUDIT_MESSAGE = "Confirmed API deletion"
 _SOURCE_FIELDS = (
     "repository__id",
     "repository__provider",
@@ -25,6 +32,23 @@ _SOURCE_FIELDS = (
     "container_image__image_reference",
     "container_image__source_revision",
 )
+
+
+def record_asset_write(
+    *, actor_id: int | None, obj: Model, created: bool, channel: Literal["API", "dashboard"]
+) -> None:
+    """Record a saved asset or source within the caller's transaction, without field values."""
+    if actor_id is None or obj.pk is None:
+        raise ValueError("Audit requires a saved actor and resource.")
+    action = ADDITION if created else CHANGE
+    LogEntry.objects.create(
+        user_id=actor_id,
+        content_type=ContentType.objects.get_for_model(obj),
+        object_id=str(obj.pk),
+        object_repr=f"{obj._meta.label} #{obj.pk}",
+        action_flag=action,
+        change_message=ASSET_WRITE_AUDIT_MESSAGES[action][channel],
+    )
 
 
 def update_repository_source(

@@ -1,5 +1,6 @@
 """Common vulnerability identifiers and intelligence provenance."""
 
+from django.conf import settings
 from django.db import models
 
 
@@ -251,6 +252,45 @@ class ManualSyncRequest(models.Model):
                 ),
                 name="unique_active_manual_intelligence_sync",
             )
+        ]
+
+
+class ManualSyncAuditEntry(models.Model):
+    """Authorization and reservation outcome for one provider in a manual request."""
+
+    class Channel(models.TextChoices):
+        WEB = "web", "Web"
+        API = "api", "API"
+        MCP = "mcp", "MCP"
+        INTERNAL = "internal", "Internal"
+
+    class Outcome(models.TextChoices):
+        RESERVED = "reserved", "Reserved"
+        DUPLICATE = "duplicate", "Duplicate"
+        CONFLICT = "conflict", "Conflict"
+
+    request_id = models.UUIDField(db_index=True)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    channel = models.CharField(max_length=16, choices=Channel.choices)
+    provider = models.CharField(max_length=32, choices=AdvisoryRecord.Provider.choices)
+    reservation = models.ForeignKey(
+        ManualSyncRequest, on_delete=models.PROTECT, null=True, blank=True, related_name="audit"
+    )
+    outcome = models.CharField(max_length=16, choices=Outcome.choices)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["request_id", "provider"], name="unique_manual_sync_audit_provider"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(outcome="conflict", reservation__isnull=True)
+                    | models.Q(outcome__in=["reserved", "duplicate"], reservation__isnull=False)
+                ),
+                name="manual_sync_audit_outcome_reservation",
+            ),
         ]
 
 

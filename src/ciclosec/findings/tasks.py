@@ -2,7 +2,7 @@
 
 from celery import shared_task
 
-from ciclosec.findings.services import reevaluate_findings
+from ciclosec.findings.services import CorrelationError, reevaluate_findings
 
 
 @shared_task(  # type: ignore[untyped-decorator]
@@ -11,4 +11,8 @@ from ciclosec.findings.services import reevaluate_findings
 )
 def reevaluate_findings_task() -> int:
     """Reevaluate saved findings without invoking asset scanners."""
-    return reevaluate_findings()
+    try:
+        return reevaluate_findings()
+    except CorrelationError:
+        failure = CorrelationError("Finding correlation failed.")
+    raise failure

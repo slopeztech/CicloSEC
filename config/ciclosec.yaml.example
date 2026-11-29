@@ -32,6 +32,8 @@ scanning:
 github:
   enabled: true
   token_env: CICLOSEC_GITHUB_TOKEN
+  # Additional GitHub token variable names explicitly authorized by the administrator.
+  allowed_credential_envs: []
   # Register repository assets through the authenticated API.
   # This list does not bootstrap database records.
   repositories: []

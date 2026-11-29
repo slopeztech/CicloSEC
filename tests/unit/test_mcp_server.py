@@ -5,6 +5,7 @@ import asyncio
 import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -109,8 +110,8 @@ def test_mcp_intelligence_sync_requires_confirmation_and_uses_authenticated_staf
     monkeypatch.setenv("CICLOSEC_MCP_ADMIN_PASSWORD", "test-password")
     calls = []
 
-    def submit(*, actor: object, confirm: bool) -> dict[str, object]:
-        calls.append((actor, confirm))
+    def submit(*, actor: object, confirm: bool, channel: str) -> dict[str, object]:
+        calls.append((actor, confirm, channel))
         return {
             "providers": [
                 {
@@ -129,7 +130,7 @@ def test_mcp_intelligence_sync_requires_confirmation_and_uses_authenticated_staf
         mcp_server.request_intelligence_sync(confirm=False)
     assert calls == []
     result = mcp_server.request_intelligence_sync(confirm=True)
-    assert calls == [(user, True)]
+    assert calls == [(user, True, "mcp")]
     assert result.providers[0].status == "queued"
     assert "test-password" not in result.model_dump_json()
 
@@ -146,6 +147,42 @@ def test_mcp_intelligence_sync_redacts_database_errors(monkeypatch: pytest.Monke
     with pytest.raises(RuntimeError, match="inspect its status") as error:
         mcp_server.request_intelligence_sync(confirm=True)
     assert "internal-database-detail" not in str(error.value)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("operation", ["read", "write"])
+def test_mcp_intelligence_sync_reports_revoked_authorization(
+    monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    actor = get_user_model().objects.create_user(username="revoked-sync", is_staff=True)
+    monkeypatch.setattr(mcp_server, "_intelligence_operator", lambda: actor)
+
+    def deny(**kwargs: object) -> None:
+        raise PermissionDenied("Sensitive internal detail")
+
+    if operation == "read":
+        monkeypatch.setattr(mcp_server, "get_manual_sync_status", deny)
+    else:
+        monkeypatch.setattr(mcp_server, "request_manual_sync", deny)
+    with pytest.raises(PermissionError, match="authorization was revoked") as error:
+        if operation == "read":
+            mcp_server.get_manual_intelligence_sync_status()
+        else:
+            mcp_server.request_intelligence_sync(confirm=True)
+    assert "Sensitive internal detail" not in str(error.value)
+
+
+@pytest.mark.django_db
+def test_mcp_manual_status_rechecks_staff_for_superuser(monkeypatch: pytest.MonkeyPatch) -> None:
+    actor = get_user_model().objects.create_user(
+        username="mcp-revoked-staff", is_staff=True, is_superuser=True
+    )
+    monkeypatch.setattr(mcp_server, "_intelligence_operator", lambda: actor)
+    get_user_model().objects.filter(pk=actor.pk).update(is_staff=False)
+
+    with pytest.raises(PermissionError, match="authorization was revoked"):
+        mcp_server.get_manual_intelligence_sync_status()
+    assert mcp_server.get_manual_sync_status(actor=actor)["providers"]
 
 
 def test_mcp_protocol_rejects_non_boolean_confirmation(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -202,4 +239,57 @@ def test_mcp_finding_review_requires_opt_in_confirmation_and_staff(
         confirm=True,
     )
     assert calls[0]["finding_id"] == 42
+    assert calls[0]["require_staff"] is True
+    assert calls[0]["require_mcp_permission"] is True
     assert result.status == "accepted_risk"
+
+
+@pytest.mark.django_db
+def test_mcp_finding_review_reports_revoked_authorization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor = get_user_model().objects.create_user(username="revoked-mcp", is_staff=True)
+    monkeypatch.setattr(mcp_server, "_finding_decision_operator", lambda: actor)
+
+    def deny(**kwargs: object) -> None:
+        raise PermissionDenied("Sensitive internal detail")
+
+    monkeypatch.setattr(mcp_server.finding_services, "review_finding", deny)
+    with pytest.raises(PermissionError, match="authorization was revoked") as error:
+        mcp_server.review_finding(
+            finding_id=1, status="closed", reason="Synthetic review", confirm=True
+        )
+    assert "Sensitive internal detail" not in str(error.value)
+
+
+@pytest.mark.django_db
+def test_mcp_finding_review_rechecks_staff_for_superuser(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ciclosec.assets.models import Asset
+    from ciclosec.findings.models import Finding, FindingDecisionEvent
+    from ciclosec.scans.models import ScanRun
+
+    actor = get_user_model().objects.create_user(
+        username="revoked-review-staff", is_staff=True, is_superuser=True
+    )
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_finding_decisions", True)
+    asset = Asset.objects.create(name="fixture", kind=Asset.Kind.REPOSITORY)
+    scan = ScanRun.objects.create(asset=asset, scanner_name="fixture")
+    finding = Finding.objects.create(
+        scan_run=scan,
+        asset=asset,
+        source=Finding.Source.TRIVY,
+        kind=Finding.Kind.SECRET,
+        fingerprint="a" * 64,
+    )
+    monkeypatch.setattr(mcp_server, "_finding_decision_operator", lambda: actor)
+    get_user_model().objects.filter(pk=actor.pk).update(is_staff=False)
+
+    with pytest.raises(PermissionError, match="authorization was revoked"):
+        mcp_server.review_finding(
+            finding_id=finding.pk, status="closed", reason="Review", confirm=True
+        )
+    assert not FindingDecisionEvent.objects.filter(finding=finding).exists()
+    decision = mcp_server.finding_services.review_finding(
+        finding_id=finding.pk, status="closed", reason="Review", actor=actor
+    )
+    assert decision.status == "closed"

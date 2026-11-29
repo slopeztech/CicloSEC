@@ -1,8 +1,12 @@
 {% extends "web/base.html" %}
 {% block title %}Activos · CicloSec{% endblock %}
 {% block content %}
-  {% url 'asset-create' as create_url %}
-  {% include "web/partials/page_heading.html" with eyebrow="Inventario" title="Activos" description="Gestiona los repositorios e imágenes autorizados para el análisis local." action_url=create_url action_label="+ Registrar activo" only %}
+  {% if user.is_staff or user.is_superuser %}
+    {% url 'asset-create' as create_url %}
+    {% include "web/partials/page_heading.html" with eyebrow="Inventario" title="Activos" description="Gestiona los repositorios e imágenes autorizados para el análisis local." action_url=create_url action_label="+ Registrar activo" only %}
+  {% else %}
+    {% include "web/partials/page_heading.html" with eyebrow="Inventario" title="Activos" description="Repositorios e imágenes autorizados para el análisis local." only %}
+  {% endif %}
   <section class="panel data-panel">
     <form class="filter-form" method="get" role="search">
       {% include "web/partials/form_fields.html" with form=form only %}

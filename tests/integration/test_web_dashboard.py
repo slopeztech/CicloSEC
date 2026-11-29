@@ -7,7 +7,10 @@ from uuid import uuid4
 
 import pytest
 from django.conf import settings
+from django.contrib.admin.models import ADDITION, CHANGE, LogEntry
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.db import DatabaseError, IntegrityError
 from django.test import Client
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -40,6 +43,83 @@ def test_dashboard_redirects_anonymous_users_to_login(client: Client) -> None:
     assert b"CicloSec" in login.content
 
 
+@pytest.mark.parametrize("role", ["reader", "operator", "superuser", "inactive"])
+def test_dashboard_api_requires_active_user_even_with_forced_authentication(role: str) -> None:
+    user = get_user_model().objects.create_user(
+        username=role,
+        is_staff=role == "operator",
+        is_superuser=role == "superuser",
+        is_active=role != "inactive",
+    )
+    client = APIClient()
+    client.force_authenticate(user=user)
+    assert client.get("/api/dashboard/").status_code == (403 if role == "inactive" else 200)
+
+
+def test_reader_cannot_change_assets_or_scans_and_sees_no_action_buttons(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user = get_user_model().objects.create_user(username="reader")
+    client.force_login(user)
+    asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=asset, owner="example", repository_name="backend")
+    scan = ScanRun.objects.create(asset=asset, scanner_name="test")
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.scanning.execution, "allow_on_demand", True)
+    monkeypatch.setattr(
+        settings.CICLOSEC_CONFIG.scanning.execution,
+        "allow_repository_scanners_with_network",
+        True,
+    )
+    assert b"Registrar activo" not in client.get("/assets/").content
+    detail = client.get(f"/assets/{asset.pk}/")
+    assert b"Editar activo" not in detail.content
+    assert b"Solicitar escaneo" not in detail.content
+    assert b"Solicitar escaneo" not in client.get("/").content
+    assert b"Escanear un activo" not in client.get("/").content
+    assert b"Cancelar escaneo en cola" not in client.get(f"/history/{scan.pk}/").content
+    assert client.get("/assets/new/").status_code == 403
+    assert client.post("/assets/new/", {}).status_code == 403
+    assert client.post(f"/assets/{asset.pk}/edit/", {}).status_code == 403
+    assert client.post(f"/assets/{asset.pk}/scan/", {"asset": asset.pk}).status_code == 403
+    assert client.post(f"/assets/{asset.pk}/schedule/", {"enabled": "false"}).status_code == 403
+    assert client.post(f"/history/{scan.pk}/cancel/", {"confirm": "true"}).status_code == 403
+    api = APIClient()
+    api.force_authenticate(user=user)
+    assert api.post("/api/scans/", {"asset": asset.pk}, format="json").status_code == 403
+    assert (
+        api.post(
+            f"/api/scans/{scan.pk}/cancel-queued/", {"confirm": True}, format="json"
+        ).status_code
+        == 403
+    )
+    scan.refresh_from_db()
+    assert scan.status == ScanRun.Status.QUEUED
+    assert ScanRun.objects.count() == 1
+
+
+def test_django_admin_excludes_staff_even_with_user_permissions_and_blocks_account_deletion(
+    client: Client,
+) -> None:
+    operator = get_user_model().objects.create_user(username="operator", is_staff=True)
+    operator.user_permissions.add(Permission.objects.get(codename="change_user"))
+    client.force_login(operator)
+    assert client.get("/admin/").status_code == 302
+    assert client.get("/admin/auth/user/").status_code == 302
+
+    admin = get_user_model().objects.create_superuser(username="admin", password="test-password")
+    client.force_login(admin)
+    assert client.get("/admin/auth/user/").status_code == 200
+    assert client.get(f"/admin/auth/user/{operator.pk}/delete/").status_code == 403
+    assert (
+        client.post(f"/admin/auth/user/{operator.pk}/delete/", {"post": "yes"}).status_code == 403
+    )
+    client.post(
+        "/admin/auth/user/",
+        {"action": "delete_selected", "_selected_action": str(operator.pk), "post": "yes"},
+    )
+    assert get_user_model().objects.filter(pk=operator.pk).exists()
+
+
 @pytest.mark.parametrize(
     ("current", "old"),
     [
@@ -54,7 +134,7 @@ def test_dashboard_redirects_anonymous_users_to_login(client: Client) -> None:
 def test_web_routes_use_english_without_spanish_aliases(
     client: Client, current: str, old: str
 ) -> None:
-    client.force_login(get_user_model().objects.create_user(username="routes-user"))
+    client.force_login(get_user_model().objects.create_user(username="routes-user", is_staff=True))
     assert client.get(current).status_code == 200
     assert client.get(old).status_code == 404
 
@@ -88,9 +168,10 @@ def test_intelligence_update_requires_staff_confirmation_and_csrf(
     assert b"Actualizar todos" in response.content
     calls = []
 
-    def submit(*, actor: object, confirm: bool) -> dict[str, object]:
+    def submit(*, actor: object, confirm: bool, channel: str) -> dict[str, object]:
         if not confirm:
             raise ManualSyncConfirmationRequired("confirmation required")
+        assert channel == "web"
         calls.append(actor)
         return {
             "providers": [
@@ -344,7 +425,7 @@ def test_dashboard_hides_manual_scan_form_when_configuration_disables_it(
         "allow_on_demand",
         False,
     )
-    user = get_user_model().objects.create_user(username="manual-disabled-user")
+    user = get_user_model().objects.create_user(username="manual-disabled-user", is_staff=True)
     client.force_login(user)
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     Repository.objects.create(asset=asset, owner="example", repository_name="backend")
@@ -360,7 +441,7 @@ def test_dashboard_exposes_csrf_protected_manual_scan_form_when_enabled(
     client: Client,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    user = get_user_model().objects.create_user(username="manual-enabled-user")
+    user = get_user_model().objects.create_user(username="manual-enabled-user", is_staff=True)
     client.force_login(user)
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     Repository.objects.create(asset=asset, owner="example", repository_name="backend")
@@ -541,7 +622,7 @@ def test_dashboard_live_scan_request_returns_json_and_refreshes_scan_status(
 ) -> None:
     from ciclosec.scans.api import views as scan_views
 
-    user = get_user_model().objects.create_user(username="live-scan-user")
+    user = get_user_model().objects.create_user(username="live-scan-user", is_staff=True)
     client.force_login(user)
     asset = Asset.objects.create(name="live-backend", kind=Asset.Kind.REPOSITORY)
     Repository.objects.create(asset=asset, owner="example", repository_name="live-backend")
@@ -776,7 +857,7 @@ def test_dashboard_api_returns_requested_bounded_pages() -> None:
 )
 def test_workspace_pages_require_authentication_and_render(client: Client, path: str) -> None:
     assert client.get(path).status_code == 302
-    user = get_user_model().objects.create_user(username="workspace-user")
+    user = get_user_model().objects.create_user(username="workspace-user", is_staff=True)
     client.force_login(user)
     response = client.get(path)
     assert response.status_code == 200
@@ -786,8 +867,10 @@ def test_workspace_pages_require_authentication_and_render(client: Client, path:
 
 def test_workspace_registers_and_edits_repository_without_exposing_credentials(
     client: Client,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    user = get_user_model().objects.create_user(username="asset-editor")
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.github, "allowed_credential_envs", ["LOCAL_TOKEN"])
+    user = get_user_model().objects.create_user(username="asset-editor", is_staff=True)
     client.force_login(user)
     data = {
         "name": "backend",
@@ -820,6 +903,143 @@ def test_workspace_registers_and_edits_repository_without_exposing_credentials(
     assert duplicate.status_code == 200
     assert "ya está registrada" in duplicate.content.decode()
     assert Asset.objects.count() == 1
+
+
+def test_repository_form_rejects_unapproved_credential_variable(client: Client) -> None:
+    user = get_user_model().objects.create_user(username="asset-editor", is_staff=True)
+    client.force_login(user)
+    response = client.post(
+        "/assets/new/?kind=repository",
+        {
+            "name": "backend",
+            "environment": "local",
+            "exposure": "internal",
+            "enabled": "on",
+            "owner": "example",
+            "repository_name": "backend",
+            "ref": "main",
+            "credential_env": "CICLOSEC_DATABASE_URL",
+        },
+    )
+    assert response.status_code == 200
+    assert "no está autorizada" in response.content.decode()
+    assert not Asset.objects.exists()
+
+
+@pytest.mark.parametrize("kind", ["repository", "container_image"])
+@pytest.mark.parametrize("operation", ["create", "update"])
+def test_asset_form_records_redacted_write_audit(client: Client, kind: str, operation: str) -> None:
+    actor = get_user_model().objects.create_user(username="audit-operator", is_staff=True)
+    client.force_login(actor)
+    data = {
+        "name": "private-asset",
+        "environment": "local",
+        "exposure": "internal",
+        "enabled": "on",
+    }
+    if kind == "repository":
+        data.update({"owner": "private-owner", "repository_name": "repo", "ref": "main"})
+    else:
+        data["image_reference"] = "private-image:local"
+    if operation == "create":
+        path = f"/assets/new/?kind={kind}"
+    else:
+        asset = Asset.objects.create(name="original", kind=kind)
+        if kind == "repository":
+            Repository.objects.create(asset=asset, owner="original", repository_name="repo")
+        else:
+            ContainerImage.objects.create(asset=asset, image_reference="original:local")
+        path = f"/assets/{asset.pk}/edit/"
+    response = client.post(path, data)
+    assert response.status_code == 302
+    asset = Asset.objects.get(name="private-asset")
+    events = list(LogEntry.objects.order_by("pk"))
+    assert len(events) == 2
+    assert {event.content_type.model for event in events} == {
+        "asset",
+        "repository" if kind == "repository" else "containerimage",
+    }
+    assert all(event.user_id == actor.pk for event in events)
+    assert all(
+        event.action_flag == (ADDITION if operation == "create" else CHANGE) for event in events
+    )
+    assert any(
+        event.content_type.model == "asset" and event.object_id == str(asset.pk) for event in events
+    )
+    assert all("private" not in event.object_repr + event.change_message for event in events)
+    assert all("dashboard" in event.change_message for event in events)
+
+
+@pytest.mark.parametrize("operation", ["create", "update"])
+def test_asset_form_rolls_back_both_writes_if_audit_fails(
+    client: Client, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    actor = get_user_model().objects.create_user(username="audit-operator", is_staff=True)
+    client.force_login(actor)
+    if operation == "update":
+        asset = Asset.objects.create(name="original", kind=Asset.Kind.REPOSITORY)
+        Repository.objects.create(asset=asset, owner="original", repository_name="repo")
+        path = f"/assets/{asset.pk}/edit/"
+    else:
+        path = "/assets/new/?kind=repository"
+    before_assets = list(Asset.objects.values())
+    before_repositories = list(Repository.objects.values())
+    original_create = LogEntry.objects.create
+    count = 0
+
+    def fail_second(**kwargs: object) -> LogEntry:
+        nonlocal count
+        count += 1
+        if count == 2:
+            raise IntegrityError("audit unavailable")
+        return original_create(**kwargs)
+
+    monkeypatch.setattr(LogEntry.objects, "create", fail_second)
+    with pytest.raises(IntegrityError, match="audit unavailable"):
+        client.post(
+            path,
+            {
+                "name": "private-asset",
+                "environment": "local",
+                "exposure": "internal",
+                "enabled": "on",
+                "owner": "private-owner",
+                "repository_name": "repo",
+                "ref": "main",
+            },
+        )
+    assert list(Asset.objects.values()) == before_assets
+    assert list(Repository.objects.values()) == before_repositories
+    assert not LogEntry.objects.exists()
+
+
+def test_asset_form_preserves_conflict_response_without_audit(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actor = get_user_model().objects.create_user(username="audit-operator", is_staff=True)
+    client.force_login(actor)
+
+    def fail_save(*_args: object, **_kwargs: object) -> None:
+        raise IntegrityError("source conflict")
+
+    monkeypatch.setattr(Repository, "save", fail_save)
+    response = client.post(
+        "/assets/new/?kind=repository",
+        {
+            "name": "new-asset",
+            "environment": "local",
+            "exposure": "internal",
+            "enabled": "on",
+            "owner": "example",
+            "repository_name": "repo",
+            "ref": "main",
+        },
+    )
+    assert response.status_code == 200
+    assert "conflicto de datos" in response.content.decode()
+    assert not Asset.objects.exists()
+    assert not Repository.objects.exists()
+    assert not LogEntry.objects.exists()
 
 
 def test_history_and_scan_detail_distinguish_request_and_start_times(client: Client) -> None:
@@ -863,6 +1083,10 @@ def test_scan_detail_displays_original_repository_source(client: Client) -> None
                 "repository": "repo",
                 "ref": "release/1",
             },
+            "repository_archive_sha256": "a" * 64,
+            "repository_resolved_commit": "b" * 40,
+            "temporary_directory_retained": True,
+            "temporary_directory_name": "ciclosec-repository-scan-1-synthetic",
             "repository_source_changed": True,
             "private": "never-display-this",
         },
@@ -872,6 +1096,13 @@ def test_scan_detail_displays_original_repository_source(client: Client) -> None
 
     assert response.status_code == 200
     assert b"original/repo@release/1" in response.content
+    assert b"a" * 64 in response.content
+    assert b"b" * 40 in response.content
+    assert "Commit informado por GitHub" in response.content.decode()
+    assert "su contenido no se verificó criptográficamente" in response.content.decode()
+    assert "no un commit verificado" in response.content.decode()
+    assert b"ciclosec-repository-scan-1-synthetic" in response.content
+    assert "se conservó para revisión" in response.content.decode()
     assert "La fuente cambió durante el escaneo" in response.content.decode()
     assert b"never-display-this" not in response.content
 
@@ -881,6 +1112,7 @@ def test_scan_detail_displays_original_repository_source(client: Client) -> None
     [
         ("asset_disabled", "El activo estaba deshabilitado"),
         ("credential_missing", "Falta la credencial de GitHub"),
+        ("temporary_directory_unavailable", "No se pudo crear el directorio temporal"),
         (
             "repository_scanner_network_not_authorized",
             "Los escáneres de repositorio que pueden usar la red no están autorizados",
@@ -999,7 +1231,7 @@ def test_scan_detail_handles_malformed_diagnostics(client: Client, codes: object
 
 
 def test_workspace_creates_image_and_rejects_bad_repository_source(client: Client) -> None:
-    user = get_user_model().objects.create_user(username="source-editor")
+    user = get_user_model().objects.create_user(username="source-editor", is_staff=True)
     client.force_login(user)
     image = client.post(
         "/assets/new/?kind=container_image",
@@ -1083,7 +1315,7 @@ def test_workspace_scan_action_reuses_opt_in_and_redirects(
 ) -> None:
     from ciclosec.scans.api import views as scan_views
 
-    user = get_user_model().objects.create_user(username="web-scan")
+    user = get_user_model().objects.create_user(username="web-scan", is_staff=True)
     client.force_login(user)
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     Repository.objects.create(asset=asset, owner="example", repository_name="backend")
@@ -1097,6 +1329,7 @@ def test_workspace_scan_action_reuses_opt_in_and_redirects(
     disabled = client.post(f"/assets/{asset.pk}/scan/", {"asset": asset.pk}, follow=True)
     assert "deshabilitados" in disabled.content.decode()
     assert not ScanRun.objects.exists()
+    assert not LogEntry.objects.exists()
 
     monkeypatch.setattr(settings.CICLOSEC_CONFIG.scanning.execution, "allow_on_demand", True)
     response = client.post(f"/assets/{asset.pk}/scan/", {"asset": asset.pk})
@@ -1109,7 +1342,7 @@ def test_workspace_scan_action_reuses_opt_in_and_redirects(
 def test_workspace_explains_existing_scan_and_rejects_duplicate(
     client: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    user = get_user_model().objects.create_user(username="active-scan")
+    user = get_user_model().objects.create_user(username="active-scan", is_staff=True)
     client.force_login(user)
     monkeypatch.setattr(settings.CICLOSEC_CONFIG.scanning.execution, "allow_on_demand", True)
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
@@ -1122,12 +1355,13 @@ def test_workspace_explains_existing_scan_and_rejects_duplicate(
     response = client.post(f"/assets/{asset.pk}/scan/", {"asset": asset.pk}, follow=True)
     assert "Ya hay un escaneo activo" in response.content.decode()
     assert ScanRun.objects.filter(asset=asset).count() == 1
+    assert not LogEntry.objects.exists()
 
 
 def test_workspace_explains_full_queue(client: Client, monkeypatch: pytest.MonkeyPatch) -> None:
     from ciclosec.common.config import CicloSecConfig
 
-    user = get_user_model().objects.create_user(username="queue-operator")
+    user = get_user_model().objects.create_user(username="queue-operator", is_staff=True)
     client.force_login(user)
     config = CicloSecConfig.model_validate(
         {"scanning": {"execution": {"allow_on_demand": True, "max_queued_scans": 1}}}
@@ -1143,6 +1377,7 @@ def test_workspace_explains_full_queue(client: Client, monkeypatch: pytest.Monke
 
     assert "La cola de escaneos está llena" in response.content.decode()
     assert not ScanRun.objects.filter(asset=asset).exists()
+    assert not LogEntry.objects.exists()
 
 
 def test_scan_queue_status_is_global_and_redacts_internal_metadata(
@@ -1211,7 +1446,7 @@ def test_scan_queue_status_handles_empty_and_freed_capacity(
 ) -> None:
     from ciclosec.common.config import CicloSecConfig
 
-    user = get_user_model().objects.create_user(username="queue-viewer")
+    user = get_user_model().objects.create_user(username="queue-viewer", is_staff=True)
     client = APIClient()
     client.force_authenticate(user=user)
     monkeypatch.setattr(
@@ -1312,7 +1547,7 @@ def test_workspace_explains_uncertain_dispatch(
 
     from ciclosec.scans.api import views as scan_views
 
-    user = get_user_model().objects.create_user(username="uncertain-scan")
+    user = get_user_model().objects.create_user(username="uncertain-scan", is_staff=True)
     client.force_login(user)
     monkeypatch.setattr(settings.CICLOSEC_CONFIG.scanning.execution, "allow_on_demand", True)
     monkeypatch.setattr(
@@ -1343,7 +1578,7 @@ def test_workspace_explains_uncertain_dispatch(
 def test_authenticated_user_cancels_only_queued_scan(client: Client) -> None:
     from ciclosec.scanners import tasks
 
-    user = get_user_model().objects.create_user(username="cancel-operator")
+    user = get_user_model().objects.create_user(username="cancel-operator", is_staff=True)
     client.force_login(user)
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     scan = ScanRun.objects.create(asset=asset, scanner_name="test")
@@ -1369,6 +1604,72 @@ def test_authenticated_user_cancels_only_queued_scan(client: Client) -> None:
     assert "Cancelar escaneo en cola" not in client.get(f"/history/{scan.pk}/").content.decode()
 
 
+@pytest.mark.parametrize("channel", ["API", "dashboard"])
+def test_scan_cancellation_records_redacted_audit(client: Client, channel: str) -> None:
+    actor = get_user_model().objects.create_user(username="cancel-operator", is_staff=True)
+    asset = Asset.objects.create(name="private-asset", kind=Asset.Kind.REPOSITORY)
+    scan = ScanRun.objects.create(
+        asset=asset, scanner_name="private-scanner", metadata={"private": "secret-value"}
+    )
+    if channel == "API":
+        api = APIClient()
+        api.force_authenticate(actor)
+        response = api.post(
+            f"/api/scans/{scan.pk}/cancel-queued/?audit_channel=dashboard",
+            {"confirm": True},
+            format="json",
+            HTTP_X_CICLOSEC_AUDIT_CHANNEL="dashboard",
+        )
+        assert response.status_code == 200
+    else:
+        client.force_login(actor)
+        response = client.post(
+            f"/history/{scan.pk}/cancel/", {"confirm": "true", "audit_channel": "API"}
+        )
+        assert response.status_code == 302
+    scan.refresh_from_db()
+    assert scan.status == ScanRun.Status.CANCELLED
+    assert scan.metadata == {"private": "secret-value", "cancelled_by_user_id": actor.pk}
+    event = LogEntry.objects.get()
+    assert event.user_id == actor.pk
+    assert event.action_flag == CHANGE
+    assert event.content_type.model == "scanrun"
+    assert event.object_id == str(scan.pk)
+    assert event.change_message == f"Cancelled queued scan via {channel}"
+    assert "private" not in event.object_repr + event.change_message
+    assert "secret-value" not in event.object_repr + event.change_message
+
+
+@pytest.mark.parametrize("channel", ["API", "dashboard"])
+@pytest.mark.parametrize("error_type", [DatabaseError, IntegrityError])
+def test_scan_cancellation_rolls_back_if_audit_fails(
+    client: Client, monkeypatch: pytest.MonkeyPatch, channel: str, error_type: type[DatabaseError]
+) -> None:
+    actor = get_user_model().objects.create_user(username="cancel-operator", is_staff=True)
+    asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
+    scan = ScanRun.objects.create(
+        asset=asset, scanner_name="test", metadata={"dispatch_uncertain": True}
+    )
+
+    def fail_audit(**_kwargs: object) -> None:
+        raise error_type("audit unavailable")
+
+    monkeypatch.setattr(LogEntry.objects, "create", fail_audit)
+    with pytest.raises(error_type, match="audit unavailable"):
+        if channel == "API":
+            api = APIClient()
+            api.force_authenticate(actor)
+            api.post(f"/api/scans/{scan.pk}/cancel-queued/", {"confirm": True}, format="json")
+        else:
+            client.force_login(actor)
+            client.post(f"/history/{scan.pk}/cancel/", {"confirm": "true"})
+    scan.refresh_from_db()
+    assert scan.status == ScanRun.Status.QUEUED
+    assert scan.finished_at is None
+    assert scan.metadata == {"dispatch_uncertain": True}
+    assert not LogEntry.objects.exists()
+
+
 @pytest.mark.parametrize(
     "scan_status",
     [
@@ -1379,7 +1680,7 @@ def test_authenticated_user_cancels_only_queued_scan(client: Client) -> None:
     ],
 )
 def test_scan_cancellation_rejects_nonqueued_states(scan_status: str) -> None:
-    user = get_user_model().objects.create_user(username="cancel-api")
+    user = get_user_model().objects.create_user(username="cancel-api", is_staff=True)
     client = APIClient()
     client.force_authenticate(user=user)
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
@@ -1391,10 +1692,11 @@ def test_scan_cancellation_rejects_nonqueued_states(scan_status: str) -> None:
     scan.refresh_from_db()
     assert scan.status == scan_status
     assert scan.finished_at is None
+    assert not LogEntry.objects.exists()
 
 
 def test_scan_cancellation_requires_authentication_and_confirmation() -> None:
-    user = get_user_model().objects.create_user(username="cancel-api")
+    user = get_user_model().objects.create_user(username="cancel-api", is_staff=True)
     client = APIClient()
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     scan = ScanRun.objects.create(asset=asset, scanner_name="test")
@@ -1406,10 +1708,11 @@ def test_scan_cancellation_requires_authentication_and_confirmation() -> None:
     assert client.post(f"/api/scans/{scan.pk}/cancel-queued/", [], format="json").status_code == 400
     scan.refresh_from_db()
     assert scan.status == ScanRun.Status.QUEUED
+    assert not LogEntry.objects.exists()
 
 
 def test_scan_cancellation_rejects_inconsistent_started_queue_state() -> None:
-    user = get_user_model().objects.create_user(username="cancel-api")
+    user = get_user_model().objects.create_user(username="cancel-api", is_staff=True)
     client = APIClient()
     client.force_authenticate(user=user)
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
@@ -1423,7 +1726,7 @@ def test_scan_cancellation_rejects_inconsistent_started_queue_state() -> None:
 
 
 def test_scan_cancellation_requires_csrf_for_session_authentication() -> None:
-    user = get_user_model().objects.create_user(username="cancel-csrf")
+    user = get_user_model().objects.create_user(username="cancel-csrf", is_staff=True)
     client = Client(enforce_csrf_checks=True)
     client.force_login(user)
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
@@ -1445,7 +1748,7 @@ def test_scan_cancellation_requires_csrf_for_session_authentication() -> None:
 
 
 def test_workspace_writes_require_csrf() -> None:
-    user = get_user_model().objects.create_user(username="csrf-user")
+    user = get_user_model().objects.create_user(username="csrf-user", is_staff=True)
     client = Client(enforce_csrf_checks=True)
     client.force_login(user)
     assert client.post("/assets/new/", {}).status_code == 403

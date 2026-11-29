@@ -35,7 +35,9 @@
               </td>
               <td><a class="table-link" href="{% url 'sbom' %}?asset={{ asset.id }}">Componentes <span aria-hidden="true">→</span></a></td>
               <td>
-                {% if manual_scans_enabled and asset.enabled and asset.kind == 'repository' and not repository_scanner_network_authorized %}
+                {% if not user.is_staff and not user.is_superuser %}
+                  <span class="muted">Solo lectura</span>
+                {% elif manual_scans_enabled and asset.enabled and asset.kind == 'repository' and not repository_scanner_network_authorized %}
                   <span class="muted">Autorización de red para escáneres deshabilitada</span>
                 {% elif manual_scans_enabled and asset.enabled %}
                   <form method="post" action="{% url 'request-scan' asset.id %}" class="inline-form" data-live-scan-form>

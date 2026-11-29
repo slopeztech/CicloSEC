@@ -8,21 +8,31 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlparse
 
 import pytest
+from django.contrib.admin.models import ADDITION, CHANGE, LogEntry
 from django.contrib.auth import get_user_model
-from django.db import close_old_connections, connection, connections
+from django.contrib.contenttypes.models import ContentType
+from django.db import (
+    DatabaseError,
+    IntegrityError,
+    close_old_connections,
+    connection,
+    connections,
+    transaction,
+)
 from django.test import Client
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from ciclosec.assets.models import Asset, ContainerImage, Repository
 from ciclosec.assets.services import update_container_image_source
-from ciclosec.common.config import CicloSecConfig
+from ciclosec.common.config import CicloSecConfig, DockerImageConfig
 from ciclosec.scanners import services, tasks
 from ciclosec.scans.models import ScanRun, ScanSchedule
-from ciclosec.scans.scheduling import process_schedule
+from ciclosec.scans.scheduling import process_schedule, source_fingerprint, source_snapshot
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -203,9 +213,26 @@ def test_beat_scheduler_is_lazy_before_django_migrations(tmp_path) -> None:
 import django
 django.setup()
 from celery.beat import Service
+from django.core.management import call_command
+from django.db import DatabaseError
+from pathlib import Path
 from ciclosec.project.celery import app
-service = Service(app=app, scheduler_cls=app.conf.beat_scheduler)
+service = Service(app=app, scheduler_cls=app.conf.beat_scheduler,
+                  schedule_filename="beat-before-migration")
 service.get_scheduler(lazy=True)
+try:
+    service.get_scheduler()
+except DatabaseError:
+    pass
+else:
+    raise AssertionError("Beat must fail closed before configuration migration")
+assert not list(Path(".").glob("beat-before-migration*"))
+call_command("migrate", verbosity=0, interactive=False)
+scheduler = service.get_scheduler()
+try:
+    assert "process-scan-schedules" in scheduler.schedule
+finally:
+    scheduler.close()
 print("lazy scheduler initialized")
 """
     result = subprocess.run(
@@ -309,7 +336,7 @@ def scheduling_case(monkeypatch: pytest.MonkeyPatch) -> tuple[Asset, APIClient, 
     client = APIClient()
     client.force_authenticate(user=user)
     sent: list[int] = []
-    monkeypatch.setattr(tasks.scan_repository_task, "delay", sent.append)
+    monkeypatch.setattr(tasks, "scan_repository_task", SimpleNamespace(delay=sent.append))
     return asset, client, sent
 
 
@@ -322,6 +349,930 @@ def enable(client: APIClient, asset: Asset) -> object:
         {"enabled": True, "confirm": True, "source_fingerprint": fingerprint},
         format="json",
     )
+
+
+@pytest.mark.parametrize("role", ["anonymous", "inactive", "reader", "operator", "superuser"])
+@pytest.mark.parametrize("channel", ["web", "api"])
+@pytest.mark.parametrize("operation", ["request", "schedule", "cancel"])
+def test_scan_operation_role_matrix(
+    monkeypatch: pytest.MonkeyPatch, role: str, channel: str, operation: str
+) -> None:
+    from django.conf import settings
+
+    from ciclosec.scans.api import views as scan_views
+
+    config = CicloSecConfig()
+    config.scanning.execution.allow_on_demand = True
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    asset = Asset.objects.create(name="fixture", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=asset, owner="example", repository_name="fixture")
+    sent: list[int] = []
+    stub = SimpleNamespace(delay=sent.append)
+    monkeypatch.setattr(tasks, "scan_repository_task", stub)
+    monkeypatch.setattr(scan_views, "scan_repository_task", stub)
+    actor = None
+    if role != "anonymous":
+        actor = get_user_model().objects.create_user(
+            username=role,
+            is_active=role != "inactive",
+            is_staff=role == "operator",
+            is_superuser=role == "superuser",
+        )
+    client = APIClient() if channel == "api" else Client()
+    if actor is not None:
+        if channel == "api":
+            client.force_authenticate(actor)
+        else:
+            client.force_login(actor)
+    scan = (
+        ScanRun.objects.create(asset=asset, scanner_name="fixture")
+        if operation == "cancel"
+        else None
+    )
+    if operation == "request":
+        path = "/api/scans/" if channel == "api" else f"/assets/{asset.pk}/scan/"
+        data = {"asset": asset.pk}
+    elif operation == "schedule":
+        path = (
+            f"/api/assets/{asset.pk}/scan-schedule/"
+            if channel == "api"
+            else f"/assets/{asset.pk}/schedule/"
+        )
+        data = {
+            "enabled": True if channel == "api" else "true",
+            "confirm": True if channel == "api" else "true",
+            "source_fingerprint": source_fingerprint(source_snapshot(asset)),
+        }
+    else:
+        assert scan is not None
+        path = (
+            f"/api/scans/{scan.pk}/cancel-queued/"
+            if channel == "api"
+            else f"/history/{scan.pk}/cancel/"
+        )
+        data = {"confirm": True if channel == "api" else "true"}
+
+    if channel == "api":
+        response = client.post(path, data, format="json")
+    else:
+        response = client.post(path, data)
+    allowed = role in {"operator", "superuser"}
+    if channel == "api":
+        expected = (200 if operation == "cancel" else 202) if allowed else 403
+    else:
+        expected = 302 if allowed or role in {"anonymous", "inactive"} else 403
+    assert response.status_code == expected
+    assert LogEntry.objects.count() == int(allowed)
+    if operation == "cancel":
+        assert scan is not None
+        scan.refresh_from_db()
+        assert scan.status == (ScanRun.Status.CANCELLED if allowed else ScanRun.Status.QUEUED)
+        assert not sent
+    else:
+        assert ScanRun.objects.filter(asset=asset).count() == int(allowed)
+        assert len(sent) == int(allowed)
+
+
+def schedule_audit_setup(monkeypatch: pytest.MonkeyPatch, kind: str = "repository"):
+    from django.conf import settings
+
+    config = CicloSecConfig()
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    config.docker.enabled = True
+    config.docker.allow_local_daemon = True
+    config.docker.images = [DockerImageConfig(reference="private-image:local")]
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    actor = get_user_model().objects.create_user(username="schedule-operator", is_staff=True)
+    asset = Asset.objects.create(
+        name="private-asset",
+        kind=Asset.Kind.REPOSITORY if kind == "repository" else Asset.Kind.CONTAINER_IMAGE,
+    )
+    if kind == "repository":
+        Repository.objects.create(asset=asset, owner="private-owner", repository_name="repo")
+    else:
+        ContainerImage.objects.create(asset=asset, image_reference="private-image:local")
+    sent: list[int] = []
+    task_name = "scan_repository_task" if kind == "repository" else "scan_container_image_task"
+    monkeypatch.setattr(tasks, task_name, SimpleNamespace(delay=sent.append))
+    return asset, actor, sent
+
+
+@pytest.mark.parametrize("channel", ["API", "dashboard"])
+@pytest.mark.parametrize("kind", ["repository", "image"])
+@pytest.mark.parametrize("operation", ["enable", "disable"])
+def test_schedule_change_records_redacted_audit(
+    monkeypatch: pytest.MonkeyPatch, channel: str, kind: str, operation: str
+) -> None:
+    asset, actor, sent = schedule_audit_setup(monkeypatch, kind)
+    if operation == "disable":
+        scan = ScanRun.objects.create(asset=asset, scanner_name="private-scanner")
+        ScanSchedule.objects.create(
+            asset=asset, enabled=True, last_scan=scan, source_snapshot=source_snapshot(asset)
+        )
+    else:
+        task_name = "scan_repository_task" if kind == "repository" else "scan_container_image_task"
+
+        def send(scan_id: int) -> None:
+            assert not connection.in_atomic_block
+            schedule = ScanSchedule.objects.get(asset=asset)
+            assert schedule.enabled and schedule.last_scan_id == scan_id
+            event = LogEntry.objects.get()
+            assert event.user_id == actor.pk and event.object_id == str(asset.pk)
+            assert event.change_message == f"Enabled scan schedule via {channel}"
+            sent.append(scan_id)
+
+        monkeypatch.setattr(tasks, task_name, SimpleNamespace(delay=send))
+    data = {"enabled": operation == "enable", "confirm": True}
+    if operation == "enable":
+        data["source_fingerprint"] = source_fingerprint(source_snapshot(asset))
+    if channel == "API":
+        api = APIClient()
+        api.force_authenticate(actor)
+        response = api.post(
+            f"/api/assets/{asset.pk}/scan-schedule/?audit_channel=dashboard",
+            data,
+            format="json",
+            HTTP_X_CICLOSEC_AUDIT_CHANNEL="dashboard",
+        )
+        assert response.status_code == (202 if operation == "enable" else 200)
+    else:
+        client = Client()
+        client.force_login(actor)
+        data["enabled"] = "true" if operation == "enable" else "false"
+        data["confirm"] = "true"
+        data["audit_channel"] = "API"
+        assert client.post(f"/assets/{asset.pk}/schedule/", data).status_code == 302
+    schedule = ScanSchedule.objects.get(asset=asset)
+    assert schedule.enabled is (operation == "enable")
+    event = LogEntry.objects.get()
+    assert event.user_id == actor.pk
+    assert event.content_type.model == "asset"
+    assert event.object_id == str(asset.pk)
+    assert event.action_flag == CHANGE
+    assert (
+        event.change_message
+        == f"{'Enabled' if operation == 'enable' else 'Disabled'} scan schedule via {channel}"
+    )
+    assert "private" not in event.object_repr + event.change_message
+    if operation == "enable":
+        assert sent == [schedule.last_scan_id]
+    else:
+        scan.refresh_from_db()
+        assert scan.status == ScanRun.Status.QUEUED
+        assert sent == []
+
+
+@pytest.mark.parametrize("channel", ["API", "dashboard"])
+@pytest.mark.parametrize("error_type", [DatabaseError, IntegrityError])
+@pytest.mark.parametrize("operation", ["enable", "disable"])
+def test_schedule_audit_failure_rolls_back_without_dispatch(
+    monkeypatch: pytest.MonkeyPatch, channel: str, error_type: type[DatabaseError], operation: str
+) -> None:
+    asset, actor, sent = schedule_audit_setup(monkeypatch)
+    scan = ScanRun.objects.create(asset=asset, scanner_name="test", status=ScanRun.Status.SUCCEEDED)
+    ScanSchedule.objects.create(
+        asset=asset,
+        enabled=operation == "disable",
+        last_scan=scan,
+        activated_at=timezone.now(),
+        paused_reason="scan_failed_or_partial",
+        source_snapshot=source_snapshot(asset),
+    )
+    before_schedules = list(ScanSchedule.objects.values())
+    before_scans = list(ScanRun.objects.values())
+
+    def fail_audit(**_kwargs: object) -> None:
+        raise error_type("audit unavailable")
+
+    monkeypatch.setattr(LogEntry.objects, "create", fail_audit)
+    data = {"enabled": operation == "enable", "confirm": True}
+    if operation == "enable":
+        data["source_fingerprint"] = source_fingerprint(source_snapshot(asset))
+    with pytest.raises(error_type, match="audit unavailable"):
+        if channel == "API":
+            api = APIClient()
+            api.force_authenticate(actor)
+            api.post(f"/api/assets/{asset.pk}/scan-schedule/", data, format="json")
+        else:
+            client = Client()
+            client.force_login(actor)
+            data["enabled"] = "true" if operation == "enable" else "false"
+            data["confirm"] = "true"
+            client.post(f"/assets/{asset.pk}/schedule/", data)
+    assert list(ScanSchedule.objects.values()) == before_schedules
+    assert list(ScanRun.objects.values()) == before_scans
+    assert not LogEntry.objects.exists()
+    assert sent == []
+
+
+@pytest.mark.parametrize("channel", ["API", "dashboard"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_disabling_an_already_disabled_schedule_creates_no_audit(
+    monkeypatch: pytest.MonkeyPatch, channel: str, existing: bool
+) -> None:
+    asset, actor, sent = schedule_audit_setup(monkeypatch)
+    if existing:
+        ScanSchedule.objects.create(asset=asset, enabled=False)
+    if channel == "API":
+        client = APIClient()
+        client.force_authenticate(actor)
+        response = client.post(
+            f"/api/assets/{asset.pk}/scan-schedule/", {"enabled": False}, format="json"
+        )
+        assert response.status_code == 200
+    else:
+        client = Client()
+        client.force_login(actor)
+        assert client.post(f"/assets/{asset.pk}/schedule/", {"enabled": "false"}).status_code == 302
+    assert not LogEntry.objects.exists()
+    assert ScanSchedule.objects.filter(asset=asset).exists() is existing
+    assert not ScanRun.objects.exists()
+    assert sent == []
+
+
+@pytest.mark.parametrize("channel", ["API", "dashboard"])
+def test_schedule_audit_survives_uncertain_delivery(
+    monkeypatch: pytest.MonkeyPatch, channel: str
+) -> None:
+    asset, actor, _sent = schedule_audit_setup(monkeypatch)
+
+    def fail_send(_scan_id: int) -> None:
+        assert not connection.in_atomic_block
+        assert LogEntry.objects.get().user_id == actor.pk
+        raise OSError("private broker details")
+
+    monkeypatch.setattr(tasks, "scan_repository_task", SimpleNamespace(delay=fail_send))
+    fingerprint = source_fingerprint(source_snapshot(asset))
+    if channel == "API":
+        client = APIClient()
+        client.force_authenticate(actor)
+        response = client.post(
+            f"/api/assets/{asset.pk}/scan-schedule/",
+            {"enabled": True, "confirm": True, "source_fingerprint": fingerprint},
+            format="json",
+        )
+        assert response.status_code == 503
+    else:
+        client = Client()
+        client.force_login(actor)
+        response = client.post(
+            f"/assets/{asset.pk}/schedule/",
+            {"enabled": "true", "confirm": "true", "source_fingerprint": fingerprint},
+        )
+        assert response.status_code == 302
+    schedule = ScanSchedule.objects.get(asset=asset)
+    assert schedule.enabled
+    assert schedule.last_scan.metadata["dispatch_uncertain"] is True
+    event = LogEntry.objects.get()
+    assert event.change_message == f"Enabled scan schedule via {channel}"
+    assert "private" not in event.object_repr + event.change_message
+
+
+@pytest.mark.parametrize("commit", [True, False])
+def test_schedule_change_and_audit_follow_outer_transaction(
+    monkeypatch: pytest.MonkeyPatch, commit: bool
+) -> None:
+    asset, actor, sent = schedule_audit_setup(monkeypatch)
+    api = APIClient()
+    api.force_authenticate(actor)
+    fingerprint = source_fingerprint(source_snapshot(asset))
+    with transaction.atomic():
+        response = api.post(
+            f"/api/assets/{asset.pk}/scan-schedule/",
+            {"enabled": True, "confirm": True, "source_fingerprint": fingerprint},
+            format="json",
+        )
+        assert response.status_code == 202
+        scan_id = response.data["scan_id"]
+        assert ScanSchedule.objects.get(asset=asset).enabled
+        assert LogEntry.objects.filter(user=actor, object_id=str(asset.pk)).exists()
+        assert sent == []
+        if not commit:
+            transaction.set_rollback(True)
+    assert ScanSchedule.objects.filter(asset=asset).exists() is commit
+    assert ScanRun.objects.filter(pk=scan_id).exists() is commit
+    assert LogEntry.objects.filter(user=actor, object_id=str(asset.pk)).exists() is commit
+    assert sent == ([scan_id] if commit else [])
+
+
+def test_reauthorizing_a_paused_schedule_creates_an_audit_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asset, actor, sent = schedule_audit_setup(monkeypatch)
+    prior = ScanRun.objects.create(
+        asset=asset, scanner_name="test", status=ScanRun.Status.FAILED, finished_at=timezone.now()
+    )
+    schedule = ScanSchedule.objects.create(
+        asset=asset,
+        enabled=True,
+        last_scan=prior,
+        activated_at=timezone.now(),
+        paused_reason="scan_failed_or_partial",
+        source_snapshot=source_snapshot(asset),
+    )
+    api = APIClient()
+    api.force_authenticate(actor)
+    response = enable(api, asset)
+    assert response.status_code == 202
+    schedule.refresh_from_db()
+    assert schedule.enabled and schedule.paused_reason == ""
+    assert sent == [response.data["scan_id"]]
+    event = LogEntry.objects.get()
+    assert event.change_message == "Enabled scan schedule via API"
+    assert event.object_id == str(asset.pk)
+    assert enable(api, asset).status_code == 409
+    assert LogEntry.objects.count() == 1
+
+
+def test_concurrent_schedule_authorizations_create_one_audit_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if connection.vendor != "postgresql":
+        pytest.skip("Concurrent schedule authorization requires PostgreSQL")
+    asset, first_actor, sent = schedule_audit_setup(monkeypatch)
+    second_actor = get_user_model().objects.create_user(username="other-operator", is_staff=True)
+    fingerprint = source_fingerprint(source_snapshot(asset))
+    barrier = threading.Barrier(2)
+
+    def authorize(actor) -> tuple[int, int]:
+        close_old_connections()
+        try:
+            api = APIClient()
+            api.force_authenticate(actor)
+            barrier.wait(timeout=10)
+            response = api.post(
+                f"/api/assets/{asset.pk}/scan-schedule/",
+                {"enabled": True, "confirm": True, "source_fingerprint": fingerprint},
+                format="json",
+            )
+            return actor.pk, response.status_code
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(authorize, [first_actor, second_actor]))
+    assert sorted(status for _, status in results) == [202, 409]
+    schedule = ScanSchedule.objects.get(asset=asset)
+    event = LogEntry.objects.get()
+    assert schedule.enabled
+    assert sent == [schedule.last_scan_id]
+    assert event.user_id == next(actor_id for actor_id, status in results if status == 202)
+    assert event.object_id == str(asset.pk)
+
+
+def test_schedule_audit_admin_shows_actions_without_source_details(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asset, actor, sent = schedule_audit_setup(monkeypatch)
+    administrator = get_user_model().objects.create_superuser(
+        username="audit-admin", password="test-password"
+    )
+    api = APIClient()
+    api.force_authenticate(actor)
+    assert enable(api, asset).status_code == 202
+    assert (
+        api.post(
+            f"/api/assets/{asset.pk}/scan-schedule/", {"enabled": False}, format="json"
+        ).status_code
+        == 200
+    )
+    repository = Repository.objects.get(asset=asset)
+    unrelated = LogEntry.objects.create(
+        user=actor,
+        content_type=ContentType.objects.get_for_model(repository),
+        object_id=str(repository.pk),
+        object_repr="private-invalid-event",
+        action_flag=CHANGE,
+        change_message="Enabled scan schedule via API",
+    )
+    mismatched = LogEntry.objects.create(
+        user=actor,
+        content_type=ContentType.objects.get_for_model(asset),
+        object_id=str(asset.pk),
+        object_repr="private-invalid-action",
+        action_flag=ADDITION,
+        change_message="Enabled scan schedule via API",
+    )
+    client = Client()
+    client.force_login(administrator)
+    response = client.get("/admin/admin/logentry/")
+    assert response.status_code == 200
+    events = list(response.context["cl"].result_list)
+    assert len(events) == 2 and unrelated not in events and mismatched not in events
+    assert {event.object_id for event in events} == {str(asset.pk)}
+    html = response.content.decode()
+    assert "Programación habilitada" in html and "Programación deshabilitada" in html
+    assert "schedule-operator" in html and "API" in html
+    assert "private" not in html
+    assert len(sent) == 1
+
+
+def test_concurrent_scan_cancellations_create_one_audit_event() -> None:
+    if connection.vendor != "postgresql":
+        pytest.skip("Concurrent cancellation requires PostgreSQL")
+    users = [
+        get_user_model().objects.create_user(username=f"cancel-operator-{i}", is_staff=True)
+        for i in range(2)
+    ]
+    asset = Asset.objects.create(name="synthetic", kind=Asset.Kind.REPOSITORY)
+    scan = ScanRun.objects.create(asset=asset, scanner_name="fixture")
+    barrier = threading.Barrier(2)
+
+    def cancel(actor) -> tuple[int, int]:
+        close_old_connections()
+        try:
+            client = APIClient()
+            client.force_authenticate(actor)
+            barrier.wait(timeout=10)
+            response = client.post(
+                f"/api/scans/{scan.pk}/cancel-queued/", {"confirm": True}, format="json"
+            )
+            return actor.pk, response.status_code
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(cancel, users))
+    assert sorted(status for _, status in results) == [200, 409]
+    event = LogEntry.objects.get()
+    assert event.user_id == next(actor_id for actor_id, status in results if status == 200)
+    assert event.object_id == str(scan.pk)
+    scan.refresh_from_db()
+    assert scan.status == ScanRun.Status.CANCELLED
+    assert scan.metadata["cancelled_by_user_id"] == event.user_id
+
+
+@pytest.mark.parametrize("channel", ["API", "dashboard", "dashboard_live"])
+@pytest.mark.parametrize("kind", ["repository", "image"])
+@pytest.mark.parametrize("delivery", ["confirmed", "uncertain"])
+def test_manual_scan_request_audit_precedes_dispatch(
+    monkeypatch: pytest.MonkeyPatch, channel: str, kind: str, delivery: str
+) -> None:
+    from django.conf import settings
+
+    from ciclosec.scans.api import views as scan_views
+
+    config = CicloSecConfig()
+    config.scanning.execution.allow_on_demand = True
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    config.docker.enabled = True
+    config.docker.allow_local_daemon = True
+    config.docker.images = [DockerImageConfig(reference="private-image:local")]
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    actor = get_user_model().objects.create_user(username="scan-requester", is_staff=True)
+    asset = Asset.objects.create(
+        name="private-asset",
+        kind=Asset.Kind.REPOSITORY if kind == "repository" else Asset.Kind.CONTAINER_IMAGE,
+    )
+    if kind == "repository":
+        Repository.objects.create(asset=asset, owner="private-owner", repository_name="repo")
+    else:
+        ContainerImage.objects.create(asset=asset, image_reference="private-image:local")
+    sent = []
+
+    def send(scan_id: int) -> None:
+        assert not connection.in_atomic_block
+        event = LogEntry.objects.get()
+        assert event.user_id == actor.pk
+        assert event.object_id == str(scan_id)
+        assert event.action_flag == ADDITION
+        assert (
+            event.change_message
+            == f"Requested scan via {'API' if channel == 'API' else 'dashboard'}"
+        )
+        assert "private" not in event.object_repr + event.change_message
+        sent.append(scan_id)
+        if delivery == "uncertain":
+            raise OSError("private broker details")
+
+    task_name = "scan_repository_task" if kind == "repository" else "scan_container_image_task"
+    monkeypatch.setattr(scan_views, task_name, SimpleNamespace(delay=send))
+    if channel == "API":
+        api = APIClient()
+        api.force_authenticate(actor)
+        response = api.post(
+            "/api/scans/?audit_channel=dashboard",
+            {"asset": asset.pk},
+            format="json",
+            HTTP_X_CICLOSEC_AUDIT_CHANNEL="dashboard",
+        )
+        assert response.status_code == (202 if delivery == "confirmed" else 503)
+    else:
+        client = Client()
+        client.force_login(actor)
+        headers = {"HTTP_X_CICLOSEC_LIVE": "dashboard"} if channel == "dashboard_live" else {}
+        response = client.post(
+            f"/assets/{asset.pk}/scan/",
+            {"asset": asset.pk, "audit_channel": "API"},
+            **headers,
+        )
+        expected = 202 if delivery == "confirmed" else 503
+        assert response.status_code == (expected if channel == "dashboard_live" else 302)
+    scan = ScanRun.objects.get(asset=asset)
+    assert sent == [scan.pk]
+    assert scan.status == ScanRun.Status.QUEUED
+    assert scan.metadata.get("dispatch_uncertain") is (True if delivery == "uncertain" else None)
+    assert LogEntry.objects.get().object_id == str(scan.pk)
+
+
+@pytest.mark.parametrize("channel", ["API", "dashboard"])
+@pytest.mark.parametrize("error_type", [DatabaseError, IntegrityError])
+def test_manual_scan_request_audit_failure_prevents_reservation_and_dispatch(
+    monkeypatch: pytest.MonkeyPatch, channel: str, error_type: type[DatabaseError]
+) -> None:
+    from django.conf import settings
+
+    from ciclosec.scans.api import views as scan_views
+
+    config = CicloSecConfig()
+    config.scanning.execution.allow_on_demand = True
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    actor = get_user_model().objects.create_user(username="scan-requester", is_staff=True)
+    asset = Asset.objects.create(name="synthetic", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=asset, owner="example", repository_name="repo")
+    sent: list[int] = []
+    monkeypatch.setattr(scan_views, "scan_repository_task", SimpleNamespace(delay=sent.append))
+
+    def fail_audit(**_kwargs: object) -> None:
+        raise error_type("audit unavailable")
+
+    monkeypatch.setattr(LogEntry.objects, "create", fail_audit)
+    with pytest.raises(error_type, match="audit unavailable"):
+        if channel == "API":
+            api = APIClient()
+            api.force_authenticate(actor)
+            api.post("/api/scans/", {"asset": asset.pk}, format="json")
+        else:
+            client = Client()
+            client.force_login(actor)
+            client.post(f"/assets/{asset.pk}/scan/", {"asset": asset.pk})
+    assert not ScanRun.objects.exists()
+    assert not LogEntry.objects.exists()
+    assert sent == []
+
+
+@pytest.mark.parametrize("commit", [True, False])
+def test_manual_scan_request_and_audit_follow_outer_transaction(
+    monkeypatch: pytest.MonkeyPatch, commit: bool
+) -> None:
+    from django.conf import settings
+
+    from ciclosec.scans.api import views as scan_views
+
+    config = CicloSecConfig()
+    config.scanning.execution.allow_on_demand = True
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    actor = get_user_model().objects.create_user(username="scan-requester", is_staff=True)
+    asset = Asset.objects.create(name="synthetic", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=asset, owner="example", repository_name="repo")
+    sent: list[int] = []
+    monkeypatch.setattr(scan_views, "scan_repository_task", SimpleNamespace(delay=sent.append))
+    client = APIClient()
+    client.force_authenticate(actor)
+    with transaction.atomic():
+        response = client.post("/api/scans/", {"asset": asset.pk}, format="json")
+        assert response.status_code == 202
+        scan_id = response.data["id"]
+        assert ScanRun.objects.filter(pk=scan_id).exists()
+        assert LogEntry.objects.filter(user=actor, object_id=str(scan_id)).exists()
+        assert sent == []
+        if not commit:
+            transaction.set_rollback(True)
+    assert ScanRun.objects.filter(pk=scan_id).exists() is commit
+    assert LogEntry.objects.filter(user=actor, object_id=str(scan_id)).exists() is commit
+    assert sent == ([scan_id] if commit else [])
+
+
+def test_concurrent_manual_scan_requests_create_one_audit_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.conf import settings
+
+    from ciclosec.scans.api import views as scan_views
+
+    if connection.vendor != "postgresql":
+        pytest.skip("Concurrent scan requests require PostgreSQL")
+    config = CicloSecConfig()
+    config.scanning.execution.allow_on_demand = True
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    actors = [
+        get_user_model().objects.create_user(username=f"request-operator-{i}", is_staff=True)
+        for i in range(2)
+    ]
+    asset = Asset.objects.create(name="synthetic", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=asset, owner="example", repository_name="repo")
+    sent: list[int] = []
+    monkeypatch.setattr(scan_views, "scan_repository_task", SimpleNamespace(delay=sent.append))
+    barrier = threading.Barrier(2)
+
+    def request(actor) -> tuple[int, int]:
+        close_old_connections()
+        try:
+            client = APIClient()
+            client.force_authenticate(actor)
+            barrier.wait(timeout=10)
+            response = client.post("/api/scans/", {"asset": asset.pk}, format="json")
+            return actor.pk, response.status_code
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(request, actors))
+    assert sorted(status for _, status in results) == [202, 409]
+    scan = ScanRun.objects.get(asset=asset)
+    event = LogEntry.objects.get()
+    assert event.user_id == next(actor_id for actor_id, status in results if status == 202)
+    assert event.object_id == str(scan.pk)
+    assert sent == [scan.pk]
+
+
+def test_manual_scan_request_is_visible_in_admin_without_source_details(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.conf import settings
+
+    from ciclosec.scans.api import views as scan_views
+
+    config = CicloSecConfig()
+    config.scanning.execution.allow_on_demand = True
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    actor = get_user_model().objects.create_user(username="scan-requester", is_staff=True)
+    administrator = get_user_model().objects.create_superuser(
+        username="audit-admin", password="test-password"
+    )
+    asset = Asset.objects.create(name="private-asset", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=asset, owner="private-owner", repository_name="repo")
+    monkeypatch.setattr(scan_views, "scan_repository_task", SimpleNamespace(delay=lambda _: None))
+    api = APIClient()
+    api.force_authenticate(actor)
+    response = api.post("/api/scans/", {"asset": asset.pk}, format="json")
+    assert response.status_code == 202
+    scan_id = response.data["id"]
+    assert (
+        api.post(
+            f"/api/scans/{scan_id}/cancel-queued/", {"confirm": True}, format="json"
+        ).status_code
+        == 200
+    )
+    unexpected = LogEntry.objects.create(
+        user=actor,
+        content_type=ContentType.objects.get_for_model(ScanRun),
+        object_id="99",
+        object_repr="private-invalid-event",
+        action_flag=CHANGE,
+        change_message="Requested scan via API",
+    )
+    client = Client()
+    client.force_login(administrator)
+    listing = client.get("/admin/admin/logentry/")
+    assert listing.status_code == 200
+    events = list(listing.context["cl"].result_list)
+    assert len(events) == 2 and unexpected not in events
+    assert {event.object_id for event in events} == {str(scan_id)}
+    html = listing.content.decode()
+    assert "Solicitud manual" in html and "Cancelación en cola" in html
+    assert "scan-requester" in html and "API" in html
+    assert "private" not in html
+
+
+def test_schedule_reservation_is_not_attributed_as_a_manual_request(
+    scheduling_case: tuple[Asset, APIClient, list[int]],
+) -> None:
+    asset, client, sent = scheduling_case
+    response = enable(client, asset)
+    assert response.status_code == 202
+    assert sent == [response.data["scan_id"]]
+    assert not LogEntry.objects.filter(content_type__model="scanrun").exists()
+
+
+@pytest.mark.parametrize("operation", ["request", "enable", "disable", "cancel"])
+@pytest.mark.parametrize("revoked_field", ["is_staff", "is_active"])
+def test_scan_actions_reject_stale_actor(
+    monkeypatch: pytest.MonkeyPatch, operation: str, revoked_field: str
+) -> None:
+    from django.conf import settings
+
+    config = CicloSecConfig()
+    config.scanning.execution.allow_on_demand = True
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    sent: list[int] = []
+    monkeypatch.setattr(tasks.scan_repository_task, "delay", sent.append)
+    actor = get_user_model().objects.create_user(username="stale-operator", is_staff=True)
+    asset = Asset.objects.create(name="synthetic", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=asset, owner="example", repository_name="repo")
+    client = APIClient()
+    client.force_authenticate(actor)
+    if operation == "request":
+        path, data = "/api/scans/", {"asset": asset.pk}
+    elif operation == "cancel":
+        scan = ScanRun.objects.create(asset=asset, scanner_name="fixture")
+        path, data = f"/api/scans/{scan.pk}/cancel-queued/", {"confirm": True}
+    else:
+        path = f"/api/assets/{asset.pk}/scan-schedule/"
+        if operation == "disable":
+            ScanSchedule.objects.create(asset=asset, enabled=True)
+            data = {"enabled": False}
+        else:
+            data = {
+                "enabled": True,
+                "confirm": True,
+                "source_fingerprint": source_fingerprint(source_snapshot(asset)),
+            }
+    get_user_model().objects.filter(pk=actor.pk).update(**{revoked_field: False})
+    response = client.post(path, data, format="json")
+    assert response.status_code == 403
+    assert response.data["code"] == "operator_permission_revoked"
+    assert not sent
+    assert not LogEntry.objects.exists()
+    if operation == "cancel":
+        scan.refresh_from_db()
+        assert scan.status == ScanRun.Status.QUEUED
+        assert not LogEntry.objects.exists()
+    else:
+        assert not ScanRun.objects.filter(asset=asset).exists()
+        if operation == "request":
+            assert not LogEntry.objects.exists()
+    if operation == "disable":
+        assert ScanSchedule.objects.get(asset=asset).enabled
+    else:
+        assert not ScanSchedule.objects.filter(asset=asset).exists()
+
+
+@pytest.mark.parametrize("operation", ["request", "enable", "disable", "cancel"])
+@pytest.mark.parametrize("channel", ["api", "web"])
+def test_scan_actions_block_on_concurrent_revocation(
+    monkeypatch: pytest.MonkeyPatch, operation: str, channel: str
+) -> None:
+    from django.conf import settings
+
+    if connection.vendor != "postgresql":
+        pytest.skip("Concurrent role revocation requires PostgreSQL")
+    config = CicloSecConfig()
+    config.scanning.execution.allow_on_demand = True
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    sent: list[int] = []
+    monkeypatch.setattr(tasks.scan_repository_task, "delay", sent.append)
+    actor = get_user_model().objects.create_user(username="revoked-operator", is_staff=True)
+    asset = Asset.objects.create(name="synthetic", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=asset, owner="example", repository_name="repo")
+    client = Client()
+    client.force_login(actor)
+    if operation == "request":
+        path = "/api/scans/" if channel == "api" else f"/assets/{asset.pk}/scan/"
+        data = {"asset": asset.pk}
+    elif operation == "cancel":
+        scan = ScanRun.objects.create(asset=asset, scanner_name="fixture")
+        path = (
+            f"/api/scans/{scan.pk}/cancel-queued/"
+            if channel == "api"
+            else f"/history/{scan.pk}/cancel/"
+        )
+        data = {"confirm": "true"}
+    else:
+        path = (
+            f"/api/assets/{asset.pk}/scan-schedule/"
+            if channel == "api"
+            else f"/assets/{asset.pk}/schedule/"
+        )
+        if operation == "disable":
+            ScanSchedule.objects.create(asset=asset, enabled=True)
+            data = {"enabled": "false"}
+        else:
+            data = {
+                "enabled": "true",
+                "confirm": "true",
+                "source_fingerprint": source_fingerprint(source_snapshot(asset)),
+            }
+    locked, attempted, release = threading.Event(), threading.Event(), threading.Event()
+
+    def revoke() -> None:
+        close_old_connections()
+        try:
+            with transaction.atomic():
+                user = get_user_model().objects.select_for_update().get(pk=actor.pk)
+                user.is_staff = False
+                user.save(update_fields=["is_staff"])
+                locked.set()
+                if not release.wait(15):
+                    raise TimeoutError("Scan action did not reach authorization lock")
+        finally:
+            connections.close_all()
+
+    def submit() -> int:
+        close_old_connections()
+        try:
+
+            def observe(execute, sql, params, many, context):
+                if "FOR UPDATE" in sql and "auth_user" in sql:
+                    attempted.set()
+                return execute(sql, params, many, context)
+
+            with connection.execute_wrapper(observe):
+                return client.post(path, data).status_code
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        revocation = executor.submit(revoke)
+        try:
+            assert locked.wait(15)
+            action = executor.submit(submit)
+            assert attempted.wait(15)
+            assert not action.done()
+        finally:
+            release.set()
+        revocation.result(timeout=15)
+        assert action.result(timeout=15) == 403
+    assert not sent
+    assert not LogEntry.objects.exists()
+    if operation == "cancel":
+        scan.refresh_from_db()
+        assert scan.status == ScanRun.Status.QUEUED
+    else:
+        assert not ScanRun.objects.filter(asset=asset).exists()
+    if operation == "disable":
+        assert ScanSchedule.objects.get(asset=asset).enabled
+    else:
+        assert not ScanSchedule.objects.filter(asset=asset).exists()
+
+
+@pytest.mark.parametrize("operation", ["request", "enable"])
+def test_revocation_after_scan_commit_does_not_cancel_dispatch(
+    monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    from django.conf import settings
+
+    config = CicloSecConfig()
+    config.scanning.execution.allow_on_demand = True
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    actor = get_user_model().objects.create_user(username="committed-operator", is_staff=True)
+    asset = Asset.objects.create(name="synthetic", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=asset, owner="example", repository_name="repo")
+    client = APIClient()
+    client.force_authenticate(actor)
+    sent: list[int] = []
+
+    def revoke_and_send(scan_id: int) -> None:
+        assert not connection.in_atomic_block
+        get_user_model().objects.filter(pk=actor.pk).update(is_staff=False)
+        sent.append(scan_id)
+
+    monkeypatch.setattr(tasks.scan_repository_task, "delay", revoke_and_send)
+    if operation == "request":
+        path, data = "/api/scans/", {"asset": asset.pk}
+    else:
+        path = f"/api/assets/{asset.pk}/scan-schedule/"
+        data = {
+            "enabled": True,
+            "confirm": True,
+            "source_fingerprint": source_fingerprint(source_snapshot(asset)),
+        }
+    response = client.post(path, data, format="json")
+    assert response.status_code == 202
+    assert sent == [ScanRun.objects.get(asset=asset).pk]
+    actor.refresh_from_db()
+    assert not actor.is_staff
+    if operation == "enable":
+        assert ScanSchedule.objects.get(asset=asset).enabled
+
+
+def test_live_scan_revocation_returns_forbidden_not_configuration_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.conf import settings
+
+    from ciclosec.scans.api import views as scan_views
+
+    config = CicloSecConfig()
+    config.scanning.execution.allow_on_demand = True
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    actor = get_user_model().objects.create_user(username="live-operator", is_staff=True)
+    asset = Asset.objects.create(name="synthetic", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=asset, owner="example", repository_name="repo")
+    client = Client()
+    client.force_login(actor)
+    original = scan_views.lock_active_operator
+
+    def revoke_before_lock(user: object) -> None:
+        get_user_model().objects.filter(pk=actor.pk).update(is_staff=False)
+        original(user)
+
+    monkeypatch.setattr(scan_views, "lock_active_operator", revoke_before_lock)
+    response = client.post(
+        f"/assets/{asset.pk}/scan/", {"asset": asset.pk}, HTTP_X_CICLOSEC_LIVE="dashboard"
+    )
+    assert response.status_code == 403
+    assert "permisos de operador" in response.json()["detail"]
+    assert not ScanRun.objects.filter(asset=asset).exists()
 
 
 def test_enable_requires_staff_confirmation_and_available_capacity(
@@ -354,6 +1305,7 @@ def test_enable_requires_staff_confirmation_and_available_capacity(
     assert enable(client, asset).status_code == 429
     assert not ScanSchedule.objects.exists()
     assert sent == []
+    assert not LogEntry.objects.exists()
     queued.status = ScanRun.Status.CANCELLED
     queued.finished_at = timezone.now()
     queued.save(update_fields=["status", "finished_at"])
@@ -603,6 +1555,27 @@ def test_disabling_does_not_cancel_queued_work_and_web_requires_staff(
     assert len(sent) == 1
 
 
+def test_large_valid_scan_interval_does_not_overflow(
+    scheduling_case: tuple[Asset, APIClient, list[int]],
+) -> None:
+    from ciclosec.common.models import ConfigurationState
+
+    asset, api, sent = scheduling_case
+    response = enable(api, asset)
+    scan = ScanRun.objects.get(pk=response.data["scan_id"])
+    scan.status = ScanRun.Status.SUCCEEDED
+    scan.finished_at = timezone.now()
+    scan.save(update_fields=["status", "finished_at"])
+    ConfigurationState.objects.filter(pk=1).update(
+        overrides={"scanning.schedules.repositories": "999999999d"}
+    )
+
+    process_schedule(asset.pk)
+    assert ScanRun.objects.filter(asset=asset).count() == 1
+    assert sent == [scan.pk]
+    assert ScanSchedule.objects.get(asset=asset).paused_reason == ""
+
+
 def test_scheduled_cancellation_pauses_instead_of_retrying(
     scheduling_case: tuple[Asset, APIClient, list[int]],
 ) -> None:
@@ -673,6 +1646,8 @@ def test_schedule_web_action_requires_csrf(
 def test_concurrent_schedule_pollers_create_one_scan(
     scheduling_case: tuple[Asset, APIClient, list[int]],
 ) -> None:
+    from celery import Celery, current_app
+
     if connection.vendor != "postgresql":
         pytest.skip("Row locking requires PostgreSQL")
     asset, client, sent = scheduling_case
@@ -688,10 +1663,14 @@ def test_concurrent_schedule_pollers_create_one_scan(
 
     def poll() -> None:
         close_old_connections()
+        previous_app = current_app._get_current_object()
+        worker_app = Celery("test-poller-context", broker="memory://", backend="cache+memory://")
         try:
             barrier.wait(timeout=10)
             process_schedule(asset.pk)
         finally:
+            previous_app.set_current()
+            worker_app.close()
             connections["default"].close()
 
     with ThreadPoolExecutor(max_workers=2) as executor:
@@ -764,7 +1743,10 @@ def test_scheduled_dispatch_and_pause_with_isolated_celery(
     parsed = urlparse(redis_url)
     if parsed.scheme != "redis" or parsed.hostname != "127.0.0.1":
         pytest.fail("CICLOSEC_TEST_REDIS_URL must point to an isolated loopback Redis")
-    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", CicloSecConfig())
+    config = CicloSecConfig()
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    config.github.allowed_credential_envs = ["TEST_SCHEDULE_TOKEN"]
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
     asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
     Repository.objects.create(
         asset=asset,

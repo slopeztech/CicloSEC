@@ -2,10 +2,12 @@
 
 from typing import Any
 
+from django.conf import settings
 from rest_framework import serializers
 
 from ciclosec.assets.models import Asset, ContainerImage, Repository
 from ciclosec.assets.services import update_container_image_source, update_repository_source
+from ciclosec.common.config import GitHubCredentialNotAuthorized
 from ciclosec.scanners.adapters import validate_local_image_reference
 from ciclosec.scanners.github import _validate_repository
 from ciclosec.scanners.process import ScannerExecutionError
@@ -49,6 +51,15 @@ class RepositorySerializer(serializers.ModelSerializer[Repository]):
             "credential_env",
         ]
         read_only_fields = ["id"]
+
+    def validate_credential_env(self, value: str) -> str:
+        try:
+            settings.CICLOSEC_CONFIG.github.credential_name(value)
+        except GitHubCredentialNotAuthorized:
+            raise serializers.ValidationError(
+                "This GitHub credential variable is not authorized by local configuration."
+            ) from None
+        return value
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         asset = attrs.get("asset")

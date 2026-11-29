@@ -127,6 +127,52 @@ proveedores externos. Si vas a probarlas, inicia una sola instancia:
 docker compose --profile scheduler up -d beat
 ```
 
+### Recuperar el acceso de administración local
+
+Si no queda acceso administrativo, un responsable autorizado puede crear una
+cuenta de recuperación desde la máquina local. Es un procedimiento de
+emergencia **fuera de línea**, no una operación para realizar automáticamente:
+
+1. Coordina una ventana de mantenimiento sin solicitudes ni cambios de cuentas;
+   controla el acceso físico y a la consola. Identifica y verifica que la base
+   y configuración seleccionadas pertenecen a la instalación correcta. Conserva
+   una copia de seguridad disponible y verificada; no borres volúmenes ni
+   modifiques directamente las tablas para recuperar el acceso.
+2. Usa la instalación y dependencias ya disponibles, con PostgreSQL operativo.
+   No inicies Beat, workers ni escaneos para esta tarea. Si la configuración o
+   las migraciones presentan errores, detente e investiga antes de continuar.
+3. En una terminal interactiva y privada, ejecuta desde la raíz en modo nativo:
+
+   ```powershell
+   uv run --no-sync python manage.py createsuperuser
+   ```
+
+   En modo Docker, con PostgreSQL y la red de la instalación ya disponibles y
+   la imagen local existente, usa en su lugar:
+
+   ```powershell
+   docker compose --profile app run --rm --no-deps --pull never web python manage.py createsuperuser
+   ```
+
+   El contenedor temporal no publica los puertos del servicio web salvo que se
+   añada `--service-ports`; no lo añadas. No uses `--noinput`, `-T` ni pases la
+   contraseña en argumentos, variables de entorno, archivos o registros.
+   Introduce un nombre nuevo y una contraseña fuerte mediante los prompts
+   ocultos. Si no hay terminal, Django puede indicar que omitió la creación
+   aunque el comando termine correctamente: comprueba el mensaje.
+4. Cuando sea seguro habilitar de nuevo la web local, verifica el inicio de
+   sesión y el acceso a `/admin/`; revisa las cuentas anteriores sin borrar
+   ninguna. Si falla, detente y no repitas cambios a ciegas.
+5. El comando de consola **no crea un evento de auditoría de Django admin**:
+   registra manualmente en el canal seguro de mantenimiento quién autorizó y
+   ejecutó la recuperación, cuándo, qué instalación y cuenta se usaron y el
+   resultado. No registres contraseñas ni secretos.
+
+La protección contra la pérdida del último superadministrador solo cubre los
+formularios de Django admin con PostgreSQL; los comandos de consola y el
+acceso directo a la base pueden eludirla. La recuperación de una configuración
+o copia dañada exige un procedimiento separado; no la repares borrando datos.
+
 ### 1.4 Diagnóstico local sin iniciar trabajos
 
 En modo nativo, con la configuración local ya preparada:
@@ -233,7 +279,27 @@ comprueba acceso, existencia ni autorización para un escaneo.
 
    Dale solo los permisos necesarios en el repositorio de prueba: **Contents:
    read** y **Dependabot alerts: read**. Si prefieres otro nombre de variable,
-   usa ese nombre en `credential_env` al crear la fuente.
+   un administrador debe autorizarlo en `config/ciclosec.yaml` antes de usarlo
+   en `credential_env`:
+
+   ```yaml
+   github:
+     token_env: CICLOSEC_GITHUB_TOKEN
+     allowed_credential_envs:
+       - MI_TOKEN_GITHUB
+   ```
+
+   La lista contiene solo nombres, nunca valores. El nombre `github.token_env`
+   ya está permitido; la lista adicional está vacía por defecto. No autorices
+   variables de base de datos, claves de Django ni otros secretos que no sean
+   tokens GitHub. Este archivo debe estar protegido frente a operadores que no
+   deban administrar la política. La configuración se carga al iniciar cada
+   proceso: web y worker deben usar la misma política y reiniciarse de manera
+   coordinada en una ventana autorizada. Un proceso anterior o un trabajo ya
+   iniciado no se actualiza automáticamente.
+
+   Las fuentes existentes no se modifican. Si usan un nombre no autorizado,
+   corregir la fuente o añadir el nombre a la lista antes de escanearlas.
    En modo Docker, recrea el worker para que lea la nueva variable de entorno:
 
    ```powershell
@@ -285,7 +351,7 @@ comprueba acceso, existencia ni autorización para un escaneo.
 
    Si omites `credential_env`, se usa el nombre definido por
    `github.token_env` (por defecto `CICLOSEC_GITHUB_TOKEN`). Guarda únicamente
-   el **nombre** de la variable en la base; nunca el valor del token.
+   el **nombre autorizado** de la variable en la base; nunca el valor del token.
 
 ### 1.7 Habilitar y ejecutar escaneos
 
@@ -359,14 +425,17 @@ Un `202` no confirma que el worker haya recibido o iniciado la tarea. Si
 falla el envío o una solicitud devuelve un error, revisa el escaneo y el
 worker antes de actuar. No cambies manualmente el estado ni reintentes
 automáticamente. Una interrupción antes del envío también puede dejar un
-trabajo en cola sin este aviso; la recuperación automática sigue pendiente.
+trabajo en cola: en los trabajos nuevos se conserva el marcador de envío
+inicial pendiente. Los trabajos anteriores pueden carecer del marcador y la
+recuperación automática sigue pendiente.
 
 Para recuperar manualmente un trabajo que sigue **en cola y no ha empezado**,
 abre su detalle en Historial, marca la confirmación y pulsa **Cancelar escaneo
 en cola**. La API ofrece `POST /api/scans/<id>/cancel-queued/` con
 `{"confirm": true}`. Se conserva el historial, la hora y el identificador
-del usuario que lo canceló. Esta acción está disponible para cualquier usuario
-autenticado, según la decisión local; los permisos por roles siguen pendientes.
+del usuario que lo canceló. Esta acción está disponible para operadores y
+superadministradores activos. Consulta la [matriz de acceso](API.md#matriz-de-acceso-vigente)
+para los demás canales y operaciones.
 
 La cancelación no borra el mensaje de Redis ni detiene un escaneo en curso.
 Los workers actualizados descartarán cualquier entrega posterior de ese
@@ -476,8 +545,8 @@ de mantenimiento anterior.
 
 #### Programación optativa por activo
 
-La programación está deshabilitada hasta que un usuario **staff** la autorice
-para un activo. En su detalle, confirma la fuente y pulsa **Habilitar
+La programación está deshabilitada hasta que un operador o superadministrador
+activo la autorice para un activo. En su detalle, confirma la fuente y pulsa **Habilitar
 programación**. Se solicita un primer escaneo de inmediato; se rechaza la
 habilitación si el activo ya tiene uno en cola o en ejecución, si la cola
 está llena o si la fuente no es válida. Para la API, consulta primero
@@ -485,7 +554,8 @@ está llena o si la fuente no es válida. Para la API, consulta primero
 `POST` a la misma ruta con `{"enabled": true, "confirm": true,
 "source_fingerprint": "<valor recibido>"}`. Si la fuente cambió desde la
 consulta, la autorización se rechaza. La consulta requiere autenticación;
-para deshabilitarla, usa `{"enabled": false}`. Solo staff puede cambiarla;
+para deshabilitarla, usa `{"enabled": false}`. Solo operadores y
+superadministradores activos pueden cambiarla;
 deshabilitar no cancela trabajos existentes.
 
 Esta autorización es independiente de `allow_on_demand`: aunque los
@@ -556,6 +626,96 @@ no al flujo completo, y la limpieza puede añadir espera. Supervisa los procesos
 y sigue el procedimiento de mantenimiento antes de recuperar una ejecución
 interrumpida.
 
+Los límites anteriores no imponen una cuota de CPU, memoria ni espacio de
+disco. La descarga de GitHub limita el ZIP a 256 MiB, el contenido declarado y
+extraído a 512 MiB y el número de entradas a 100 000; esto no limita el espacio
+de trabajo de los escáneres ni el disco total utilizado. Los límites de cola y
+concurrencia dependen de la coordinación y configuración descritas arriba.
+Estas garantías son las mismas para Windows y Linux, salvo el control de
+procesos específico indicado. No hay un límite global para toda la ejecución.
+
+Los nuevos checkout y trabajos de imagen conservan sus directorios temporales,
+incluido el ZIP descargado, tanto al terminar como al fallar. El ZIP se guarda
+fuera del directorio que analizan los escáneres. El detalle del escaneo y la
+API indican el nombre del directorio retenido; también se registra en el log
+del worker. Está dentro del directorio temporal de ese proceso y host, que
+puede ser distinto entre workers o desaparecer con un contenedor efímero. El
+nombre incluye el ID del escaneo y un sufijo aleatorio. Una interrupción entre
+la creación y el registro en base puede dejar un directorio sin metadatos.
+
+Esta retención evita borrar automáticamente directorios que puedan seguir
+ocupados, pero no aísla los procesos ni garantiza disponibilidad de los datos.
+Puede conservar código, secretos o cachés sensibles y llenar el disco: protege
+los permisos del directorio temporal, supervisa espacio y retención, y acuerda
+su revisión operativa. No uses el worker para fuentes no confiables sin
+aislamiento externo adecuado. Antes de eliminar restos manualmente, identifica
+el directorio y verifica que ningún proceso o servicio lo use; si no puedes
+comprobarlo, no lo elimines. Los workers antiguos mantienen su comportamiento
+anterior hasta actualizarse; no se modifican temporales históricos.
+Si el worker no puede crear el directorio, el escaneo falla antes de acceder
+al repositorio o al daemon y muestra un diagnóstico fijo para revisar espacio
+y permisos. Un ZIP con datos corruptos también falla sin iniciar escáneres;
+el directorio y los archivos descargados o parcialmente extraídos se conservan.
+
+#### Diseño pendiente: aislamiento verificable por ejecución
+
+Este diseño es un objetivo, **no una función implementada**. Debe cubrir tanto
+Linux como Windows. Trivy y OSV-Scanner operarían sin red, con bases locales
+preparadas previamente; la cobertura seguiría siendo parcial y su frescura no
+estaría verificada. La descarga autorizada de GitHub y Dependabot permanecerían
+fuera del entorno de escaneo y conservarían sus permisos y controles actuales.
+No se deben transmitir credenciales, configuraciones del worker ni acceso a
+la base o al broker al entorno que analiza el contenido.
+
+El entorno de cada ejecución necesitaría una identidad no reutilizable, entrada
+de solo lectura, espacio temporal privado y límites efectivos y comprobables de
+CPU, memoria, espacio y duración. Debe impedir que los procesos analizados
+salgan del entorno o habiliten red. En Linux se requiere una frontera que
+controle también procesos fuera del grupo; en Windows, un Job Object por sí
+solo no restringe red ni acceso al sistema de archivos. Los mecanismos concretos
+y sus requisitos de privilegios aún deben seleccionarse y probarse en cada
+plataforma. El aislamiento debe fallar cerrado si no se puede establecer o
+verificar, no volver silenciosamente al modo actual.
+
+El escaneo de imágenes necesita una separación adicional: el entorno que
+analiza contenido no puede recibir el socket ni las credenciales del daemon
+Docker. Debe resolverse cómo obtener una instantánea local identificada y
+limitada sin descargar imágenes ni conceder acceso al daemon al escáner.
+Ni un contenedor ni un daemon Docker se consideran por sí mismos una frontera
+de seguridad suficiente.
+
+La limpieza automática solo se permitiría después de que un supervisor de
+confianza confirme la terminación de todos los procesos y servicios capaces de
+usar el espacio de esa identidad, incluso tras caída del worker. Si no puede
+demostrarlo, debe conservar el temporal y señalarlo para revisión; la edad, el
+estado del escaneo y la mera desaparición del proceso principal no bastan.
+Hay que probar procesos hijos y escapados, pérdida del supervisor, reinicio y
+directorios ocupados en ambas plataformas antes de habilitarla. No se ha
+establecido todavía cómo garantizar estas condiciones ni se han activado los
+controles descritos.
+
+Para desarrollar y validar esa frontera se propone un laboratorio dedicado con
+un host Linux y otro Windows, separados de la instalación existente. Cada uno
+necesita virtualización disponible, un supervisor local de confianza y una
+máquina virtual desechable por prueba; no debe compartirse el daemon Docker,
+el broker, la base ni las credenciales de CicloSec con las máquinas de prueba.
+Las máquinas de escaneo no deben tener red ni carpetas compartidas con el host.
+El supervisor debe transferir solo entradas sintéticas y recoger salidas
+limitadas mediante un canal controlado, sin ejecutar contenido del repositorio.
+CPU y memoria deben limitarse desde el hipervisor y el almacenamiento temporal
+mediante un disco virtual acotado. La provisión y los mecanismos concretos de
+transferencia y destrucción segura todavía requieren diseño y validación.
+
+La aceptación debe comprobar desde fuera de cada máquina la falta de red y
+acceso al host, los límites configurados, la finalización de todos los procesos
+al detenerla y el rechazo de limpieza cuando el supervisor o el estado de la
+máquina sean inciertos. Debe incluir procesos hijos que creen otra sesión,
+archivos abiertos, caída del worker o supervisor y reinicios. Para imágenes,
+la extracción local y acotada mediante un componente confiable debe verificarse
+por separado; el escáner no debe poder acceder al daemon. Estas pruebas no
+equivalen a demostrar seguridad absoluta. Ninguna máquina ni característica
+del sistema se ha instalado o configurado para este diseño.
+
 La navegación incluye **Activos**, **Hallazgos**, **SBOM**, **Historial**,
 **Inteligencia** y **API y MCP**. Desde el detalle de un activo o escaneo
 puedes abrir el inventario o filtrar sus hallazgos. Un SBOM vacío no demuestra
@@ -592,6 +752,28 @@ Comprueba el resultado en:
 
 El escaneo de repositorio usa Trivy y OSV-Scanner; Dependabot puede quedar
 parcial si GitHub no está disponible o el token carece del permiso requerido.
+Si alguna alerta recibida no se puede normalizar, la fuente Dependabot se
+marca como no disponible y no se guardan alertas de esa respuesta; se
+conservan el SBOM y los resultados válidos de las demás fuentes. Una respuesta
+válida sin alertas figura como disponible con cero hallazgos.
+
+Para preparar la aceptación real, el propietario debe acordar por separado los
+activos público y privado, sus referencias o commits, la ventana de ejecución,
+los destinatarios de resultados y quién revocará la credencial. Confirma que
+Dependabot está habilitado para el caso elegido y autoriza explícitamente las
+conexiones y los datos que puedan salir a cada destino antes de ejecutar.
+Configura el token de lectura mínima solo en el entorno local autorizado; no
+lo incluyas en formularios, conversaciones, evidencias ni registros.
+
+Realiza la aceptación en un entorno dedicado, sin reutilizar el worker activo.
+El modo de bases locales no impone aislamiento de red y la fase de aislamiento
+verificable sigue pendiente. Si los destinos o el entorno no están autorizados,
+no inicies la prueba. Registra solo estados, conteos y versiones saneados, sin
+código ni token; comprueba por separado checkout y Dependabot. La huella del
+ZIP no demuestra el commit efectivo. Revoca el token conforme al acuerdo y
+trata los temporales retenidos como datos sensibles: no los elimines hasta
+comprobar que no están en uso.
+
 La consulta de Dependabot rechaza redirecciones y enlaces de paginación ajenos
 al endpoint esperado; el rechazo también deja el resultado parcial.
 La descarga del repositorio acepta la redirección inicial solo a
@@ -651,8 +833,16 @@ repositorio y ref originales, sin credenciales. Si al terminar la fuente ya
 no coincide, el checkout y Dependabot siguen usando la configuración original
 y el resultado queda parcial con un aviso en el detalle. No se detecta una
 edición intermedia que se haya revertido antes de terminar.
-La ref registrada puede ser móvil: no equivale a un SHA de commit verificado.
-Las ejecuciones anteriores pueden carecer de esta identidad.
+La ref registrada puede ser móvil. Para nuevos checkout, el worker realiza una
+consulta adicional a GitHub para resolverla y solicita el ZIP por el SHA
+devuelto; si la resolución falla, no descarga ni analiza el repositorio. La
+consulta requiere acceso de lectura al contenido del repositorio y está sujeta
+a errores y límites de la API. Se registra ese SHA en
+`repository_resolved_commit` y la huella de los bytes descargados en
+`repository_archive_sha256`. Esto no verifica criptográficamente que el ZIP
+corresponda al commit ni que el contenido extraído no haya cambiado antes del
+análisis. Una descarga fallida, un checkout local o un escaneo anterior pueden
+carecer de estos metadatos.
 El SBOM de repositorio solicita a Trivy incluir dependencias de desarrollo en
 los ecosistemas que admite. Trivy puede no identificar su alcance en el
 CycloneDX; no interpretes un alcance desconocido como dependencia de
@@ -667,7 +857,7 @@ si la cobertura o la inteligencia están incompletas o atrasadas.
 
 Beat ejecuta las tareas con sus cadencias configuradas. Para comprobar los
 proveedores, consulta el panel o la respuesta de `GET /api/dashboard/`.
-Un usuario activo con permisos de administrador puede solicitar la actualización
+Un operador o superadministrador activo puede solicitar la actualización
 de todos desde **Inteligencia**, confirmando que se contactarán fuentes
 externas. La API ofrece `POST /api/intelligence/sync/` con
 `{"confirm": true}` y `GET /api/intelligence/sync/` para consultar la última
@@ -676,6 +866,15 @@ solicitud ya activa y `503` un estado no verificable o una entrega incierta;
 comprueba los resultados individuales antes de repetir. La solicitud no
 garantiza que las fuentes se actualicen ni que su cobertura sea completa.
 También puede habilitarse expresamente la acción en MCP; consulta [MCP.md](MCP.md).
+La autorización se comprueba de nuevo antes de reservar los trabajos. Una
+revocación posterior no cancela reservas ya confirmadas ni su publicación;
+una auditoría transaccional registra actor, canal y resultado de cada reserva
+por proveedor antes de publicar. Un fallo de auditoría impide la publicación.
+Los superadministradores pueden consultar esos registros en el administrador
+Django, en `/admin/intelligence/manualsyncauditentry/`; allí no pueden
+editarlos ni borrarlos. No se asigna un actor a reservas anteriores a la
+migración, ni se registran intentos denegados. El acceso directo a la base
+puede modificar el historial; protégelo mediante permisos y copias.
 La escritura y los workers de inteligencia requieren PostgreSQL; SQLite no
 ofrece esta coordinación. Aplica las migraciones y actualiza web, Beat y
 **todos** los workers conjuntamente antes de habilitar estas acciones. Un
@@ -683,13 +882,27 @@ estado parcial manual puede corresponder al primer lote: consulta también las
 sincronizaciones posteriores. Si un envío o continuación queda sin confirmar,
 investiga antes de repetir; no se libera automáticamente por antigüedad.
 
+Los nuevos fallos de proveedor guardan un resumen general en el historial y
+en el estado de la fuente, sin copiar el texto de la excepción. El resumen no
+distingue causas como errores HTTP, formato o límites. Los registros históricos
+no se modifican. Las tareas Celery reintentan y terminan con una excepción de
+proveedor de mensaje general, sin encadenar la excepción original. Las
+llamadas directas a funciones del proveedor aún propagan su error original.
+Otros errores, registros, resultados de Celery y campos persistidos no se
+consideran sanitizados; protégelos.
+La tarea Celery de reevaluación de hallazgos también sustituye los errores de
+correlación por un mensaje general y conserva el fallo; la operación revierte
+su transacción. Las llamadas directas al servicio mantienen su error original.
+
 Las entregas Celery coordinan cada proveedor mediante un bloqueo transaccional
 en PostgreSQL. Las llamadas directas a funciones del proveedor o a `.run()`
-no ofrecen la misma garantía; no las uses simultáneamente con workers. Si se
+no ofrecen la misma garantía ni crean la auditoría de solicitudes manuales;
+no las uses simultáneamente con workers. Si se
 pierde la conexión, el proceso anterior podría seguir activo aunque su
 transacción ya no pueda confirmar cambios.
 También puedes solicitar una sincronización manual desde una consola con el
-worker activo; por ejemplo:
+worker activo; esta vía directa no registra actor en la auditoría anterior.
+Por ejemplo:
 
 ```powershell
 uv run celery -A ciclosec.project.celery:app call ciclosec.intelligence.tasks.sync_cisa_kev_task
@@ -735,6 +948,10 @@ referencias desde la instantánea, incluso si el cambio podría ser legítimo;
 revisa esas dependencias antes de intervenir. No hay una opción de reversión
 forzada. El nombre del operador es autodeclarado en la consola; el historial
 local no sustituye un registro externo protegido contra manipulaciones.
+Este comando de mantenimiento no autentica el operador mediante una cuenta
+Django y no aplica los roles de UI/API: limita su ejecución a administradores
+del sistema autorizados. No existe actualmente una ruta web, REST o MCP para
+revertir equivalencias.
 
 ### 1.9 Prueba opcional de imágenes Docker locales
 

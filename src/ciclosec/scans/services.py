@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
 import redis.exceptions
+from django.contrib.admin.models import ADDITION, CHANGE, LogEntry
+from django.contrib.contenttypes.models import ContentType
 from django.db import connection, transaction
 from django.db.models import CharField, Count, F, Func, Q, Value
 from django.db.models.lookups import Exact
@@ -18,6 +20,72 @@ from ciclosec.common.settings_service import get_effective_config
 from ciclosec.scans.models import ScanConcurrencyGate, ScanRun
 
 logger = logging.getLogger(__name__)
+
+SCAN_AUDIT_MESSAGES = {
+    ADDITION: {"API": "Requested scan via API", "dashboard": "Requested scan via dashboard"},
+    CHANGE: {
+        "API": "Cancelled queued scan via API",
+        "dashboard": "Cancelled queued scan via dashboard",
+    },
+}
+SCHEDULE_AUDIT_MESSAGES = {
+    "enable": {
+        "API": "Enabled scan schedule via API",
+        "dashboard": "Enabled scan schedule via dashboard",
+    },
+    "disable": {
+        "API": "Disabled scan schedule via API",
+        "dashboard": "Disabled scan schedule via dashboard",
+    },
+}
+_SCAN_AUDIT_ACTIONS = {"request": ADDITION, "cancel": CHANGE}
+
+
+def _record_scan_audit(
+    *, obj: Asset | ScanRun, actor_id: int | None, action: int, message: str
+) -> None:
+    if not connection.in_atomic_block:
+        raise TransactionManagementError("Scan action audit requires a transaction")
+    if actor_id is None or obj.pk is None:
+        raise ValueError("Audit requires a saved actor and resource.")
+    LogEntry.objects.create(
+        user_id=actor_id,
+        content_type=ContentType.objects.get_for_model(obj),
+        object_id=str(obj.pk),
+        object_repr=f"{obj._meta.label} #{obj.pk}",
+        action_flag=action,
+        change_message=message,
+    )
+
+
+def record_scan_action(
+    *,
+    scan: ScanRun,
+    actor_id: int | None,
+    operation: Literal["request", "cancel"],
+    channel: Literal["API", "dashboard"],
+) -> None:
+    """Record a scan action in the caller's transaction without scan details."""
+    action = _SCAN_AUDIT_ACTIONS[operation]
+    _record_scan_audit(
+        obj=scan, actor_id=actor_id, action=action, message=SCAN_AUDIT_MESSAGES[action][channel]
+    )
+
+
+def record_schedule_change(
+    *,
+    asset: Asset,
+    actor_id: int | None,
+    operation: Literal["enable", "disable"],
+    channel: Literal["API", "dashboard"],
+) -> None:
+    """Record a schedule change without persisting its source snapshot."""
+    _record_scan_audit(
+        obj=asset,
+        actor_id=actor_id,
+        action=CHANGE,
+        message=SCHEDULE_AUDIT_MESSAGES[operation][channel],
+    )
 
 
 class ActiveScanError(Exception):
@@ -47,6 +115,12 @@ _DIAGNOSTIC_MESSAGES: dict[str, str] = {
     ),
     ScanRun.Diagnostic.CREDENTIAL_MISSING: (
         "Falta la credencial de GitHub en el entorno del worker."
+    ),
+    ScanRun.Diagnostic.CREDENTIAL_NOT_AUTHORIZED: (
+        "La variable de credencial de GitHub no está autorizada en el worker."
+    ),
+    ScanRun.Diagnostic.TEMPORARY_DIRECTORY_UNAVAILABLE: (
+        "No se pudo crear el directorio temporal. Revisa el espacio y los permisos del worker."
     ),
     ScanRun.Diagnostic.REPOSITORY_CHECKOUT_FAILED: (
         "No se pudo acceder al repositorio. Revisa la referencia, los permisos y la conexión."

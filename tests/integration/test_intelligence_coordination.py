@@ -1,11 +1,13 @@
 """PostgreSQL coordination tests; providers and broker are always stubbed."""
 
+import traceback
 from threading import Event, Lock, Thread
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from celery.exceptions import Reject, Retry
+from django.contrib.auth import get_user_model
 from django.db import DatabaseError, connection, connections
 from kombu.exceptions import OperationalError
 
@@ -312,7 +314,7 @@ def test_followup_pending_is_visible_until_publication(monkeypatch):
         tasks.sync_osv_task.run(batches_remaining=2)
     finally:
         tasks.sync_osv_task.pop_request()
-    actor = SimpleNamespace(is_authenticated=True, is_active=True, is_staff=True)
+    actor = get_user_model().objects.create_user(username="status-operator", is_staff=True)
     result = get_manual_sync_status(actor=actor)
     osv = next(row for row in result["providers"] if row["provider"] == "osv")
     assert osv["status"] == "partial" and osv["error"] == "followup_delivery_pending"
@@ -344,21 +346,46 @@ def test_retry_recovers_running_claim_after_lost_transaction(monkeypatch):
 def test_retry_delivery_state_is_committed(monkeypatch, retry_error, expected):
     task_id = str(uuid4())
     ManualSyncRequest.objects.create(provider="nvd", task_id=task_id, status="queued")
+    retry_arguments = []
 
     def fail_sync():
-        raise ProviderSyncError("temporary failure")
+        raise ProviderSyncError("private-provider-sentinel")
 
     def retry(**kwargs):
+        retry_arguments.append(kwargs)
         raise retry_error
 
     monkeypatch.setattr(tasks, "sync_nvd", fail_sync)
     monkeypatch.setattr(tasks.sync_nvd_task, "retry", retry)
     tasks.sync_nvd_task.push_request(id=task_id, retries=0)
     try:
-        with pytest.raises(type(retry_error)):
+        with pytest.raises(type(retry_error)) as caught:
             tasks.sync_nvd_task.run()
     finally:
         tasks.sync_nvd_task.pop_request()
     reservation = ManualSyncRequest.objects.get(task_id=task_id)
     assert reservation.status == expected and reservation.attempt == 1
     assert ProviderTaskAttempt.objects.filter(task_id=task_id, attempt=0).exists()
+    assert str(retry_arguments[0]["exc"]) == "Provider synchronization failed."
+    assert "private-provider-sentinel" not in "".join(traceback.format_exception(caught.value))
+
+
+def test_terminal_provider_failure_is_sanitized_and_committed(monkeypatch):
+    task_id = str(uuid4())
+    ManualSyncRequest.objects.create(provider="nvd", task_id=task_id, status="queued", attempt=5)
+
+    def fail_sync():
+        raise ProviderSyncError("private-provider-sentinel")
+
+    monkeypatch.setattr(tasks, "sync_nvd", fail_sync)
+    tasks.sync_nvd_task.push_request(id=task_id, retries=5)
+    try:
+        with pytest.raises(ProviderSyncError) as caught:
+            tasks.sync_nvd_task.run()
+    finally:
+        tasks.sync_nvd_task.pop_request()
+    reservation = ManualSyncRequest.objects.get(task_id=task_id)
+    assert reservation.status == "failed" and reservation.attempt == 5
+    assert ProviderTaskAttempt.objects.filter(task_id=task_id, attempt=5).exists()
+    assert str(caught.value) == "Provider synchronization failed."
+    assert "private-provider-sentinel" not in "".join(traceback.format_exception(caught.value))

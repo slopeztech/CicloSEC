@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 
 import pytest
+from django.utils import timezone
 
 from ciclosec.intelligence import providers
 from ciclosec.intelligence.models import (
@@ -145,6 +146,60 @@ def epss_response(cve_ids: list[str]) -> bytes:
             "cve,epss,percentile\n" + rows
         ).encode()
     )
+
+
+@pytest.mark.usefixtures("configuration_state")
+@pytest.mark.parametrize(
+    ("provider", "sync_name", "failure_target"),
+    [
+        (AdvisoryRecord.Provider.CISA_KEV, "sync_cisa_kev", "fetch_url"),
+        (AdvisoryRecord.Provider.OSV, "sync_osv", "_iter_modified_records"),
+        (AdvisoryRecord.Provider.GITHUB, "sync_github_advisories", "_fetch_response"),
+        (AdvisoryRecord.Provider.NVD, "sync_nvd", "_fetch_response"),
+        (AdvisoryRecord.Provider.EPSS, "sync_epss", "_iter_epss_cve_batches"),
+    ],
+)
+@pytest.mark.parametrize("had_success", [False, True])
+def test_provider_failure_does_not_persist_exception_text(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    sync_name: str,
+    failure_target: str,
+    had_success: bool,
+) -> None:
+    checkpoint = {"coverage_complete": False}
+    last_success = timezone.now() - timedelta(days=1) if had_success else None
+    source = IntelligenceSource.objects.create(
+        provider=provider,
+        confirmed_cursor=checkpoint,
+        last_success_at=last_success,
+    )
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise providers.ProviderSyncError("private-provider-sentinel")
+
+    monkeypatch.setattr(providers, failure_target, fail)
+    with pytest.raises(providers.ProviderSyncError, match="private-provider-sentinel"):
+        getattr(providers, sync_name)()
+
+    source.refresh_from_db()
+    run = SyncRun.objects.get(provider=provider)
+    expected_error = "Provider synchronization failed; check the provider and retry."
+    expected_status = (
+        IntelligenceSource.Status.STALE if had_success else IntelligenceSource.Status.UNAVAILABLE
+    )
+    assert source.status == expected_status
+    assert source.last_success_at == last_success
+    assert source.confirmed_cursor == checkpoint
+    assert source.last_error == expected_error
+    assert run.status == SyncRun.Status.FAILED
+    assert run.completed_at is not None
+    assert run.records_failed == 1
+    assert run.cursor_after == checkpoint
+    assert run.error_summary == expected_error
+    freshness = get_source_freshness(provider)
+    assert freshness.status == expected_status
+    assert freshness.last_error == expected_error
 
 
 def test_cisa_sync_is_idempotent_and_reconciles_removed_entries(

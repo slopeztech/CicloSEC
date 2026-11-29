@@ -82,7 +82,8 @@ an automatic merge. Reversal is transactional, rejects changed references or
 later active merges, and reevaluates affected findings. This audit trail is
 stored in the application database; it is not a tamper-proof external log.
 
-The implementation and phase gates are defined in the [roadmap](roadmap.md).
+The local implementation and phase gates are defined in `roadmap2.md` in the
+repository root. Production requires a separate plan and approval.
 The architectural choice is recorded in
 [ADR 0001](ADR/0001-modular-monolith.md). For setup and the current production
 readiness boundary, see the [implementation guide](IMPLEMENTATION.md).

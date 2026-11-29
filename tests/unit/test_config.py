@@ -11,6 +11,7 @@ from dotenv import dotenv_values
 from ciclosec.common.config import (
     CicloSecConfig,
     ConfigurationError,
+    GitHubCredentialNotAuthorized,
     duration_seconds,
     load_config,
     resolve_environment_value,
@@ -106,6 +107,26 @@ def test_empty_configuration_uses_safe_defaults() -> None:
     assert config.scanning.execution.repository_scanner_use_local_databases is False
     assert config.scanning.execution.repository_scanner_osv_db_cache_directory is None
     assert config.scanning.execution.repository_scanner_trivy_cache_directory is None
+
+
+def test_github_credential_allowlist_defaults_and_configured_names() -> None:
+    config = CicloSecConfig.model_validate(
+        {"github": {"token_env": "DEFAULT_TOKEN", "allowed_credential_envs": ["REPO_TOKEN"]}}
+    )
+    assert config.github.credential_name("") == "DEFAULT_TOKEN"
+    assert config.github.credential_name("DEFAULT_TOKEN") == "DEFAULT_TOKEN"
+    assert config.github.credential_name("REPO_TOKEN") == "REPO_TOKEN"
+    with pytest.raises(GitHubCredentialNotAuthorized):
+        config.github.credential_name("OTHER_TOKEN")
+
+
+def test_github_credential_allowlist_rejects_invalid_entries(tmp_path: Path) -> None:
+    config_file = tmp_path / "invalid.yaml"
+    config_file.write_text(
+        "github:\n  allowed_credential_envs:\n    - not-a-variable\n", encoding="utf-8"
+    )
+    with pytest.raises(ConfigurationError, match="github.allowed_credential_envs"):
+        load_config(config_file)
 
 
 def test_repository_scanner_network_authorization_requires_boolean(tmp_path: Path) -> None:

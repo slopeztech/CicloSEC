@@ -32,6 +32,8 @@ class ScanRun(models.Model):
         REPOSITORY_MISSING = "repository_missing"
         REPOSITORY_SCANNER_NETWORK_NOT_AUTHORIZED = "repository_scanner_network_not_authorized"
         CREDENTIAL_MISSING = "credential_missing"
+        CREDENTIAL_NOT_AUTHORIZED = "credential_not_authorized"
+        TEMPORARY_DIRECTORY_UNAVAILABLE = "temporary_directory_unavailable"
         REPOSITORY_CHECKOUT_FAILED = "repository_checkout_failed"
         REPOSITORY_SBOM_FAILED = "repository_sbom_failed"
         SBOM_INVALID = "sbom_invalid"

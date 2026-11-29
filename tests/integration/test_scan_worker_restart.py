@@ -7,7 +7,6 @@ and redis:7-alpine. The test never connects to configured application services.
 from __future__ import annotations
 
 import base64
-import contextlib
 import json
 import os
 import socket
@@ -18,7 +17,6 @@ import uuid
 import warnings
 from collections.abc import Callable
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -33,7 +31,11 @@ def _helper() -> None:
     from ciclosec.common import config
 
     # Never inherit database/broker environment-variable names from user configuration.
-    config.load_config = lambda _path: config.CicloSecConfig()
+    test_config = config.CicloSecConfig()
+    if sys.argv[1] == "worker":
+        test_config.scanning.execution.allow_repository_scanners_with_network = True
+        test_config.github.allowed_credential_envs = ["CICLOSEC_TEST_TOKEN"]
+    config.load_config = lambda _path: test_config
     django.setup()
     from django.core.management import call_command
 
@@ -90,9 +92,7 @@ def _helper() -> None:
 
         # No checkout, scanner, network request, or temporary directory is created.
         services.checkout_github_repository = blocked_source
-        services.tempfile = SimpleNamespace(
-            TemporaryDirectory=lambda **_kwargs: contextlib.nullcontext(str(ROOT))
-        )
+        services._create_scan_directory = lambda _scan, *, kind: ROOT
         from ciclosec.project.celery import app
 
         app.worker_main(
@@ -177,6 +177,21 @@ def test_isolated_restart_and_manual_recovery(scenario: str) -> None:
         result = dc(kind, "inspect", name, "--format", "{{.Id}}", check=False)
         return result.stdout.strip() if result.returncode == 0 else ""
 
+    def verify_resource(kind: str, resource_id: str, name: str) -> None:
+        resource = json.loads(dc(kind, "inspect", resource_id).stdout)[0]
+        if kind == "container":
+            actual_name = resource["Name"].removeprefix("/")
+            labels = resource["Config"]["Labels"] or {}
+        else:
+            actual_name = resource["Name"]
+            labels = resource["Labels"] or {}
+        if (
+            resource["Id"] != resource_id
+            or actual_name != name
+            or labels.get("ciclosec.test.run") != identifier
+        ):
+            raise RuntimeError(f"Refusing to modify unexpected {kind} {resource_id}")
+
     def helper(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(FILE), *args],
@@ -201,7 +216,7 @@ def test_isolated_restart_and_manual_recovery(scenario: str) -> None:
 
         for internal in (True, False):
             network_name = f"{prefix}-{'internal' if internal else 'bridge'}"
-            args = ["network", "create"]
+            args = ["network", "create", "--label", f"ciclosec.test.run={identifier}"]
             if internal:
                 args.append("--internal")
             network_id = dc(*args, network_name).stdout.strip()
@@ -227,6 +242,8 @@ def test_isolated_restart_and_manual_recovery(scenario: str) -> None:
                     "never",
                     "--name",
                     name,
+                    "--label",
+                    f"ciclosec.test.run={identifier}",
                     "--network",
                     network_id,
                     "-p",
@@ -269,8 +286,11 @@ def test_isolated_restart_and_manual_recovery(scenario: str) -> None:
                     stacklevel=2,
                 )
                 for container in reversed(containers):
+                    name = names[containers.index(container)]
+                    verify_resource("container", container, name)
                     dc("rm", "-f", "-v", container)
                 containers.clear()
+                verify_resource("network", network_id, network_name)
                 dc("network", "rm", network_id)
                 network_id = ""
 
@@ -289,10 +309,11 @@ def test_isolated_restart_and_manual_recovery(scenario: str) -> None:
                 "CICLOSEC_DJANGO_SECRET_KEY": "isolated-test-secret",
                 "CICLOSEC_TEST_TOKEN": "unused",
                 "CICLOSEC_TEST_QUEUE": f"test-restart-{identifier}",
-                "CICLOSEC_CONFIG_PATH": str(ROOT / "config" / "ciclosec.yaml"),
+                "CICLOSEC_CONFIG_PATH": str(ROOT / "config" / "ciclosec.yaml.example"),
                 "DJANGO_SETTINGS_MODULE": "ciclosec.project.settings",
                 "PYTHONPATH": str(ROOT / "src"),
                 "PYTHONDONTWRITEBYTECODE": "1",
+                "PYTHON_DOTENV_DISABLED": "1",
             }
         )
         redis = Redis.from_url(redis_url, socket_connect_timeout=1, socket_timeout=1)
@@ -341,6 +362,7 @@ def test_isolated_restart_and_manual_recovery(scenario: str) -> None:
             app.close()
             app = None
             redis.close()
+            verify_resource("container", containers[1], names[1])
             assert dc("restart", containers[1]).stdout.strip() == containers[1]
             assert started_at(containers[1]) != redis_started
             assert started_at(containers[0]) == pg_started
@@ -448,6 +470,8 @@ def test_isolated_restart_and_manual_recovery(scenario: str) -> None:
                 cleanup_errors.append(f"discover container {name}: {error}")
         for container in reversed(containers):
             try:
+                name = names[containers.index(container)]
+                verify_resource("container", container, name)
                 removed = dc("rm", "-f", "-v", container, check=False)
                 if removed.returncode:
                     cleanup_errors.append(f"container {container}: {removed.stderr.strip()}")
@@ -457,6 +481,7 @@ def test_isolated_restart_and_manual_recovery(scenario: str) -> None:
             if not network_id:
                 network_id = discover("network", network_name)
             if network_id:
+                verify_resource("network", network_id, network_name)
                 removed = dc("network", "rm", network_id, check=False)
                 if removed.returncode:
                     cleanup_errors.append(f"network {network_id}: {removed.stderr.strip()}")

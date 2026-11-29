@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import tempfile
 from collections.abc import Iterable
 from pathlib import Path
@@ -12,7 +13,11 @@ from django.db import transaction
 from django.utils import timezone
 
 from ciclosec.assets.models import Asset, ContainerImage, Repository
-from ciclosec.common.config import ConfigurationError, resolve_environment_value
+from ciclosec.common.config import (
+    ConfigurationError,
+    GitHubCredentialNotAuthorized,
+    resolve_environment_value,
+)
 from ciclosec.common.settings_service import get_effective_config
 from ciclosec.findings.models import Finding
 from ciclosec.findings.services import CorrelationError, reevaluate_findings
@@ -35,6 +40,8 @@ from ciclosec.scanners.github import checkout_github_repository, list_dependabot
 from ciclosec.scanners.process import ScannerExecutionError
 from ciclosec.scans.models import ScanRun
 from ciclosec.scans.services import lock_scan_capacity_gate
+
+logger = logging.getLogger(__name__)
 
 
 class ScanAlreadyClaimed(ScannerExecutionError):
@@ -130,9 +137,9 @@ def _reevaluate_scan_findings(scan_run: ScanRun) -> None:
         return
     try:
         reevaluate_findings(scan_run_id=scan_run.pk)
-    except CorrelationError as error:
+    except CorrelationError:
         scan_run.status = ScanRun.Status.PARTIAL
-        scan_run.warnings = [*scan_run.warnings, f"Finding correlation unavailable: {error}"]
+        scan_run.warnings = [*scan_run.warnings, "Finding correlation unavailable."]
         _add_diagnostic(scan_run, ScanRun.Diagnostic.CORRELATION_UNAVAILABLE)
         scan_run.save(update_fields=["status", "warnings", "metadata"])
 
@@ -262,6 +269,28 @@ def _record_repository_source(scan_run: ScanRun, repository: Repository) -> None
     scan_run.save(update_fields=["metadata"])
 
 
+def _create_scan_directory(scan_run: ScanRun, *, kind: str) -> Path | None:
+    if not isinstance(scan_run.metadata, dict):
+        raise ScannerExecutionError("Scan metadata is invalid")
+    try:
+        directory = Path(tempfile.mkdtemp(prefix=f"ciclosec-{kind}-scan-{scan_run.pk}-"))
+    except OSError:
+        _record_failure(
+            scan_run,
+            "Could not create the scan temporary directory; check worker space and permissions.",
+            ScanRun.Diagnostic.TEMPORARY_DIRECTORY_UNAVAILABLE,
+        )
+        return None
+    logger.warning("Scan %s: temporary directory %s retained", scan_run.pk, directory.name)
+    scan_run.metadata = {
+        **scan_run.metadata,
+        "temporary_directory_retained": True,
+        "temporary_directory_name": directory.name,
+    }
+    scan_run.save(update_fields=["metadata"])
+    return directory
+
+
 def _repository_scanners_authorized(scan_run: ScanRun) -> bool:
     if get_effective_config().scanning.execution.allow_repository_scanners_with_network:
         return True
@@ -313,6 +342,16 @@ def _scan_repository_checkout(
 ) -> ScanRun:
     if not _repository_scanners_authorized(scan_run):
         return scan_run
+    if repository is not None:
+        try:
+            settings.CICLOSEC_CONFIG.github.credential_name(repository.credential_env)
+        except GitHubCredentialNotAuthorized:
+            _record_failure(
+                scan_run,
+                "Repository credential variable is not authorized by worker configuration",
+                ScanRun.Diagnostic.CREDENTIAL_NOT_AUTHORIZED,
+            )
+            return scan_run
     config = get_effective_config().scanning.execution
     timeout_seconds = config.timeout_seconds
     use_local_databases = config.repository_scanner_use_local_databases
@@ -350,19 +389,19 @@ def _scan_repository_checkout(
             )
         else:
             sbom_result, sbom = run_trivy_sbom(root, timeout_seconds=timeout_seconds)
-    except (ScannerExecutionError, SBOMValidationError) as error:
+    except (ScannerExecutionError, SBOMValidationError):
         _record_failure(
             scan_run,
-            f"Required SBOM scan failed: {error}",
+            "Required repository SBOM scan failed.",
             ScanRun.Diagnostic.REPOSITORY_SBOM_FAILED,
         )
         return scan_run
 
     try:
         parse_sbom("cyclonedx", sbom)
-    except SBOMValidationError as error:
+    except SBOMValidationError:
         _record_failure(
-            scan_run, f"Generated SBOM failed validation: {error}", ScanRun.Diagnostic.SBOM_INVALID
+            scan_run, "Generated SBOM failed validation.", ScanRun.Diagnostic.SBOM_INVALID
         )
         return scan_run
 
@@ -393,8 +432,8 @@ def _scan_repository_checkout(
                 "status": "available",
                 "finding_count": len(findings),
             }
-        except ScannerExecutionError as error:
-            warnings.append(f"{scanner_name} scan unavailable: {error}")
+        except ScannerExecutionError:
+            warnings.append(f"{scanner_name} scan unavailable.")
             source_results[source_key] = {
                 "status": "unavailable",
                 "finding_count": None,
@@ -416,8 +455,8 @@ def _scan_repository_checkout(
                 root,
                 timeout_seconds=timeout_seconds,
             )
-        except ScannerExecutionError as error:
-            warnings.append(f"{executable} version unavailable: {error}")
+        except ScannerExecutionError:
+            warnings.append(f"{executable} version unavailable.")
             _add_diagnostic(
                 scan_run,
                 ScanRun.Diagnostic.TRIVY_VERSION_UNAVAILABLE
@@ -435,10 +474,10 @@ def _scan_repository_checkout(
     else:
         if not _repository_scanners_authorized(scan_run):
             return scan_run
-        credential_name = repository.credential_env
-        if not credential_name:
-            credential_name = settings.CICLOSEC_CONFIG.github.token_env
         try:
+            credential_name = settings.CICLOSEC_CONFIG.github.credential_name(
+                repository.credential_env
+            )
             token = resolve_environment_value(credential_name)
             if not _repository_scanners_authorized(scan_run):
                 return scan_run
@@ -447,13 +486,24 @@ def _scan_repository_checkout(
                 repository.repository_name,
                 token,
             )
-            normalized_findings.extend(_dependabot_finding(alert) for alert in alerts)
+            dependabot_findings = [_dependabot_finding(alert) for alert in alerts]
+            normalized_findings.extend(dependabot_findings)
             source_results["github_dependabot"] = {
                 "status": "available",
                 "finding_count": len(alerts),
             }
-        except (ScannerExecutionError, ConfigurationError) as error:
-            warnings.append(f"Dependabot alerts unavailable: {error}")
+        except GitHubCredentialNotAuthorized:
+            _record_failure(
+                scan_run,
+                "Repository credential variable is not authorized by worker configuration",
+                ScanRun.Diagnostic.CREDENTIAL_NOT_AUTHORIZED,
+            )
+            return scan_run
+        except (ScannerExecutionError, ConfigurationError):
+            warnings.append(
+                "Dependabot alerts unavailable; check repository permissions, "
+                "Dependabot alerts: read access, and whether alerts are enabled."
+            )
             source_results["github_dependabot"] = {
                 "status": "unavailable",
                 "finding_count": None,
@@ -524,9 +574,9 @@ def _scan_repository_checkout(
             )
             ingest_sbom(scan_run, "cyclonedx", sbom)
             persist_findings(scan_run, normalized_findings)
-    except SBOMValidationError as error:
+    except SBOMValidationError:
         _record_failure(
-            scan_run, f"Generated SBOM failed validation: {error}", ScanRun.Diagnostic.SBOM_INVALID
+            scan_run, "Generated SBOM failed validation.", ScanRun.Diagnostic.SBOM_INVALID
         )
     _reevaluate_scan_findings(scan_run)
     return scan_run
@@ -561,35 +611,51 @@ def scan_registered_repository(scan_run_id: int) -> ScanRun:
     _record_repository_source(scan_run, repository)
     if not _repository_scanners_authorized(scan_run):
         return scan_run
-    credential_name = repository.credential_env
-    if not credential_name:
-        credential_name = settings.CICLOSEC_CONFIG.github.token_env
     try:
+        credential_name = settings.CICLOSEC_CONFIG.github.credential_name(repository.credential_env)
         token = resolve_environment_value(credential_name)
-    except ConfigurationError as error:
-        _record_failure(scan_run, str(error), ScanRun.Diagnostic.CREDENTIAL_MISSING)
+    except GitHubCredentialNotAuthorized:
+        _record_failure(
+            scan_run,
+            "Repository credential variable is not authorized by worker configuration",
+            ScanRun.Diagnostic.CREDENTIAL_NOT_AUTHORIZED,
+        )
+        return scan_run
+    except ConfigurationError:
+        _record_failure(
+            scan_run,
+            "Repository credential is unavailable in the worker environment.",
+            ScanRun.Diagnostic.CREDENTIAL_MISSING,
+        )
         return scan_run
 
-    with tempfile.TemporaryDirectory(prefix="ciclosec-scan-") as directory:
-        root = Path(directory)
-        if not _repository_scanners_authorized(scan_run):
-            return scan_run
-        try:
-            checkout = checkout_github_repository(
-                repository.owner,
-                repository.repository_name,
-                repository.ref,
-                token,
-                root,
-            )
-        except ScannerExecutionError as error:
-            _record_failure(
-                scan_run,
-                f"Repository checkout failed: {error}",
-                ScanRun.Diagnostic.REPOSITORY_CHECKOUT_FAILED,
-            )
-            return scan_run
-        return _scan_repository_checkout(scan_run, checkout, repository)
+    root = _create_scan_directory(scan_run, kind="repository")
+    if root is None:
+        return scan_run
+    if not _repository_scanners_authorized(scan_run):
+        return scan_run
+    try:
+        checkout = checkout_github_repository(
+            repository.owner,
+            repository.repository_name,
+            repository.ref,
+            token,
+            root,
+        )
+    except ScannerExecutionError:
+        _record_failure(
+            scan_run,
+            "Repository checkout failed; check the reference, access, and connection.",
+            ScanRun.Diagnostic.REPOSITORY_CHECKOUT_FAILED,
+        )
+        return scan_run
+    scan_run.metadata = {
+        **scan_run.metadata,
+        "repository_archive_sha256": checkout.archive_sha256,
+        "repository_resolved_commit": checkout.resolved_commit,
+    }
+    scan_run.save(update_fields=["metadata"])
+    return _scan_repository_checkout(scan_run, checkout.root, repository)
 
 
 def scan_registered_container_image(scan_run_id: int) -> ScanRun:
@@ -638,54 +704,55 @@ def scan_registered_container_image(scan_run_id: int) -> ScanRun:
 
     timeout_seconds = get_effective_config().scanning.execution.timeout_seconds
     try:
-        with tempfile.TemporaryDirectory(prefix="ciclosec-image-scan-") as directory:
-            scan_root = Path(directory)
-            if not _image_scanning_authorized(scan_run):
-                return scan_run
-            image_id = resolve_local_docker_image(
-                container_image.image_reference,
-                scan_root,
-                timeout_seconds=timeout_seconds,
-            )
-            cache_dir = scan_root / "trivy-cache"
-            if not _image_scanning_authorized(scan_run):
-                return scan_run
-            sbom_result, sbom = run_trivy_image_sbom(
+        scan_root = _create_scan_directory(scan_run, kind="image")
+        if scan_root is None:
+            return scan_run
+        if not _image_scanning_authorized(scan_run):
+            return scan_run
+        image_id = resolve_local_docker_image(
+            container_image.image_reference,
+            scan_root,
+            timeout_seconds=timeout_seconds,
+        )
+        cache_dir = scan_root / "trivy-cache"
+        if not _image_scanning_authorized(scan_run):
+            return scan_run
+        sbom_result, sbom = run_trivy_image_sbom(
+            image_id,
+            scan_root,
+            cache_dir,
+            timeout_seconds=timeout_seconds,
+        )
+
+        warnings: list[str] = []
+        normalized_findings: tuple[NormalizedFinding, ...] = ()
+        if not _image_scanning_authorized(scan_run):
+            return scan_run
+        try:
+            _result, normalized_findings = run_trivy_image_findings(
                 image_id,
                 scan_root,
                 cache_dir,
                 timeout_seconds=timeout_seconds,
             )
+        except ScannerExecutionError:
+            warnings.append("Trivy image findings unavailable.")
+            _add_diagnostic(scan_run, ScanRun.Diagnostic.IMAGE_FINDINGS_UNAVAILABLE)
 
-            warnings: list[str] = []
-            normalized_findings: tuple[NormalizedFinding, ...] = ()
-            if not _image_scanning_authorized(scan_run):
-                return scan_run
-            try:
-                _result, normalized_findings = run_trivy_image_findings(
-                    image_id,
-                    scan_root,
-                    cache_dir,
-                    timeout_seconds=timeout_seconds,
-                )
-            except ScannerExecutionError as error:
-                warnings.append(f"Trivy image findings unavailable: {error}")
-                _add_diagnostic(scan_run, ScanRun.Diagnostic.IMAGE_FINDINGS_UNAVAILABLE)
-
-            tool_versions: dict[str, str] = {}
-            try:
-                tool_versions["trivy"] = scanner_version(
-                    "trivy",
-                    scan_root,
-                    timeout_seconds=timeout_seconds,
-                )
-            except ScannerExecutionError as error:
-                warnings.append(f"Trivy version unavailable: {error}")
-                _add_diagnostic(scan_run, ScanRun.Diagnostic.TRIVY_VERSION_UNAVAILABLE)
-    except (ScannerExecutionError, SBOMValidationError) as error:
+        tool_versions: dict[str, str] = {}
+        try:
+            tool_versions["trivy"] = scanner_version(
+                "trivy",
+                scan_root,
+                timeout_seconds=timeout_seconds,
+            )
+        except ScannerExecutionError:
+            warnings.append("Trivy version unavailable.")
+            _add_diagnostic(scan_run, ScanRun.Diagnostic.TRIVY_VERSION_UNAVAILABLE)
+    except (ScannerExecutionError, SBOMValidationError):
         _record_failure(
             scan_run,
-            f"Required local image SBOM scan failed: {error}",
+            "Required local image SBOM scan failed; check Docker and the local scanner.",
             ScanRun.Diagnostic.IMAGE_SBOM_FAILED,
         )
         return scan_run
@@ -736,10 +803,10 @@ def scan_registered_container_image(scan_run_id: int) -> ScanRun:
                     "Image source changed during the scan; its digest was not updated.",
                 ]
                 scan_run.save(update_fields=["status", "warnings", "metadata"])
-    except SBOMValidationError as error:
+    except SBOMValidationError:
         _record_failure(
             scan_run,
-            f"Generated image SBOM failed validation: {error}",
+            "Generated image SBOM failed validation.",
             ScanRun.Diagnostic.SBOM_INVALID,
         )
     _reevaluate_scan_findings(scan_run)

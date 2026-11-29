@@ -7,12 +7,15 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Prefetch, QuerySet
+from django.db.models import Prefetch, Q, QuerySet
 from django.utils import timezone
 from packageurl import PackageURL
 
 from ciclosec.assets.services import scan_source_status_for_asset
+from ciclosec.common.settings_service import lock_mcp_permission
 from ciclosec.findings.models import (
     Finding,
     FindingDecision,
@@ -662,6 +665,8 @@ def review_finding(
     reason: str,
     actor: Any,
     assignee: Any | None = None,
+    require_staff: bool = False,
+    require_mcp_permission: bool = False,
 ) -> FindingDecision:
     """Record a human review without changing technical affected status or risk."""
     if status not in FindingDecision.Status.values:
@@ -672,6 +677,23 @@ def review_finding(
     if status == FindingDecision.Status.ASSIGNED and assignee is None:
         raise FindingDecisionError("An assignee is required")
 
+    if not actor.is_authenticated or actor.pk is None:
+        raise PermissionDenied("An active operator is required.")
+    if require_mcp_permission:
+        lock_mcp_permission("allow_finding_decisions")
+    role = (
+        Q(is_staff=True)
+        if require_staff or require_mcp_permission
+        else Q(is_staff=True) | Q(is_superuser=True)
+    )
+    authorized_actor = (
+        get_user_model()
+        .objects.select_for_update()
+        .filter(role, pk=actor.pk, is_active=True)
+        .first()
+    )
+    if authorized_actor is None:
+        raise PermissionDenied("An active operator is required.")
     finding = Finding.objects.select_for_update().filter(pk=finding_id).first()
     if finding is None:
         raise FindingDecisionError("Finding not found")
@@ -680,7 +702,7 @@ def review_finding(
         defaults={
             "status": status,
             "assignee": assignee,
-            "decided_by": actor,
+            "decided_by": authorized_actor,
             "reason": reason,
         },
     )
@@ -688,7 +710,7 @@ def review_finding(
         finding=finding,
         status=status,
         assignee=assignee,
-        actor=actor,
+        actor=authorized_actor,
         reason=reason,
     )
     return decision
