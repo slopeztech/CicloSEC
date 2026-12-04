@@ -2,11 +2,12 @@
 
 ## 1. Objetivo y alcance
 
-Completar los 14 ámbitos pendientes para que una persona autorizada pueda
-instalar CicloSec, configurarlo, analizar activos permitidos, interpretar y
-gestionar los resultados y recuperarse de fallos. Este documento desarrolla
-operativamente el hito local; no declara terminadas sus puertas ni sustituye
-un plan de producción.
+Priorizar una versión local estable y utilizable: instalación Docker
+reproducible, lanzamiento de escaneos por dashboard/API/MCP y generación de
+informes por esos tres canales. Reutilizar la funcionalidad existente y
+cerrar primero los recorridos completos; posponer el backlog que no bloquee
+este hito. Este documento es el plan versionado canónico; `next-steps.md` es
+un archivo local ignorado y no sustituye este plan.
 
 El orden propuesto respeta las dependencias, pero no exige ejecutar pruebas
 externas anticipadamente: los casos reales que requieran autorización pueden
@@ -35,10 +36,14 @@ aprobación propios. La producción requiere un plan y una aprobación separados
   sus claves ni valores contractuales.
 - Hay dashboard, API, MCP local, escaneos y sincronizaciones parciales. Una
   función existente o una prueba simulada no equivale a aceptación completa.
-- Se probó anteriormente una imagen local autorizada. Aún hay que acordar y
-  comprobar los casos finales de aceptación, incluido el repositorio privado
-  con Dependabot habilitado. No se asume que los casos anteriores sigan siendo
-  adecuados o estén autorizados para una nueva ejecución.
+- En el diagnóstico inicial, dashboard y API permitían solicitar escaneos, pero
+  `mcp.allow_run_scan` no tenía efecto operativo; L2 habilita esa solicitud de
+  forma optativa. No hay servicio común de informes de escaneos/agregados;
+  SBOM no sustituye informes de resultados.
+- Se probó anteriormente una imagen local autorizada. El repositorio privado
+  con Dependabot queda como caso adicional del backlog, no como bloqueo del MVP;
+  cualquier ejecución debe volver a acordarse y autorizarse. No se asume que
+  las pruebas anteriores sigan siendo adecuadas o estén autorizadas.
 - El canal de notificaciones `console` existe; interfaz, correo y webhook
   todavía no son canales operativos completos.
 - La última entrega dejó Beat detenido. Comprobar su estado real antes de
@@ -76,31 +81,310 @@ documentación y la evidencia. Registrar fecha, entorno, versión, comandos,
 resultado, limitaciones y pruebas no realizadas, sin datos sensibles. Si una
 prueba falla, corregirla o dejar la fase explícitamente abierta.
 
-## 3. Dependencias y orden sugerido
+## 3. Orden prioritario para la versión local estable
 
-| Fase | Área | Dependencias principales | Estado |
+Las cinco fases siguientes reemplazan el orden anterior para el hito local.
+Las fases 01–14 detalladas más adelante quedan como backlog y solo bloquean
+esta entrega cuando una dependencia concreta lo requiera.
+
+| Fase | Resultado | Dependencias | Estado |
 |---|---|---|---|
-| 01 | Configuración | Base persistente existente | En curso |
-| 02 | Usuarios y permisos | 01 para su administración; matriz acordada | Pendiente |
-| 03 | Idiomas | 01 para el selector y ajustes | Pendiente |
-| 04 | Instalación | Migraciones y despliegue de 01–03 | Parcial |
-| 05 | Escaneos | 01–02; infraestructura comprobada en 04 | Parcial |
-| 06 | GitHub y Dependabot | 02, 05 y casos autorizados | Parcial |
-| 07 | SBOM y ecosistemas | 05–06 | Parcial |
-| 08 | Inteligencia | 01, 05 y 07 | Parcial |
-| 09 | Hallazgos | 02, 07–08 | Parcial |
-| 10 | API y MCP | 01–02 y contratos de 05–09 | Parcial |
-| 11 | Dashboard | 01–03 y funciones de 05–10 | Parcial |
-| 12 | Notificaciones | 01–02 y eventos fiables de 05, 08–09 | Parcial |
-| 13 | Seguridad y copias | 01–12 | Parcial |
-| 14 | Aceptación integral | 01–13 | Pendiente |
+| L0 | Docker local reproducible, diagnóstico y recuperación segura | Base Compose existente | Completada |
+| L1 | Recorrido de escaneo completo y coherente en dashboard/API | L0; servicio de escaneo existente | Completada |
+| L2 | Solicitud de escaneo MCP optativa, autenticada y auditable | L1; configuración MCP | Completada |
+| L3 | Informes compartidos, filtrados y exportables en dashboard/API/MCP | L1–L2; datos de escaneo y hallazgos | Completada |
+| L4 | Aceptación local desde Docker hasta escaneo e informe | L0–L3 | En curso; aceptación bloqueada |
 
-Las pruebas unitarias y de contratos pueden avanzar en paralelo cuando no
-compartan archivos o datos. El cierre y la aceptación respetan la tabla. Si una
-prueba en entorno real se pospone, continuar únicamente con trabajo independiente
-y mantener su fase y cualquier aceptación dependiente abiertas.
+Cada fase se ejecuta y cierra por separado: primero inventario y pruebas
+focalizadas, luego el cambio mínimo, después validación y documentación. Las
+pruebas normales usan datos y escáneres simulados. Escanear repositorios,
+imágenes o servicios reales requiere autorización específica; este plan no
+autoriza llamadas a proveedores, cambios de red ni despliegues.
 
-## 4. Fases detalladas
+## 4. Fases ejecutables y prompts
+
+### L0. Docker local fiable
+
+**Objetivo:** que una instalación limpia arranque y se recupere sin perder
+datos ni depender de pasos implícitos.
+
+**Criterios de salida:** configuración Compose validada; dependencias y
+migraciones ordenadas; comprobación clara de disponibilidad de web, worker,
+PostgreSQL y Redis; puertos enlazados a loopback; volúmenes persistentes y
+procedimiento seguro de actualización/reinicio documentado. No se afirma que
+el worker o el daemon Docker aíslen escáneres del host.
+
+**Prompt**
+> Ejecuta solo la fase L0 de `roadmap2.md`. Inspecciona Dockerfile, Compose,
+> scripts de instalación, configuración, migraciones y diagnósticos. Corrige
+> únicamente los bloqueos reproducibles de instalación, arranque, health/readiness
+> y recuperación local; conserva datos, `.env`, configuración y puertos ajenos.
+> Añade pruebas automatizadas de configuración y arranque con dependencias
+> aisladas, y documenta Windows/Docker Desktop y Linux/Docker Engine. No ejecutes
+> `down --volumes`, no reinicies servicios compartidos, no inicies Beat ni
+> escáneres y no presentes Compose como sandbox. Cierra la fase solo con evidencia
+> reproducible, comandos, plataforma y límites.
+
+**Cierre L0 (2026-03-16):** completada. Validado `docker compose config
+--quiet`, `bash -n scripts/setup.sh`, análisis sintáctico de PowerShell y las
+16 pruebas de `tests/unit/test_doctor.py` con SQLite en memoria. Arranque
+aislado con Docker 29.8.2 y Compose 5.6.0; PostgreSQL, Redis, web y worker
+quedaron saludables, el diagnóstico local confirmó login HTTP 200 y versiones
+Trivy 0.76.2 / OSV-Scanner 2.7.1. También se confirmó `docker compose up
+--wait` con la migración completada. El bootstrap Docker ahora espera el estado
+saludable de todos los servicios antes de ejecutar el diagnóstico. No se
+iniciaron Beat ni escaneos, y el worker no se validó contra el daemon Docker
+para escaneos reales. La comprobación se hizo con un proyecto Compose aislado;
+no se tocaron los servicios compartidos. La ruta Bash pasó la comprobación
+sintáctica, pero no pudo probarse en ejecución en este host: su cliente Docker
+Linux no tenía acceso a `/var/run/docker.sock`; la ruta PowerShell/Docker
+Desktop sí completó el arranque.
+
+### L1. Escaneos desde dashboard y API
+
+**Objetivo:** completar el flujo ya existente con un único contrato de
+solicitud, estados y errores.
+
+**Criterios de salida:** un operador puede solicitar un escaneo de un activo
+registrado desde UI o API; ambas vías usan el mismo servicio, autorización,
+auditoría, límites de cola, detección de duplicados y estados. Puede consultar
+el progreso/resultado y entender solicitudes parciales, fallidas o inciertas.
+No se aceptan rutas, URLs, comandos o imágenes arbitrarias como objetivo.
+
+**Prompt**
+> Ejecuta solo la fase L1 de `roadmap2.md`. Audita `POST /api/scans/`, la vista
+> de escaneo del dashboard y el servicio de cola antes de cambiar nada. Reutiliza
+> el servicio de aplicación; no dupliques reglas entre DRF y la web. Cierra las
+> diferencias de permisos, confirmación, auditoría, duplicados, errores de
+> despacho, estado y cancelación que las pruebas demuestren. Los objetivos deben
+> ser activos registrados y habilitados. Añade pruebas para roles, CSRF,
+> concurrencia PostgreSQL, cola llena y entrega incierta usando broker/escáneres
+> simulados. Actualiza API y guía local. No lances escaneos reales.
+
+**Cierre L1 (2026-12-04):** API y dashboard comparten la admisión, el
+bloqueo del operador y activo, la auditoría, el control de capacidad y la
+cancelación. Se corrigió el error 500 si un activo se elimina después de su
+validación: ambos canales devuelven 404 sin reservar ni publicar el trabajo.
+Se añadieron pruebas de CSRF, resultado fallido visible desde ambos canales y
+admisión concurrente API/dashboard con operadores y activos diferentes.
+
+Validación en Windows con PostgreSQL 16.16 y Redis 7.4.12 aislados en Docker,
+puertos dinámicos en loopback y datos efímeros: **126 pruebas pasaron**, sin
+omitidas en la selección, incluidas concurrencia PostgreSQL, roles, auditoría,
+cola llena, entregas inciertas, cobertura parcial y una entrega cancelada
+procesada por Celery contra el Redis aislado. Los envíos y escáneres del resto
+de la selección se simularon; no se analizaron activos reales ni se contactó
+a proveedores. Ruff y comprobación sintáctica Pylance pasaron.
+
+Para repetir la selección, configura `CICLOSEC_DATABASE_URL` y
+`CICLOSEC_TEST_REDIS_URL` apuntando **solo** a instancias de prueba aisladas y
+ejecuta:
+
+```powershell
+uv run --no-sync pytest -q tests/integration/test_scan_scheduling.py tests/integration/test_web_dashboard.py tests/unit/test_scanners.py -k "scan_operation_role_matrix or manual_scan_request or scan_actions or concurrent_scan_cancellations or scan_request_requires_session_csrf or scan_request_handles_asset_removed_after_validation or requested_scan_failure_is_visible_on_both_channels or concurrent_dashboard_and_api_share_queue_capacity or live_scan_revocation or workspace_scan_action or workspace_explains or scan_queue_status or queue_uncertain or unconfirmed_initial or initial_confirmation or scan_cancellation or authenticated_user_cancels or scan_request or simultaneous_requests_respect_configured_queue_capacity or simultaneous_scan_requests_for_same_asset or cancelled_scan_delivery_is_ignored_by_celery_worker or queued_scan_for_disabled_asset_does_not_access_its_source or scanner_partial_result_keeps_sbom_and_warnings"
+```
+
+La validación usa clientes HTTP de Django/DRF, no un navegador ni un escaneo
+real; la aceptación de extremo a extremo en Docker sigue correspondiendo a L4.
+
+### L2. Escaneos desde MCP local
+
+**Objetivo:** habilitar de forma explícita el mismo flujo de escaneo por MCP
+`stdio`, sin abrir un transporte remoto ni ejecutar escáneres dentro del servidor.
+
+**Criterios de salida:** herramienta optativa deshabilitada por defecto;
+requiere `mcp.allow_run_scan`, `confirm: true`, credenciales MCP de un usuario
+staff activo y `asset_id` registrado. Encola el mismo servicio que UI/API,
+audita el actor y revalida permiso/configuración al reservar el trabajo; devuelve
+identificadores/estado sin declarar éxito antes del worker y permite consultar
+el progreso. La respuesta no incluye credenciales, código fuente ni salida cruda.
+
+**Prompt**
+> Ejecuta solo la fase L2 de `roadmap2.md`. Verifica primero que
+> `mcp.allow_run_scan` no tiene aún comportamiento operativo. Añade una
+> herramienta MCP de solicitud de escaneo que llame al servicio común de L1 y
+> reutilice `mcp.allow_run_scan`, desactivado por defecto. Exige `confirm: true`
+> y `CICLOSEC_MCP_ADMIN_USERNAME`/`CICLOSEC_MCP_ADMIN_PASSWORD` para una cuenta
+> staff activa; acepta solo `asset_id` registrado. Audita el actor y bloquea/
+> revalida configuración y permisos antes de reservar/enviar el trabajo, según
+> los patrones transaccionales existentes. Mantén `stdio` local; no habilites
+> MCP remoto, comandos/URLs/rutas arbitrarias ni ejecución del escáner dentro
+> del proceso MCP. Prueba revocación, confirmación inválida, activo no autorizado,
+> duplicado, cola llena, publicación incierta y consulta posterior con el SDK.
+> Todo escaneo o efecto externo debe estar simulado. Documenta permisos y límites.
+
+**Cierre L2 (2026-12-04):** `run_scan` permite solicitar un escaneo de un
+activo registrado por MCP local, desactivado por defecto y con confirmación,
+autenticación staff, bloqueo y revalidación de permisos, auditoría y admisión
+compartida con API/dashboard. El resultado distingue aceptación, publicación
+pendiente o incierta, duplicado y cola llena; `list_scan_history` consulta la
+evolución. El SDK ignora argumentos adicionales, que no cambian el activo.
+
+Validación en Windows con PostgreSQL 16 aislado en Docker: **181 pruebas
+pasaron**, incluidas revocaciones concurrentes y protocolo MCP/stdio, con
+334 pruebas fuera de la selección. Ruff, mypy en los seis módulos modificados
+y `git diff --check` pasaron. Para repetir, apunta `CICLOSEC_DATABASE_URL`
+exclusivamente a PostgreSQL de prueba aislado y ejecuta:
+
+```powershell
+uv run --no-sync pytest -q tests\unit\test_mcp_server.py tests\unit\test_mcp_services.py tests\integration\test_mcp_protocol.py tests\integration\test_scan_scheduling.py tests\integration\test_web_dashboard.py tests\unit\test_scanners.py -k "mcp or scan_operation_role_matrix or manual_scan_request or scan_actions or concurrent_scan_cancellations or scan_request_requires_session_csrf or scan_request_handles_asset_removed_after_validation or requested_scan_failure_is_visible_on_both_channels or concurrent_dashboard_and_api_share_queue_capacity or live_scan_revocation or workspace_scan_action or workspace_explains or scan_queue_status or queue_uncertain or unconfirmed_initial or initial_confirmation or scan_cancellation or authenticated_user_cancels or scan_request or simultaneous_requests_respect_configured_queue_capacity or simultaneous_scan_requests_for_same_asset"
+```
+
+La publicación y los escáneres se simularon: no se ejecutaron escaneos reales
+ni se contactó a proveedores. La aceptación completa Docker sigue en L4.
+
+### L3. Informes por dashboard, API y MCP
+
+**Objetivo:** generar bajo demanda el mismo informe para un escaneo individual
+o un agregado por activo/período, sin duplicar consultas ni reglas de formato.
+
+**Alcance de formatos:** interpretar “todos los formatos posibles” como un
+conjunto inicial finito y ampliable: HTML, PDF, JSON, CSV, XLSX, Markdown y
+SARIF 2.1.0. CycloneDX/SPDX siguen siendo formatos de SBOM, no formatos de
+informe. Dashboard y API ofrecen vista/descarga; MCP genera el mismo contenido
+estructurado y ofrece cada formato solicitado mediante el mecanismo de
+contenido/recurso que soporte el SDK. No usar rutas locales arbitrarias, base64
+sin límites ni guardar informes indefinidamente; si una salida binaria no puede
+transportarse con seguridad, documentarla como bloqueo, no reducir el formato
+silenciosamente.
+
+**Criterios de salida:** servicio común con DTO tipado y renderizadores
+intercambiables; JSON versionado; filtros y límites explícitos; respuestas
+coherentes para escaneo y agregado; control de permisos; sanitización de
+secretos/código/salida cruda; CSV/XLSX protegidos contra fórmulas; SARIF validado.
+Las exportaciones grandes se limitan o paginan con error explícito. Dashboard y
+API reutilizan sus permisos de lectura; MCP queda opt-in
+(`mcp.allow_report_generation`, desactivado por defecto), requiere credenciales
+de staff activo y audita actor/alcance/formato sin almacenar el contenido.
+
+**Prompt**
+> Ejecuta solo la fase L3 de `roadmap2.md`. Diseña e implementa un servicio de
+> informes compartido por dashboard, API y MCP, con un modelo tipado y
+> renderizadores independientes. Debe cubrir escaneo individual y agregación
+> por activo/período, y los formatos HTML, PDF, JSON, CSV, XLSX, Markdown y
+> SARIF 2.1.0. Añade `mcp.allow_report_generation`, desactivado por defecto, y
+> exige credenciales `CICLOSEC_MCP_ADMIN_USERNAME`/`CICLOSEC_MCP_ADMIN_PASSWORD`
+> de staff activo antes de devolver datos. Verifica el SDK instalado y prueba
+> formatos textuales y binarios con cliente local; usa contenido/recurso MCP
+> acotado, nunca rutas del host. Mantén filtros y permisos, límites de tamaño y
+> paginación y redacción consistentes; evita exponer secretos, código o salida
+> cruda; protege CSV/XLSX contra inyección de fórmulas. Prueba cada renderer con
+> fixtures, esquemas/lectores independientes y casos límite. Documenta qué formatos
+> soporta cada canal, errores y compatibilidad. No envíes informes a terceros.
+
+**Cierre L3 (2026-12-04):** dashboard, API y MCP comparten un DTO versionado,
+filtros y siete renderizadores. MCP requiere habilitación y staff activo,
+revalida la autorización bajo bloqueo y audita alcance/formato sin guardar el
+contenido; transporta texto o binarios como recurso embebido acotado. Se
+rechazan informes con más de 500 escaneos, 5000 hallazgos o 1 000 000 bytes,
+sin truncar. El informe omite nombres, rutas, evidencia y texto arbitrario; los
+identificadores de avisos se limitan al formato CVE/GHSA. El agregado incluye
+hallazgos históricos repetidos y no acredita que estén vigentes.
+
+Validación en Windows con PostgreSQL 16 aislado en Docker: **213 pruebas
+pasaron** en la selección de regresión MCP, informes, configuración y
+escaneos; se ejecutaron después **27 pruebas** focalizadas de informes y
+protocolo, incluidas las fronteras reales de registros y bytes, permisos y bloqueos.
+Se validó SARIF contra su esquema publicado con una fixture, y PDF/XLSX/CSV
+con lectores independientes; se probó `stdio` real con datos sintéticos.
+Ruff, mypy y la comprobación de migraciones pasaron. No se ejecutaron escaneos
+ni se enviaron informes a terceros. La aceptación Docker integral sigue en L4.
+
+Para repetir las pruebas focalizadas, apunta `CICLOSEC_DATABASE_URL` a una base
+de prueba aislada y `CICLOSEC_TEST_SARIF_SCHEMA` a una copia local del
+[esquema SARIF](https://json.schemastore.org/sarif-2.1.0.json), y ejecuta:
+
+```powershell
+uv run --no-sync pytest -q tests\unit\test_scan_reports.py tests\integration\test_reports.py tests\integration\test_mcp_protocol.py
+```
+
+### L4. Aceptación del hito local
+
+**Objetivo:** demostrar un recorrido repetible desde el arranque Docker hasta
+el informe, y publicar límites conocidos.
+
+**Criterios de salida:** desde la guía limpia se levantan servicios; un activo
+registrado produce un único escaneo y un informe coherente por cada canal
+autorizado; fallos de worker/cola y datos parciales se muestran sin pérdida ni
+falsos éxitos; formatos acordados se validan; instalación y operación se pueden
+repetir en las plataformas declaradas. No equivale a aprobación de producción.
+
+**Prompt**
+> Ejecuta solo la fase L4 de `roadmap2.md`. Con un proyecto Compose aislado,
+> sintetiza primero el recorrido Docker → login → activo de prueba → escaneo →
+> resultado → informe. Verifica dashboard/API/MCP, permisos, duplicados,
+> recuperación de fallo y todos los formatos definidos en L3. Usa únicamente
+> fixtures o un objetivo local cuyo propietario y alcance se hayan autorizado
+> para esta ejecución; no uses repositorios privados, no contactes proveedores
+> y no inicies servicios compartidos. Registra versiones, comandos, resultado,
+> límites y pruebas omitidas. Corrige bloqueos P0 y repite el recorrido; no
+> declares estabilidad con pruebas simuladas solamente.
+
+**Avance de aceptación — no cerrada:** en Windows/Docker Desktop se construyó
+la aplicación y se arrancó un proyecto Compose aislado con PostgreSQL 16,
+Redis 7, migración, web y worker; Docker 29.8.2, Compose 5.6.0, Trivy 0.76.2
+y OSV-Scanner 2.7.1. La red del worker era interna y solo se autorizó el
+socket Docker para una imagen sintética local `scratch`. Para alcanzar la web
+desde el navegador se usó un proxy temporal en loopback: no se validó con ello
+la guía limpia sin modificaciones.
+
+Playwright comprobó login válido e inválido, registro del activo y lectura por
+API. El worker detenido conservó la petición y, al reiniciarse, procesó la
+imagen autorizada: guardó su digest y un SBOM CycloneDX, pero el resultado fue
+**parcial**, con diagnóstico `image_findings_unavailable`. La caché no tenía
+base de vulnerabilidades; no se dispone del error original de Trivy y no se
+atribuye definitivamente el fallo a esa ausencia. No se consultaron
+proveedores ni se trató el resultado parcial como cobertura completa.
+
+Con el worker detenido se verificaron una segunda petición en cola, el rechazo
+de duplicados por API y MCP, y la prevención en dashboard; se canceló esa
+petición antes de reiniciar y el worker ignoró su entrega posterior. Se
+comprobaron los siete formatos de L3 por dashboard, API y MCP stdio sobre el
+escaneo real parcial, la correspondencia del DTO, el contenido PDF/XLSX y la
+auditoría MCP. Se verificaron permisos de lector y anónimo y credenciales MCP
+incorrectas. El informe detallado de aquella ejecución se conservó en el
+directorio de sesión L4.
+
+**Avance adicional:** se ejecutó el instalador Docker de PowerShell desde una
+copia limpia sin `.env` ni configuración previa; creó ambos archivos, construyó
+la imagen y pasó las comprobaciones y el diagnóstico. Un override aisló la red,
+retiró los puertos publicados y cambió el nombre de la imagen: esa ejecución
+no demostró el acceso por el puerto predeterminado de la guía.
+
+Redis usa ahora AOF con sincronización por escritura y el volumen `redis_data`.
+Tres pruebas con PostgreSQL y Redis desechables pasaron: caída del worker,
+pérdida de mensajes con Redis sin persistencia y conservación de un mensaje
+tras recrear Redis con la configuración Compose; un worker lo reclamó después.
+La fuente de escaneo de estas pruebas está simulada. Docker Desktop necesitó
+una red puente dedicada con publicación exclusiva en loopback. La persistencia
+no protege frente a borrado del volumen o fallo de disco y la actualización de
+un Redis anterior requiere vaciar o resolver la cola antes de recrearlo.
+
+**Recorrido repetible:** se incorporó una prueba optativa de navegador/API/MCP
+con fixture y Compose aislados. En Windows pasó con un escaneo real de imagen
+sintética, SBOM persistido, permisos y siete formatos; el resultado fue parcial,
+sin hallazgos de Trivy. El worker estuvo solo en una red interna. También se
+comprobó el login en `127.0.0.1:8000` desde una copia limpia mediante el
+instalador Docker, usando un override para aislar el worker y la etiqueta de
+imagen. La prueba no verifica todavía un escaneo completo ni sustituye las
+pruebas independientes de duplicados y recuperación.
+
+**Pendiente para cerrar L4:** comprobar la guía sin override y la instalación
+y operación en Linux/Docker Engine; establecer una base local de
+vulnerabilidades autorizada y verificar un escaneo completo con componentes y
+hallazgos representativos sin contactar proveedores durante el escaneo. La
+prueba con imagen vacía y resultado parcial no demuestra cobertura real de
+vulnerabilidades. Antes de desmontar el proyecto aislado se
+comprobó que la cola y las tareas activas/reservadas estaban vacías; se
+eliminaron solo sus recursos y las imágenes creadas para esta ejecución.
+
+## 5. Backlog detallado posterior al MVP
+
+Las áreas 01–14 siguientes conservan investigación y criterios existentes,
+pero ya no imponen un recorrido lineal previo a la versión local. Ejecutar solo
+las tareas que bloqueen L0–L4; reordenar lo demás después de aceptar el MVP.
+
+## Fases detalladas del backlog
 
 ### 01. Configuración
 
@@ -340,7 +624,7 @@ simulada que deja hijos y temporales; validación Windows y Linux; comprobación
 de que un trabajo existente no es sobrescrito ni relanzado sin revisión.
 
 **Cierre:** límites y recuperación documentados y demostrados en entornos
-aislados, con estados y limitaciones visibles en UI y API.
+aislados, con estados y limitaciones visibles en dashboard, API y MCP.
 
 **Avance:** los nuevos checkout de GitHub registran la huella del ZIP
 descargado, no un commit verificado. Se validaron 416 pruebas con PostgreSQL y
@@ -398,8 +682,9 @@ sigue bloqueada hasta obtener autorización.
 para los formatos y ecosistemas comprometidos.
 
 **Pasos**
-1. Preservar CycloneDX JSON 1.0–1.7 y SPDX 2.2/2.3 JSON; completar el objetivo
-   de CycloneDX XML 1.5–1.7, SPDX 2.2/2.3 tag-value y SPDX 3.0 JSON-LD.
+1. Preservar CycloneDX JSON 1.2–1.7 y SPDX 2.2/2.3 JSON; investigar
+   validación segura para CycloneDX 1.0–1.1 y completar el objetivo de
+   CycloneDX XML 1.5–1.7, SPDX 2.2/2.3 tag-value y SPDX 3.0 JSON-LD.
    Investigar herramientas y esquemas antes de implementar cada formato.
 2. Para npm, PyPI, Maven, NuGet, Go, Composer, RubyGems, Cargo y paquetes del
    sistema, preparar fixtures representativas con versiones resueltas.
@@ -422,6 +707,20 @@ fuera de allowlist. No ejecutar código del repositorio para inventariarlo.
 **Cierre:** tabla de soporte y evidencia reproducible para cada formato y
 ecosistema aprobado; cualquier limitación permanece visible.
 
+**Avance sintético:** se probaron CycloneDX JSON 1.2–1.7, SPDX JSON 2.2/2.3,
+límites, relaciones de grafo, versión/alcance desconocidos y PURLs de nueve
+ecosistemas. La serialización conserva el formato de origen; las conversiones
+CycloneDX↔SPDX se rechazan por pérdida potencial. MCP solo lista componentes
+normalizados y no exporta documentos completos. La evidencia sintética no
+certifica cobertura de manifiestos ni los casos autorizados; esta fase sigue
+abierta hasta acordar prioridades y validar cobertura con evidencia adecuada.
+La biblioteca instalada valida CycloneDX JSON 1.2–1.7; 1.0–1.1 se rechazan
+explícitamente hasta disponer de validadores seguros para esas versiones.
+En Windows/SQLite pasaron 134 pruebas SBOM/correlación/API (16 omitidas por
+PostgreSQL), 188 pruebas de escáneres (18 omitidas por plataforma/servicios y
+una prueba Trivy real excluida) y 139 pruebas MCP/protocolo/dashboard. Ruff,
+formato, mypy y MkDocs estricto pasaron; no hubo despliegue.
+
 ### 08. Inteligencia
 
 **Objetivo:** fuentes actualizables y recuperables con cobertura y frescura
@@ -438,6 +737,20 @@ explicadas, y equivalencias revisables.
    sus dependencias; mantener identidades y evidencia histórica.
 5. Completar la solicitud manual por fuente, sus permisos, confirmación,
    progreso y estados parciales o inciertos.
+
+**Avance verificado (Windows, SQLite y proveedores simulados):** la correlación
+conserva estado potencial y marca evidencia de alcance incompleto; la frescura
+expone ventanas, instantáneas y límites de EPSS en UI/API/MCP. La sincronización
+manual admite un proveedor o todos, y omitir `provider` mantiene el contrato
+anterior. Se admite `Retry-After` numérico y HTTP-date. Pasaron 260 pruebas
+enfocadas (4 omisiones por concurrencia/row locks PostgreSQL), además de 5
+pruebas dirigidas del contrato manual; Ruff, mypy y MkDocs estricto pasaron.
+No se contactaron proveedores.
+
+**Pendiente para cierre:** las 12 pruebas de coordinación requieren una base
+PostgreSQL de pruebas aislada y se omitieron aquí. No se verificaron brokers,
+hosts MCP ni sincronizaciones en vivo; la fase queda abierta hasta validar la
+coordinación en el entorno autorizado, sin inferir cobertura real del proveedor.
 
 **Fallos y cautelas:** proveedor caído o limitado, índice reordenado, lote
 interrumpido, cursor inconsistente, alias ambiguos, datos desactualizados y
@@ -495,7 +808,8 @@ clientes autorizados.
    separación de protocolo y diagnósticos. Es de solo lectura por defecto.
    Las acciones existentes de sincronización de inteligencia y revisión de
    hallazgos son optativas: verificar sus controles, confirmación y auditoría.
-   No habilitar escaneos por MCP ni transporte remoto sin aprobación específica.
+   No habilitar escaneos MCP fuera de L2, con la opción explícita desactivada
+   por defecto y los controles indicados allí. No exponer transporte remoto.
 5. Comprobar que mensajes de protocolo son ingleses y que identificadores,
    claves y valores permanecen estables.
 
@@ -518,7 +832,7 @@ automática cuando sea posible.
 
 **Pasos**
 1. Revisar panel, activos, escaneos, SBOM, hallazgos, inteligencia,
-   integraciones y configuración; conectar solo acciones disponibles.
+   informes, integraciones y configuración; conectar solo acciones disponibles.
 2. Mantener panel con tareas urgentes, CVE locales y relacionados, fecha y
    frescura; explicar riesgo, severidad, afectación y datos incompletos.
 3. Completar estados de carga, vacío, parcial, error, progreso y recuperación;
@@ -527,6 +841,8 @@ automática cuando sea posible.
    comportamiento básico si falla JavaScript o la red.
 5. Verificar navegación con teclado, lectores de pantalla, etiquetas, contraste,
    móvil y escritorio; integrar pruebas de navegador repetibles.
+6. Añadir generación/vista/descarga de informes según L3; conservar filtros y
+   permisos y no duplicar lógica de renderizado en plantillas.
 
 **Fallos y cautelas:** refresco que destruye el foco o formularios, datos
 obsoletos aparentando actualidad, respuesta tardía que sobrescribe otra más
@@ -599,14 +915,15 @@ una restauración aislada verificada.
 ### 14. Aceptación integral
 
 **Objetivo:** demostrar que el hito local funciona de extremo a extremo en el
-alcance y las plataformas aprobados.
+alcance y las plataformas aprobados una vez completadas las áreas del backlog.
 
 **Pasos**
-1. Confirmar que las fases 01–13 cumplen sus cierres y que están seleccionados
-   los activos, refs, imagen, usuarios, formatos y ecosistemas de aceptación.
-2. En una instalación limpia, repetir dos veces: inicio de sesión → registro de
-   activo autorizado → escaneo → SBOM → hallazgo → revisión → actualización de
-   inteligencia → reevaluación → consulta API/MCP.
+1. Confirmar los cierres L0–L3; ejecutar además cualquier tarea del backlog
+   01–14 que haya quedado como dependencia explícita. Acordar activos, usuarios,
+   formatos y límites del recorrido.
+2. En una instalación aislada, repetir dos veces: inicio de sesión → activo de
+   prueba autorizado → solicitud por dashboard/API/MCP → escaneo → consulta
+   de resultado → informe individual y agregado por los canales habilitados.
 3. Incluir repositorio privado con Dependabot, imagen local autorizada y casos
    de permisos; realizar las operaciones externas solo con aprobación concreta.
 4. Ejecutar pruebas de proyecto, PostgreSQL/Redis, navegador, accesibilidad,
@@ -619,13 +936,13 @@ universal por un resultado concreto.
 
 **Pruebas:** dos recorridos felices completos; fallos de acceso, red, worker y
 proveedores; estados parciales y recuperación; permisos y seguridad; ambas
-lenguas; casos y plataformas aprobados. Usar datos sintéticos cuando sea posible.
+lenguas; formatos y plataformas aprobados. Usar datos sintéticos cuando sea posible.
 
 **Cierre:** todos los criterios incluidos satisfechos, incidencias bloqueantes
 cerradas, limitaciones aceptadas y guía suficiente para una nueva instalación.
 La aceptación local no implica que producción esté preparada.
 
-## 5. Registro de ejecución
+## 6. Registro de ejecución
 
 Para cada fase y entrega, anotar en el seguimiento correspondiente:
 

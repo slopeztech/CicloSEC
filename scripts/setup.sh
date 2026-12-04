@@ -62,6 +62,9 @@ check_docker() {
         die "Docker is installed but its daemon is unavailable. Start Docker Desktop/Engine and rerun setup."
     docker compose version ||
         die "Docker Compose is required. Install the Docker Compose plugin and rerun setup."
+    if [[ "$MODE" == "docker" ]] && ! docker compose up --help 2>&1 | grep -q -- '--wait'; then
+        die "Docker mode requires Docker Compose v2.17 or newer with 'up --wait' support."
+    fi
 }
 
 wait_for_local_services() {
@@ -105,36 +108,14 @@ install_uv() {
 
 initialize_local_files
 check_docker
+docker compose config --quiet
 
 if [[ "$MODE" == "docker" ]]; then
-    docker compose --profile app up --build -d
-    web_ready=false
-    for attempt in {1..60}; do
-        if docker compose exec -T web python -c \
-            "import socket; socket.create_connection(('127.0.0.1', 8000), timeout=2).close()" \
-            >/dev/null 2>&1; then
-            web_ready=true
-            break
-        fi
-        sleep 2
-    done
-    worker_ready=false
-    for attempt in {1..60}; do
-        if worker_logs=$(docker compose --profile app logs --no-color --tail 100 worker 2>/dev/null) &&
-            grep -Eq 'ready\.' <<< "$worker_logs"; then
-            worker_ready=true
-            break
-        fi
-        sleep 2
-    done
-    [[ "$worker_ready" == true ]] ||
-        die "The Docker worker did not report readiness. Inspect 'docker compose --profile app logs worker'."
-    docker compose --profile app exec -T worker trivy --version
-    docker compose --profile app exec -T worker osv-scanner --version
+    docker compose --profile app up --build -d --wait --wait-timeout 180
     docker compose --profile app exec -T web python manage.py check
+    docker compose --profile app exec -T web \
+        python manage.py ciclosec_doctor --mode docker
     docker compose --profile app ps
-    [[ "$web_ready" == true ]] ||
-        die "The Docker web service did not become ready. Inspect 'docker compose --profile app logs web worker migrate'."
     web_port="$(sed -n 's/^CICLOSEC_WEB_PORT=//p' .env | head -n 1)"
     echo "Docker setup is ready at http://127.0.0.1:${web_port:-8000}/"
     echo "Create a local account with: docker compose exec web python manage.py createsuperuser"

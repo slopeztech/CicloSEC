@@ -14,11 +14,13 @@ assets, scans, inventory/SBOM, scanners, intelligence, findings/risk,
 server-rendered web/API, and MCP. Integrations are application adapters, not
 independently deployed microservices.
 
-The inventory layer validates CycloneDX JSON (specification versions 1.0–1.7)
+The inventory layer validates CycloneDX JSON (specification versions 1.2–1.7)
 with `cyclonedx-python-lib` and SPDX 2.2/2.3 JSON with `spdx-tools`.
 `packageurl-python` normalizes package URLs. These standards libraries are
 runtime dependencies because importing,
-normalizing, and exporting verified SBOMs is part of the application behavior.
+normalizing, and serializing validated SBOMs in their original format is part
+of the application behavior. Cross-format conversion is rejected because the
+normalized model cannot preserve all source metadata, scope, and relationships.
 SBOM JSON is stored with its scan record, canonical SHA-256 checksum, package
 occurrences, and dependency edges.
 

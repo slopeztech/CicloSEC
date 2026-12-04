@@ -2,13 +2,11 @@
 
 from typing import Any
 
-from django.conf import settings
 from rest_framework import serializers
 
-from ciclosec.assets.models import Asset, ContainerImage
-from ciclosec.common.config import GitHubCredentialNotAuthorized
-from ciclosec.common.settings_service import get_effective_config
+from ciclosec.assets.models import Asset
 from ciclosec.scans.models import ScanRun
+from ciclosec.scans.services import ScanAssetInvalid, validate_scan_asset
 
 
 class ScanRunSerializer(serializers.ModelSerializer[ScanRun]):
@@ -43,38 +41,10 @@ class ScanRunSerializer(serializers.ModelSerializer[ScanRun]):
         ]
 
     def validate_asset(self, asset: Asset) -> Asset:
-        if not asset.enabled:
-            raise serializers.ValidationError("Only enabled assets can be scanned.")
-        if asset.kind == Asset.Kind.REPOSITORY:
-            if not hasattr(asset, "repository"):
-                raise serializers.ValidationError(
-                    "Repository source configuration is required before scanning."
-                )
-            try:
-                settings.CICLOSEC_CONFIG.github.credential_name(asset.repository.credential_env)
-            except GitHubCredentialNotAuthorized:
-                raise serializers.ValidationError(
-                    "The repository credential variable is not authorized by local configuration."
-                ) from None
-            return asset
-        if asset.kind == Asset.Kind.CONTAINER_IMAGE:
-            try:
-                container_image = asset.container_image
-            except ContainerImage.DoesNotExist:
-                raise serializers.ValidationError(
-                    "Container image source configuration is required before scanning."
-                ) from None
-            docker_config = get_effective_config().docker
-            if not docker_config.enabled or not docker_config.allow_local_daemon:
-                raise serializers.ValidationError(
-                    "Local Docker image scanning is disabled by configuration."
-                )
-            if container_image.image_reference not in {
-                image.reference for image in docker_config.images
-            }:
-                raise serializers.ValidationError("Container image reference is not allowlisted.")
-            return asset
-        raise serializers.ValidationError("This asset type cannot be scanned.")
+        try:
+            return validate_scan_asset(asset)
+        except ScanAssetInvalid as error:
+            raise serializers.ValidationError(str(error)) from None
 
     def create(self, validated_data: dict[str, Any]) -> ScanRun:
         asset = validated_data["asset"]

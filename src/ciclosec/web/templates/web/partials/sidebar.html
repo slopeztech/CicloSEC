@@ -28,6 +28,10 @@
       <svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>
       <span class="nav-label">Historial</span>
     </a>
+    <a class="nav-link{% if active_nav == 'reports' %} nav-link--active{% endif %}" href="{% url 'reports' %}" {% if active_nav == 'reports' %}aria-current="page"{% endif %}>
+      <svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>
+      <span class="nav-label">Informes</span>
+    </a>
     <a class="nav-link{% if active_nav == 'intelligence' %} nav-link--active{% endif %}" href="{% url 'intelligence' %}" {% if active_nav == 'intelligence' %}aria-current="page"{% endif %} aria-label="Inteligencia">
       <svg class="icon" aria-hidden="true"><use href="#icon-intelligence"></use></svg>
       <span class="nav-label">Inteligencia</span>

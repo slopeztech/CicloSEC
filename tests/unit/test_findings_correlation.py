@@ -23,7 +23,13 @@ from ciclosec.findings.models import (
     FindingDecisionEvent,
     RiskAssessment,
 )
-from ciclosec.findings.services import FindingDecisionError, reevaluate_findings, review_finding
+from ciclosec.findings.services import (
+    FindingDecisionError,
+    _evaluate_osv_affected,
+    _package_identity_matches,
+    reevaluate_findings,
+    review_finding,
+)
 from ciclosec.intelligence.models import (
     AdvisoryRecord,
     IntelligenceSource,
@@ -90,6 +96,43 @@ def create_osv_record(
         provider=AdvisoryRecord.Provider.OSV,
         external_id="PYSEC-2026-1",
         raw_record={"affected": affected},
+    )
+
+
+@pytest.mark.parametrize(
+    ("purl", "advisory_ecosystem", "package_name"),
+    [
+        ("pkg:npm/example@1.2.3", "npm", "example"),
+        ("pkg:pypi/Example_Pkg@1.2.3", "PyPI", "example-pkg"),
+        ("pkg:maven/org.example/example@1.2.3", "Maven", "org.example:example"),
+        ("pkg:nuget/Example@1.2.3", "NuGet", "example"),
+        ("pkg:golang/github.com/example/example@1.2.3", "Go", "github.com/example/example"),
+        ("pkg:composer/example/example@1.2.3", "Packagist", "example/example"),
+        ("pkg:gem/example@1.2.3", "RubyGems", "example"),
+        ("pkg:cargo/example@1.2.3", "crates.io", "example"),
+        (
+            "pkg:deb/debian/example@1.2.3?arch=amd64&distro=debian-12",
+            "Debian",
+            "example",
+        ),
+    ],
+)
+def test_sbom_ecosystem_identities_and_advisory_version_scopes(
+    purl: str,
+    advisory_ecosystem: str,
+    package_name: str,
+) -> None:
+    from packageurl import PackageURL
+
+    ecosystem = PackageURL.from_string(purl).type
+    assert _package_identity_matches(ecosystem, package_name, advisory_ecosystem, package_name)
+    assert _evaluate_osv_affected("1.2.3", {"versions": ["1.2.3"]}) == (
+        True,
+        Finding.Confidence.HIGH,
+    )
+    assert _evaluate_osv_affected("2.0.0", {"versions": ["1.2.3"]}) == (
+        False,
+        Finding.Confidence.HIGH,
     )
 
 
@@ -276,6 +319,33 @@ def test_exact_version_outside_advisory_scope_is_not_affected(
     assert finding.affected_status == Finding.AffectedStatus.NOT_AFFECTED
     assert finding.confidence == Finding.Confidence.HIGH
     assert finding.risk_assessment.score is None
+
+
+def test_unknown_advisory_scope_prevents_a_false_not_affected_result(
+    correlation_case: tuple[Finding, Vulnerability],
+) -> None:
+    finding, vulnerability = correlation_case
+    create_osv_record(
+        vulnerability,
+        [
+            {
+                "package": {"ecosystem": "PyPI", "name": "Flask"},
+                "versions": ["2.2.5"],
+            },
+            {
+                "package": {"ecosystem": "PyPI"},
+                "versions": ["2.2.0"],
+            },
+        ],
+    )
+
+    reevaluate_findings()
+
+    finding.refresh_from_db()
+    assert finding.affected_status == Finding.AffectedStatus.POTENTIAL
+    assert finding.confidence == Finding.Confidence.LOW
+    assert finding.risk_assessment.score is None
+    assert finding.evidence["correlation"]["evidence"][0]["scope_incomplete"] is True
 
 
 def test_nvd_cpe_evidence_does_not_confirm_package_applicability(

@@ -3,6 +3,7 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path
 
+from ciclosec.scans.report_http import reports_page, reports_render
 from ciclosec.web import pages
 from ciclosec.web.api import DashboardSummaryView
 from ciclosec.web.views import dashboard
@@ -32,6 +33,8 @@ urlpatterns = [
     path("history/", pages.history, name="history"),
     path("history/<int:pk>/", pages.scan_detail, name="web-scan-detail"),
     path("history/<int:pk>/cancel/", pages.cancel_queued_scan, name="cancel-queued-scan"),
+    path("reports/", reports_page, name="reports"),
+    path("reports/render/", reports_render, name="report-render"),
     path("intelligence/", pages.intelligence, name="intelligence"),
     path("intelligence/update/", pages.request_intelligence_update, name="intelligence-update"),
     path("integrations/", pages.integrations, name="integrations"),

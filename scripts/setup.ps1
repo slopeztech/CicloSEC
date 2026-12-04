@@ -57,6 +57,14 @@ function Get-DockerCommand {
     return $command.Source
 }
 
+function Assert-DockerComposeWaitSupport {
+    param([string]$DockerCommand)
+    $help = @(& $DockerCommand "compose" "up" "--help" 2>&1 | ForEach-Object { $_.ToString() })
+    if ($LASTEXITCODE -ne 0 -or ($help -join "`n") -notmatch "--wait") {
+        throw "Docker mode requires Docker Compose v2.17 or newer with 'up --wait' support."
+    }
+}
+
 function Invoke-NativeQuiet {
     param(
         [Parameter(Mandatory = $true)][string]$Program,
@@ -155,42 +163,19 @@ function Install-Uv {
 
 Initialize-LocalFiles
 $dockerCommand = Get-DockerCommand
+Invoke-Checked $dockerCommand @("compose", "config", "--quiet")
 
 if ($Docker) {
-    Invoke-Checked $dockerCommand @("compose", "--profile", "app", "up", "--build", "-d")
-    $webReady = $false
-    for ($attempt = 0; $attempt -lt 60; $attempt++) {
-        $webExit = Invoke-NativeQuiet $dockerCommand @(
-            "compose", "exec", "-T", "web", "python", "-c",
-            "import socket; socket.create_connection(('127.0.0.1', 8000), timeout=2).close()"
-        )
-        if ($webExit -eq 0) {
-            $webReady = $true
-            break
-        }
-        Start-Sleep -Seconds 2
-    }
-    $workerReady = $false
-    for ($attempt = 0; $attempt -lt 60; $attempt++) {
-        $workerLogs = @(Invoke-Checked $dockerCommand @(
-            "compose", "--profile", "app", "logs", "--no-color", "--tail", "100", "worker"
-        ))
-        if ($workerLogs -match "ready\.") {
-            $workerReady = $true
-            break
-        }
-        Start-Sleep -Seconds 2
-    }
-    if (-not $workerReady) {
-        throw "The Docker worker did not report readiness. Inspect 'docker compose --profile app logs worker'."
-    }
-    Invoke-Checked $dockerCommand @("compose", "--profile", "app", "exec", "-T", "worker", "trivy", "--version")
-    Invoke-Checked $dockerCommand @("compose", "--profile", "app", "exec", "-T", "worker", "osv-scanner", "--version")
+    Assert-DockerComposeWaitSupport $dockerCommand
+    Invoke-Checked $dockerCommand @(
+        "compose", "--profile", "app", "up", "--build", "-d", "--wait", "--wait-timeout", "180"
+    )
     Invoke-Checked $dockerCommand @("compose", "--profile", "app", "exec", "-T", "web", "python", "manage.py", "check")
+    Invoke-Checked $dockerCommand @(
+        "compose", "--profile", "app", "exec", "-T", "web",
+        "python", "manage.py", "ciclosec_doctor", "--mode", "docker"
+    )
     Invoke-Checked $dockerCommand @("compose", "--profile", "app", "ps")
-    if (-not $webReady) {
-        throw "The Docker web service did not become ready. Inspect 'docker compose --profile app logs web worker migrate'."
-    }
     $webPortSetting = Get-Content .env | Where-Object { $_ -match '^CICLOSEC_WEB_PORT=' } | Select-Object -First 1
     $webPort = if ($webPortSetting) { $webPortSetting -replace '^CICLOSEC_WEB_PORT=', '' } else { "8000" }
     Write-Host "Docker setup is ready at http://127.0.0.1:$webPort/"

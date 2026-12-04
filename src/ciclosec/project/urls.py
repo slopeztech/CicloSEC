@@ -13,6 +13,7 @@ from ciclosec.findings.api.views import FindingViewSet
 from ciclosec.intelligence.api import ManualSyncView
 from ciclosec.project.admin import admin_site
 from ciclosec.scans.api.views import ScanRunViewSet
+from ciclosec.scans.report_http import ReportAPIView
 
 router = DefaultRouter()
 router.register("assets", AssetViewSet)
@@ -90,6 +91,41 @@ def openapi_contract(request: object) -> JsonResponse:
                     ],
                 },
                 "post": {"summary": "Request an enabled scan"},
+            },
+            "/api/reports/": {
+                "get": {
+                    "summary": "Generate a bounded scan or asset report",
+                    "description": (
+                        "Specify exactly one of scan_id and asset_id. Date filters apply only "
+                        "to asset reports and require a timezone; end is exclusive."
+                    ),
+                    "parameters": [
+                        _integer_parameter("scan_id", 1),
+                        _integer_parameter("asset_id", 1),
+                        {"name": "start", "in": "query", "schema": {
+                            "type": "string", "format": "date-time",
+                        }},
+                        {"name": "end", "in": "query", "schema": {
+                            "type": "string", "format": "date-time",
+                        }},
+                        {"name": "affected_status", "in": "query", "schema": {
+                            "type": "string", "enum": [
+                                "confirmed", "potential", "not_affected", "not_applicable",
+                                "pending_verification",
+                            ],
+                        }},
+                        {"name": "format", "in": "query", "required": True, "schema": {
+                            "type": "string", "enum": [
+                                "html", "pdf", "json", "csv", "xlsx", "markdown", "sarif",
+                            ],
+                        }},
+                    ],
+                    "responses": {
+                        "200": {"description": "Report in the requested format"},
+                        "400": {"description": "Invalid scope, filter or output limit exceeded"},
+                        "403": {"description": "Active authentication required"},
+                    },
+                },
             },
             "/api/findings/": {
                 "get": {
@@ -180,6 +216,7 @@ urlpatterns = [
     path("admin/", admin_site.urls),
     path("", include("ciclosec.web.urls")),
     path("api/intelligence/sync/", ManualSyncView.as_view(), name="intelligence-sync"),
+    path("api/reports/", ReportAPIView.as_view(), name="api-reports"),
     path("api/openapi.json", openapi_contract, name="api-openapi"),
     path("api/docs/", api_docs, name="api-docs"),
     path("api/", include(router.urls)),

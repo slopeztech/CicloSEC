@@ -25,6 +25,7 @@ dejan de autenticarla en la siguiente petición.
 | Documentos estáticos `/api/docs/` y `/api/openapi.json` | Sí | Sí | Sí | Sí | Sí |
 | Consultar panel, activos, fuentes, historial, hallazgos, componentes, inteligencia e integraciones en UI y API | No | No | Sí | Sí | Sí |
 | Consultar programación y estado de cola por API | No | No | Sí | Sí | Sí |
+| Generar informes de escaneos por UI/API | No | No | Sí | Sí | Sí |
 | Crear o editar activos y fuentes en UI/API | No | No | No | Sí | Sí |
 | Borrar activos o fuentes por API | No | No | No | No | Sí |
 | Solicitar, programar o cancelar un escaneo en cola en UI/API | No | No | No | Sí | Sí |
@@ -46,6 +47,42 @@ No existe una operación UI/API/MCP de exportación SBOM completa ni una de
 reversión de equivalencias. El comando de reversión de consola usa un operador
 autodeclarado y queda fuera de esta matriz. Los canales MCP tienen una frontera
 de confianza distinta, descrita en [MCP](MCP.md).
+
+## Informes de escaneos
+
+Un lector activo puede abrir **Informes** en el dashboard, o solicitar
+`GET /api/reports/?scan_id=123&format=json`. Para un agregado usa, por ejemplo,
+`GET /api/reports/?asset_id=42&start=2026-01-01T00:00:00Z&end=2027-01-01T00:00:00Z&format=csv`.
+Se exige exactamente un `scan_id` o `asset_id`; `start` y `end` son opcionales,
+solo para un activo, requieren zona horaria y filtran por fecha de solicitud del
+escaneo: inicio inclusivo, fin exclusivo. `affected_status` es opcional y
+filtra hallazgos, no escaneos. El agregado incluye cada ejecución seleccionada,
+por lo que un hallazgo repetido en distintos escaneos se cuenta varias veces;
+no representa necesariamente el estado actual del activo.
+
+`format` es obligatorio y admite `html`, `pdf`, `json`, `csv`, `xlsx`,
+`markdown` y `sarif` (SARIF 2.1.0); HTML se visualiza y los demás se descargan.
+JSON usa `schema_version: "1.0"`. El mismo DTO alimenta ambos canales y MCP.
+La salida contiene identificadores, estados, fechas, resumen de incidencias,
+clasificación e identificadores CVE/GHSA con formato reconocido. Omite nombres
+de activos y paquetes, versiones, rutas, descripciones, evidencia, código,
+credenciales, salida cruda y metadatos arbitrarios; consulta el hallazgo por
+su ID en CicloSec para más detalle. El informe no equivale a un SBOM ni acredita
+cobertura completa cuando los escaneos son parciales, fallidos o pendientes.
+
+El límite por solicitud es 500 escaneos, 5000 hallazgos y 1 000 000 bytes por
+salida; se responde 400 si se excede cualquiera, sin truncar. Acota el período o
+el estado de afectación. Los CSV/XLSX neutralizan valores que puedan interpretarse
+como fórmulas. Parámetros repetidos, desconocidos o inválidos también devuelven
+400. Los informes no se guardan en el servidor; el navegador o cliente puede
+guardar su propia copia y debe protegerla. La consulta puede cambiar mientras
+se generan datos si hay escaneos en curso; no es una instantánea histórica.
+
+Para validar SARIF sin acceso de red durante la prueba, descarga previamente el
+[esquema SARIF 2.1.0](https://json.schemastore.org/sarif-2.1.0.json) y define
+`CICLOSEC_TEST_SARIF_SCHEMA` con su ruta local. Después ejecuta
+`uv run --no-sync pytest -q tests/unit/test_scan_reports.py`; sin esa variable
+solo se omite la comprobación frente al esquema externo.
 
 ## Escrituras y auditoría
 
@@ -90,7 +127,8 @@ valores ni representaciones del recurso. El filtro agrupa cancelaciones, cambios
 de programación y guardados como modificaciones, y solicitudes y altas como
 adiciones; la columna de acción los distingue. Incluye únicamente los eventos
 reconocidos de alta y guardado de activos y fuentes por UI/API, borrado
-confirmado por API, solicitud manual o cancelación de escaneos en cola y cambios
+confirmado por API, solicitud manual de escaneos por UI/API/MCP, cancelación
+de escaneos en cola por UI/API y cambios
 de programación por UI/API; no muestra registros de otros tipos o formatos. No
 hay detalle individual, edición ni borrado desde esa vista. Un borrado en
 cascada no genera una entrada independiente por cada fuente asociada. El
@@ -105,7 +143,7 @@ obtener ese bloqueo impide el cambio; la API responde 403 con el código
 revocación posterior no cancela los trabajos aceptados ni deshabilita
 programaciones existentes. SQLite no ofrece la misma garantía concurrente.
 
-Al solicitar manualmente un escaneo desde UI/API, la reserva y su evento de
+Al solicitar manualmente un escaneo desde UI/API/MCP, la reserva y su evento de
 auditoría se confirman juntos antes de publicar la tarea. Si falla la auditoría,
 no se conserva la reserva ni se publica la tarea. El evento registra actor,
 fecha, ID de escaneo y canal, sin copiar datos de la fuente; acredita la
@@ -113,6 +151,31 @@ reserva, no la entrega ni la ejecución. Si el envío resulta incierto y se
 devuelve 503, la reserva y su evento permanecen. Los rechazos no crean eventos;
 los escaneos programados y las solicitudes anteriores no se atribuyen
 retroactivamente.
+MCP requiere además sus opciones habilitadas, confirmación y credenciales de
+una cuenta `staff` activa; consulta [MCP](MCP.md#optional-scan-requests).
+
+### Solicitudes manuales de escaneo
+
+`POST /api/scans/` recibe `{"asset": <id>}` y utiliza únicamente la fuente
+registrada para ese activo habilitado; no utiliza URL, ruta, comando o
+referencia de imagen proporcionados en la solicitud como objetivo. Los campos
+adicionales se ignoran. El dashboard usa la misma
+admisión. El envío del formulario es la acción de solicitud; no requiere
+un campo `confirm`. Para sesiones se exige CSRF en ambos canales.
+
+La respuesta `202` incluye el ID y el estado registrado, no garantiza que el
+worker haya empezado o terminado. Consulta `GET /api/scans/<id>/` y
+`GET /api/scans/queue-status/`, o Historial en el dashboard. Un activo
+inválido o deshabilitado produce `400`; si desaparece después de validarse,
+`404`. Una solicitud duplicada produce `409` con `scan_id`; una cola llena,
+`429`; y una entrega no confirmada puede producir `503` con `scan_id`. En
+este último caso inspecciona el escaneo y el worker antes de actuar: no
+reintentes automáticamente.
+
+`POST /api/scans/<id>/cancel-queued/` requiere `{"confirm": true}` y solo
+cancela un escaneo no iniciado. No elimina el mensaje del broker ni detiene
+un worker en ejecución; los workers actualizados descartan las entregas de
+escaneos cancelados. El dashboard ofrece la misma acción confirmada.
 
 Al habilitar o reautorizar una programación desde UI/API se registra actor,
 fecha, ID del activo y canal en la misma transacción que la programación y la
@@ -152,9 +215,11 @@ auditoría guarda IDs de permisos antes y después, o los IDs y número de miemb
 al borrar, sin guardar el nombre del grupo. Si falla la auditoría, la operación
 se revierte. Estas garantías cubren Django admin, no cambios externos.
 
-La conversión de SBOM existe como función interna, pero no hay una ruta web,
-API ni herramienta MCP para exportar un documento completo. MCP sí permite
-listar componentes normalizados; eso no equivale a una exportación completa.
+No hay una ruta web, API ni herramienta MCP para exportar un SBOM completo.
+La función interna solo permite serializar en su formato original; rechaza
+conversiones entre CycloneDX y SPDX porque pueden perder relaciones, alcance y
+metadatos. MCP permite listar componentes normalizados, no descargar el
+documento original.
 
 La reversión de equivalencias no tiene ruta UI, API o MCP actualmente. El
 comando de mantenimiento existente acepta un operador autodeclarado y no
@@ -162,11 +227,13 @@ aplica la matriz de roles de sesión; requiere acceso controlado a la consola.
 
 La sincronización manual de inteligencia y su estado requieren un operador o
 superadministrador activo; el `POST /api/intelligence/sync/` exige además
-`{"confirm": true}` y CSRF para sesiones. Antes de crear las reservas, el
+`{"confirm": true}` y CSRF para sesiones. Puede incluir `provider` con uno de
+`nvd`, `osv`, `github_advisories`, `cisa_kev` o `epss`; si se omite, conserva
+la solicitud compatible de todos los proveedores. Antes de crear las reservas, el
 servicio bloquea y comprueba al actor en PostgreSQL. Si la revocación se
 confirma antes del bloqueo, no se reservan ni publican trabajos. Una vez
 confirmadas las reservas, la publicación puede continuar aunque se revoque al
-actor: no se cancelan trabajos ya aceptados. La consulta de estado comprueba
+actor; no se cancelan trabajos ya aceptados. La consulta de estado comprueba
 el usuario actual, pero no bloquea cambios de rol durante toda la lectura.
 Cada solicitud confirmada y autorizada registra, por proveedor, el actor,
 canal, fecha, identificador de solicitud, reserva y resultado de la reserva
@@ -177,6 +244,15 @@ consultable en Django admin por superadministradores y allí es de solo lectura.
 No se registran intentos denegados ni se atribuyen reservas anteriores a la
 migración; el acceso directo a la base puede modificar los registros. MCP
 conserva su habilitación y autenticación de cuenta staff propias.
+
+Las fuentes devueltas por `GET /api/dashboard/` y la herramienta MCP
+`get_intelligence_freshness` incluyen `coverage_basis`, `coverage_start_at`,
+`coverage_end_at` y `coverage_complete`. `coverage_basis` usa `time_window`,
+`snapshot`, `local_aliases` o `unknown`. La bandera describe el alcance acotado
+del cursor, no cobertura histórica global; EPSS no demuestra integridad del
+catálogo externo. La evidencia de correlación también
+marca `scope_incomplete` cuando no se pudo interpretar todo el alcance de un
+aviso.
 
 ## Lecturas y privacidad
 

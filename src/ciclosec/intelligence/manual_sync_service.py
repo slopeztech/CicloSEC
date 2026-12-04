@@ -42,6 +42,10 @@ class ManualSyncConfirmationRequired(ValueError):
     """The operation requires an explicit boolean confirmation."""
 
 
+class ManualSyncProviderInvalid(ValueError):
+    """The requested provider is not supported for manual synchronization."""
+
+
 def _authorize(actor: Any) -> None:
     if not (
         getattr(actor, "is_authenticated", False)
@@ -84,9 +88,13 @@ def _result(
 
 
 def request_manual_sync(
-    *, actor: Any, confirm: Any, channel: str = ManualSyncAuditEntry.Channel.INTERNAL
+    *,
+    actor: Any,
+    confirm: Any,
+    channel: str = ManualSyncAuditEntry.Channel.INTERNAL,
+    provider: str | None = None,
 ) -> dict[str, Any]:
-    """Reserve and dispatch each provider; ambiguous delivery remains reserved.
+    """Reserve and dispatch one or all providers; ambiguous delivery stays reserved.
 
     Must be called outside an existing transaction so reservations are committed
     before a broker can deliver the tasks.
@@ -96,6 +104,8 @@ def request_manual_sync(
         raise ManualSyncConfirmationRequired("Explicit confirmation is required.")
     if channel not in ManualSyncAuditEntry.Channel.values:
         raise ValueError("Invalid manual synchronization channel.")
+    if provider is not None and (not isinstance(provider, str) or provider not in PROVIDER_TASKS):
+        raise ManualSyncProviderInvalid("Invalid intelligence provider.")
     if connection.vendor != "postgresql" or not connection.features.supports_partial_indexes:
         raise ManualSyncUnavailable(
             "The database cannot enforce manual synchronization reservations."
@@ -109,24 +119,25 @@ def request_manual_sync(
             actor, lock=True, require_staff=channel == ManualSyncAuditEntry.Channel.MCP
         )
         request_id = uuid4()
-        for provider in PROVIDER_TASKS:
+        providers = (provider,) if provider is not None else tuple(PROVIDER_TASKS)
+        for selected_provider in providers:
             try:
                 with transaction.atomic():
                     created = ManualSyncRequest.objects.create(
-                        provider=provider,
+                        provider=selected_provider,
                         task_id=uuid4(),
                         status=ManualSyncRequest.Status.DISPATCHING,
                     )
-                reservations.append((provider, created, False))
+                reservations.append((selected_provider, created, False))
             except IntegrityError:
                 existing = ManualSyncRequest.objects.filter(
-                    provider=provider, status__in=ACTIVE_STATUSES
+                    provider=selected_provider, status__in=ACTIVE_STATUSES
                 ).first()
                 if existing is None:
                     # The conflicting reservation may have finished while being read.
-                    reservations.append((provider, None, True))
+                    reservations.append((selected_provider, None, True))
                 else:
-                    reservations.append((provider, existing, True))
+                    reservations.append((selected_provider, existing, True))
 
         for provider, reservation, duplicate in reservations:
             if reservation is None:

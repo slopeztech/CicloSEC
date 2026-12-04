@@ -30,6 +30,7 @@
       <div class="form-actions">
         <a class="button button--secondary" href="{% url 'sbom' %}?asset={{ asset.pk }}">Ver SBOM</a>
         <a class="button button--quiet" href="{% url 'findings' %}?asset_id={{ asset.pk }}">Ver hallazgos</a>
+        <a class="button button--quiet" href="{% url 'reports' %}?asset_id={{ asset.pk }}">Generar informe</a>
         {% if user.is_staff or user.is_superuser %}{% if can_scan %}
           <form method="post" action="{% url 'request-scan' asset.pk %}">
             {% csrf_token %}<input type="hidden" name="asset" value="{{ asset.pk }}">

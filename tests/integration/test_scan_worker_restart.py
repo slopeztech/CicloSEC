@@ -1,4 +1,4 @@
-"""Worker and Redis restarts using disposable, locally published services.
+"""Worker and Redis recovery using disposable, locally published services.
 
 Run with CICLOSEC_TEST_WORKER_RESTART=1 and local Docker images postgres:16-alpine
 and redis:7-alpine. The test never connects to configured application services.
@@ -132,7 +132,7 @@ def _wait_for(predicate: Callable[[], bool], *, seconds: float = 45) -> None:
     os.environ.get("CICLOSEC_TEST_WORKER_RESTART") != "1",
     reason="opt in to disposable local Docker services with CICLOSEC_TEST_WORKER_RESTART=1",
 )
-@pytest.mark.parametrize("scenario", ["worker", "redis"])
+@pytest.mark.parametrize("scenario", ["worker", "redis", "redis_persistent"])
 def test_isolated_restart_and_manual_recovery(scenario: str) -> None:
     import psycopg
     from celery import Celery
@@ -165,6 +165,7 @@ def test_isolated_restart_and_manual_recovery(scenario: str) -> None:
     names = [f"{prefix}-pg", f"{prefix}-redis"]
     containers: list[str] = []
     network_id = ""
+    volume_name = ""
     processes: list[subprocess.Popen[bytes]] = []
     app = None
     redis = None
@@ -204,6 +205,18 @@ def test_isolated_restart_and_manual_recovery(scenario: str) -> None:
         )
 
     try:
+        redis_extra: list[str] = []
+        redis_command = ["redis-server", "--save", "", "--appendonly", "no"]
+        if scenario == "redis_persistent":
+            import yaml
+
+            compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+            redis_service = compose["services"]["redis"]
+            redis_command = redis_service["command"]
+            assert "redis_data:/data" in redis_service["volumes"]
+            volume_name = f"{prefix}-redis-data"
+            dc("volume", "create", "--label", f"ciclosec.test.run={identifier}", volume_name)
+            redis_extra = ["--mount", f"type=volume,source={volume_name},target=/data"]
 
         def port_for(container: str, port: str) -> int | None:
             result = dc("port", container, f"{port}/tcp", check=False)
@@ -232,8 +245,8 @@ def test_isolated_restart_and_manual_recovery(scenario: str) -> None:
                     names[1],
                     "redis:7-alpine",
                     "6379",
-                    [],
-                    ["redis-server", "--save", "", "--appendonly", "no"],
+                    redis_extra,
+                    redis_command,
                 ),
             ):
                 container = dc(
@@ -339,6 +352,71 @@ def test_isolated_restart_and_manual_recovery(scenario: str) -> None:
         app = Celery("restart-test", broker=redis_url, backend=redis_url)
         app.conf.update(broker_connection_retry_on_startup=False, task_publish_retry=False)
         queue = env["CICLOSEC_TEST_QUEUE"]
+        if scenario == "redis_persistent":
+            assert redis.config_get("appendonly")["appendonly"] == "yes"
+            assert redis.config_get("appendfsync")["appendfsync"] == "always"
+            before = row()
+            assert before[0] == "queued"
+            published = app.send_task(TASK, args=[scan_id], queue=queue)
+            assert redis.llen(queue) == 1
+            app.close()
+            app = None
+            redis.close()
+            old_container = containers[1]
+            verify_resource("container", old_container, names[1])
+            dc("rm", "-f", old_container)
+            containers.remove(old_container)
+            new_container = dc(
+                "create",
+                "--pull",
+                "never",
+                "--name",
+                names[1],
+                "--label",
+                f"ciclosec.test.run={identifier}",
+                "--network",
+                network_id,
+                "-p",
+                "127.0.0.1::6379",
+                *redis_extra,
+                "redis:7-alpine",
+                *redis_command,
+            ).stdout.strip()
+            containers.append(new_container)
+            dc("start", new_container)
+            redis_port = port_for(new_container, "6379")
+            assert redis_port is not None
+            redis = Redis.from_url(
+                f"redis://127.0.0.1:{redis_port}/0", socket_connect_timeout=1, socket_timeout=1
+            )
+            _wait_for(ready, seconds=20)
+            assert redis.llen(queue) == 1
+            message = json.loads(redis.lindex(queue, 0))
+            assert message["headers"]["id"] == published.id
+            assert json.loads(base64.b64decode(message["body"]))[0] == [scan_id]
+            assert row() == before
+            assert redis.get("test:source-calls") is None
+            env["CICLOSEC_REDIS_URL"] = f"redis://127.0.0.1:{redis_port}/0"
+            worker = subprocess.Popen(
+                [sys.executable, str(FILE), "worker"],
+                cwd=ROOT,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            processes.append(worker)
+
+            def persisted_message_claimed() -> bool:
+                assert worker.poll() is None, "worker exited before claiming persisted message"
+                return redis.get("test:source-calls") == b"1" and row()[0] == "running"
+
+            _wait_for(persisted_message_claimed)
+            _stop(worker)
+            helper("recover", str(scan_id), "--confirm-all-workers-and-scanners-stopped")
+            assert row()[0] == "failed"
+            assert redis.get("test:source-calls") == b"1"
+            return
         if scenario == "redis":
             assert not processes
             assert redis.config_get("save")["save"] == ""
@@ -487,6 +565,21 @@ def test_isolated_restart_and_manual_recovery(scenario: str) -> None:
                     cleanup_errors.append(f"network {network_id}: {removed.stderr.strip()}")
         except Exception as error:
             cleanup_errors.append(f"network {network_id or network_name}: {error}")
+        if volume_name:
+            try:
+                result = dc("volume", "inspect", volume_name, check=False)
+                if result.returncode == 0:
+                    volume = json.loads(result.stdout)[0]
+                    if (
+                        volume["Name"] != volume_name
+                        or (volume["Labels"] or {}).get("ciclosec.test.run") != identifier
+                    ):
+                        raise RuntimeError(f"Refusing to remove unexpected volume {volume_name}")
+                    removed = dc("volume", "rm", volume_name, check=False)
+                    if removed.returncode:
+                        cleanup_errors.append(f"volume {volume_name}: {removed.stderr.strip()}")
+            except Exception as error:
+                cleanup_errors.append(f"volume {volume_name}: {error}")
         assert not cleanup_errors, "; ".join(cleanup_errors)
 
 

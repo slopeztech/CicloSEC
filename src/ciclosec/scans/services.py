@@ -4,25 +4,33 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 import redis.exceptions
+from django.conf import settings
 from django.contrib.admin.models import ADDITION, CHANGE, LogEntry
+from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import PermissionDenied
 from django.db import connection, transaction
 from django.db.models import CharField, Count, F, Func, Q, Value
 from django.db.models.lookups import Exact
 from django.db.transaction import TransactionManagementError
 from kombu.exceptions import OperationalError
 
-from ciclosec.assets.models import Asset
-from ciclosec.common.settings_service import get_effective_config
+from ciclosec.assets.models import Asset, ContainerImage
+from ciclosec.common.config import GitHubCredentialNotAuthorized
+from ciclosec.common.settings_service import get_effective_config, lock_mcp_permission
 from ciclosec.scans.models import ScanConcurrencyGate, ScanRun
 
 logger = logging.getLogger(__name__)
 
 SCAN_AUDIT_MESSAGES = {
-    ADDITION: {"API": "Requested scan via API", "dashboard": "Requested scan via dashboard"},
+    ADDITION: {
+        "API": "Requested scan via API",
+        "dashboard": "Requested scan via dashboard",
+        "MCP": "Requested scan via MCP",
+    },
     CHANGE: {
         "API": "Cancelled queued scan via API",
         "dashboard": "Cancelled queued scan via dashboard",
@@ -63,7 +71,7 @@ def record_scan_action(
     scan: ScanRun,
     actor_id: int | None,
     operation: Literal["request", "cancel"],
-    channel: Literal["API", "dashboard"],
+    channel: Literal["API", "dashboard", "MCP"],
 ) -> None:
     """Record a scan action in the caller's transaction without scan details."""
     action = _SCAN_AUDIT_ACTIONS[operation]
@@ -96,6 +104,10 @@ class ActiveScanError(Exception):
 
 class ScanQueueFullError(Exception):
     pass
+
+
+class ScanAssetInvalid(ValueError):
+    """The registered asset is not eligible for a manual scan."""
 
 
 class RepositoryScannerNetworkNotAuthorized(Exception):
@@ -182,6 +194,38 @@ def lock_scan_capacity_gate() -> None:
     ScanConcurrencyGate.objects.select_for_update().get(pk=1)
 
 
+def validate_scan_asset(asset: Asset) -> Asset:
+    """Validate the registered source used by manual scan requests."""
+    if not asset.enabled:
+        raise ScanAssetInvalid("Only enabled assets can be scanned.")
+    if asset.kind == Asset.Kind.REPOSITORY:
+        if not hasattr(asset, "repository"):
+            raise ScanAssetInvalid("Repository source configuration is required before scanning.")
+        try:
+            settings.CICLOSEC_CONFIG.github.credential_name(asset.repository.credential_env)
+        except GitHubCredentialNotAuthorized:
+            raise ScanAssetInvalid(
+                "The repository credential variable is not authorized by local configuration."
+            ) from None
+        return asset
+    if asset.kind == Asset.Kind.CONTAINER_IMAGE:
+        try:
+            container_image = asset.container_image
+        except ContainerImage.DoesNotExist:
+            raise ScanAssetInvalid(
+                "Container image source configuration is required before scanning."
+            ) from None
+        docker_config = get_effective_config().docker
+        if not docker_config.enabled or not docker_config.allow_local_daemon:
+            raise ScanAssetInvalid("Local Docker image scanning is disabled by configuration.")
+        if container_image.image_reference not in {
+            image.reference for image in docker_config.images
+        }:
+            raise ScanAssetInvalid("Container image reference is not allowlisted.")
+        return asset
+    raise ScanAssetInvalid("This asset type cannot be scanned.")
+
+
 def create_scan_for_locked_asset(asset: Asset) -> ScanRun:
     """Admit one scan while the caller holds the asset lock in a transaction."""
     if not connection.in_atomic_block:
@@ -210,6 +254,82 @@ def create_scan_for_locked_asset(asset: Asset) -> ScanRun:
         ),
         metadata={"initial_dispatch_pending": True},
     )
+
+
+def reserve_manual_scan_for_locked_asset(
+    asset: Asset, *, actor_id: int | None, channel: Literal["API", "dashboard", "MCP"]
+) -> ScanRun:
+    """Validate, admit and audit a manual scan in the caller's transaction."""
+    validate_scan_asset(asset)
+    scan = create_scan_for_locked_asset(asset)
+    record_scan_action(scan=scan, actor_id=actor_id, operation="request", channel=channel)
+    return scan
+
+
+class McpScanRequestResult(TypedDict):
+    asset_id: int
+    scan_id: int | None
+    status: str | None
+    outcome: Literal[
+        "accepted", "dispatch_pending", "delivery_uncertain", "duplicate", "queue_full"
+    ]
+
+
+def request_mcp_scan(*, asset_id: int, actor: Any) -> McpScanRequestResult:
+    """Reserve and publish a scan using the same admission rules as UI and API."""
+    if type(asset_id) is not int or asset_id <= 0:
+        raise ScanAssetInvalid("A registered asset ID is required.")
+    if not actor.is_authenticated or actor.pk is None:
+        raise PermissionDenied("An active staff account is required.")
+    delivery: Literal["accepted", "dispatch_pending", "delivery_uncertain"] = "dispatch_pending"
+    with transaction.atomic():
+        lock_mcp_permission("allow_run_scan")
+        config = get_effective_config()
+        if not config.mcp.enabled or not config.scanning.execution.allow_on_demand:
+            raise PermissionDenied("On-demand scans are disabled.")
+        authorized = (
+            get_user_model()
+            .objects.select_for_update()
+            .filter(pk=actor.pk, is_active=True, is_staff=True)
+            .exists()
+        )
+        if not authorized:
+            raise PermissionDenied("An active staff account is required.")
+        asset = Asset.objects.select_for_update().filter(pk=asset_id).first()
+        if asset is None:
+            raise ScanAssetInvalid("The registered asset does not exist.")
+        try:
+            scan = reserve_manual_scan_for_locked_asset(asset, actor_id=actor.pk, channel="MCP")
+        except ActiveScanError as error:
+            active = ScanRun.objects.get(pk=error.scan_id)
+            return {
+                "asset_id": asset_id,
+                "scan_id": active.pk,
+                "status": active.status,
+                "outcome": "duplicate",
+            }
+        except ScanQueueFullError:
+            return {"asset_id": asset_id, "scan_id": None, "status": None, "outcome": "queue_full"}
+
+        def dispatch() -> None:
+            nonlocal delivery
+            from ciclosec.scanners.tasks import scan_container_image_task, scan_repository_task
+
+            send = (
+                scan_container_image_task.delay
+                if asset.kind == Asset.Kind.CONTAINER_IMAGE
+                else scan_repository_task.delay
+            )
+            delivery = "accepted" if dispatch_scan(scan.pk, send) else "delivery_uncertain"
+
+        transaction.on_commit(dispatch)
+    scan.refresh_from_db()
+    return {
+        "asset_id": asset_id,
+        "scan_id": scan.pk,
+        "status": scan.status,
+        "outcome": delivery,
+    }
 
 
 def dispatch_scan(scan_id: int, send: Callable[[int], Any]) -> bool:

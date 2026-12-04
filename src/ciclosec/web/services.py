@@ -34,6 +34,10 @@ def get_dashboard_summary(
                 "last_attempt_at": freshness.last_attempt_at,
                 "last_success_at": freshness.last_success_at,
                 "source_updated_at": freshness.source_updated_at,
+                "coverage_basis": freshness.coverage_basis,
+                "coverage_start_at": freshness.coverage_start_at,
+                "coverage_end_at": freshness.coverage_end_at,
+                "coverage_complete": freshness.coverage_complete,
             }
         )
 

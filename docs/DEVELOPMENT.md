@@ -46,6 +46,12 @@ starts the local app stack; only Docker Desktop/Engine with Compose is installed
 on the host. The local web server binds to loopback. Neither mode enables
 on-demand scans or configures a GitHub token. The image includes
 development/test tools and is not suitable for production.
+Before startup, the scripts validate the resolved Compose configuration. In
+Docker mode, Compose `up --wait` waits for web, worker, PostgreSQL and Redis to
+be healthy before setup continues. This requires Docker Compose v2.17 or newer.
+The setup then runs `ciclosec_doctor` to verify the login page, database,
+migrations, Redis, worker response and scanner binaries; `docker compose
+--profile app ps` shows the resulting health status.
 
 ## Run locally after native setup
 
@@ -136,19 +142,21 @@ and audited; none of these fields contains a credential value.
 
 | Editable key | Type; default | Consumer and application | Security or operational consequence |
 |---|---|---|---|
-| `scanning.execution.allow_on_demand` | B; false | Web/API on request | Allows manual scan requests. |
+| `scanning.execution.allow_on_demand` | B; false | Web/API/MCP on request | Allows manual scan requests. |
 | `scanning.execution.allow_repository_scanners_with_network` | B; false | Admission and worker checks before sensitive operations | Authorizes network-capable repository scanners; does not interrupt an operation already started. |
 | `scanning.execution.repository_scanner_use_local_databases` | B; false | Worker at scan preparation; local doctor | Uses configured local databases, but does not prohibit all network access. |
 | `scanning.execution.timeout_seconds` | N; 900, maximum 86400 | Worker at scan preparation | Limits scanner execution; already running processes retain their selected timeout. |
 | `scanning.execution.max_concurrent_scans` | N; 2, maximum 64 | Worker at claim | Limits concurrent scans, without stopping running scans. |
-| `scanning.execution.max_queued_scans` | N; 50 | UI/API and scheduler at reservation | Limits admission, not existing queued scans. |
+| `scanning.execution.max_queued_scans` | N; 50 | UI/API/MCP and scheduler at reservation | Limits admission, not existing queued scans. |
 | `scanning.schedules.repositories` | D; 24h | Scheduler and coverage calculation | Interval applies only to authorized assets. |
 | `scanning.schedules.container_images` | D; 24h | Scheduler and coverage calculation | Interval applies only to authorized assets. |
 | `docker.enabled` | B; false | UI/API and worker checks | Permits the configured local-image scan path. |
 | `docker.allow_local_daemon` | B; false | UI/API and worker checks | Authorizes access to a privileged local daemon; does not stop started operations. |
 | `intelligence.stale_after` | D; 24h | Web, API and MCP freshness calculation | Changes classification, not provider execution. |
 | `notifications.enabled` | B; true | Worker after scan | Requires configured console channels; notification is best effort. |
-| `mcp.enabled` | B; false | MCP startup and UI display | Does not stop an already running MCP server. |
+| `mcp.enabled` | B; false | MCP startup, scan requests and UI display | Does not stop an already running MCP server; disabling blocks new MCP scan requests. |
+| `mcp.allow_run_scan` | B; false | MCP before each scan reservation | Also requires on-demand scanning, active staff credentials and confirmation. |
+| `mcp.allow_report_generation` | B; false | MCP before each report release | Requires active staff credentials and records scope/format in the report audit. |
 | `mcp.allow_intelligence_sync` | B; false | MCP before each protected request | Also requires active staff credentials and confirmation; accepted jobs continue. |
 | `mcp.allow_finding_decisions` | B; false | MCP before each protected request | Also requires active staff credentials and confirmation. |
 | `intelligence.providers.<provider>.enabled` | B; absent provider disabled | Beat startup snapshot | Enables scheduling, not a global provider or manual-sync switch. |
@@ -183,8 +191,8 @@ Other recognized configuration is not editable on this page:
 The schema also accepts `application.name`, `github.enabled`,
 `github.repositories`, `infrastructure.enabled`, `infrastructure.servers`,
 `scanning.schedules.intelligence_default`,
-`scanning.schedules.intelligence_full_reconciliation`, provider `priority`,
-and `mcp.allow_run_scan`; these do not currently implement their apparent
+`scanning.schedules.intelligence_full_reconciliation` and provider `priority`;
+these do not currently implement their apparent
 operational capability. Some are accepted as legacy database override keys,
 but are not offered as functional UI controls. Configure repositories through
 the asset interface, not `github.repositories`. Do not infer a feature or a
@@ -469,5 +477,6 @@ daemon-level capability; it must be limited to a dedicated worker.
 dependency changes and commit the updated lock file.
 
 The local MCP server is available through `uv run ciclosec-mcp`; it is read-only
-by default, with optional administrator-authenticated intelligence synchronization.
-see the [MCP guide](MCP.md) for its tool list and host configuration.
+by default, with optional authenticated scan requests, intelligence
+synchronization and finding decisions. See the [MCP guide](MCP.md) for its
+tool list and host configuration.

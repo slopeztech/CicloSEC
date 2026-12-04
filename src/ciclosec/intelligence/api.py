@@ -14,6 +14,7 @@ from rest_framework.views import APIView
 from ciclosec.common.permissions import ActiveOperator
 from ciclosec.intelligence.manual_sync_service import (
     ManualSyncConfirmationRequired,
+    ManualSyncProviderInvalid,
     ManualSyncUnavailable,
     get_manual_sync_status,
     request_manual_sync,
@@ -37,13 +38,22 @@ class ManualSyncView(APIView):
 
     def post(self, request: Request) -> Response:
         confirm = request.data.get("confirm") if isinstance(request.data, Mapping) else None
+        provider = request.data.get("provider") if isinstance(request.data, Mapping) else None
         try:
             result = request_manual_sync(
-                actor=request.user, confirm=confirm, channel=ManualSyncAuditEntry.Channel.API
+                actor=request.user,
+                confirm=confirm,
+                channel=ManualSyncAuditEntry.Channel.API,
+                provider=provider,
             )
         except ManualSyncConfirmationRequired:
             return Response(
                 {"detail": "Explicit confirmation is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except ManualSyncProviderInvalid:
+            return Response(
+                {"detail": "Invalid intelligence provider."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         except (DatabaseError, ManualSyncUnavailable):

@@ -8,8 +8,15 @@
       <p class="field-help">La actualización consulta fuentes externas y puede tardar. Enviar una solicitud no confirma que haya terminado.</p>
       <form method="post" action="{% url 'intelligence-update' %}">
         {% csrf_token %}
-        <label><input type="checkbox" name="confirm" value="true" required> Confirmo la consulta a los proveedores externos.</label>
-        <button class="button button--primary" type="submit">Actualizar todos</button>
+        <label for="intelligence-provider">Proveedor</label>
+        <select id="intelligence-provider" name="provider">
+          <option value="">Todos los proveedores</option>
+          {% for provider, label in provider_choices %}
+            <option value="{{ provider }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+        <label><input type="checkbox" name="confirm" value="true" required> Confirmo la consulta a los proveedores externos seleccionados.</label>
+        <button class="button button--primary" type="submit">Solicitar actualización</button>
       </form>
       {% if manual_sync %}
         <h3>Última solicitud manual por proveedor</h3>
@@ -28,7 +35,7 @@
     <h2>Estado de proveedores</h2>
     <p class="panel-subtitle">Un estado actualizado no implica cobertura histórica completa. Una fuente sin éxito completo puede aparecer como no disponible aunque haya procesado datos parciales; EPSS conserva cobertura no verificada.</p>
     <div class="table-wrap"><table class="data-table">
-      <thead><tr><th>Proveedor</th><th>Estado</th><th>Último intento</th><th>Último éxito</th><th>Fecha de la fuente</th></tr></thead>
+      <thead><tr><th>Proveedor</th><th>Estado</th><th>Último intento</th><th>Último éxito</th><th>Fecha de la fuente</th><th>Cobertura efectiva</th></tr></thead>
       <tbody>{% for source in sources %}<tr>
         <td class="asset-name">{{ source.label }}</td>
         <td><span class="status status--{{ source.freshness.status }}">
@@ -37,6 +44,24 @@
         <td>{{ source.freshness.last_attempt_at|date:"DATETIME_FORMAT"|default:"—" }}</td>
         <td>{{ source.freshness.last_success_at|date:"DATETIME_FORMAT"|default:"—" }}</td>
         <td>{{ source.freshness.source_updated_at|date:"DATETIME_FORMAT"|default:"—" }}</td>
+        <td>
+          {% if source.freshness.coverage_basis == 'snapshot' %}
+            {% if source.freshness.coverage_end_at %}Instantánea hasta {{ source.freshness.coverage_end_at|date:"DATETIME_FORMAT" }}{% else %}Sin instantánea registrada{% endif %}
+          {% elif source.freshness.coverage_basis == 'local_aliases' %}
+            Alias locales; cobertura global no verificada
+          {% elif source.freshness.coverage_basis == 'time_window' %}
+            {% if source.freshness.coverage_start_at and source.freshness.coverage_end_at %}
+              {{ source.freshness.coverage_start_at|date:"DATETIME_FORMAT" }} – {{ source.freshness.coverage_end_at|date:"DATETIME_FORMAT" }}
+            {% elif source.freshness.coverage_start_at %}
+              Desde {{ source.freshness.coverage_start_at|date:"DATETIME_FORMAT" }}; límite aún no verificado
+            {% else %}
+              Ventana no registrada
+            {% endif %}
+          {% else %}
+            Sin cobertura registrada
+          {% endif %}
+          {% if source.freshness.coverage_complete == True %} (completa en este alcance){% elif source.freshness.coverage_complete == False %} (parcial o no global){% else %} (sin verificar){% endif %}
+        </td>
       </tr>{% endfor %}</tbody>
     </table></div>
   </section>

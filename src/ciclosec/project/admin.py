@@ -25,6 +25,7 @@ from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest
 from ciclosec.assets.services import ASSET_DELETION_AUDIT_MESSAGE, ASSET_WRITE_AUDIT_MESSAGES
 from ciclosec.common.models import ConfigurationState
 from ciclosec.intelligence.models import ManualSyncAuditEntry
+from ciclosec.scans.models import ReportAuditEntry
 from ciclosec.scans.services import SCAN_AUDIT_MESSAGES, SCHEDULE_AUDIT_MESSAGES
 
 _SCHEDULE_AUDIT_DETAILS = {
@@ -305,6 +306,28 @@ class ManualSyncAuditAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
         return False
 
 
+class ReportAuditAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
+    list_display = ("created_at", "actor", "asset_id_value", "scan_id_value", "format")
+    list_select_related = ("actor",)
+    ordering = ("-created_at", "-id")
+    readonly_fields = (
+        "actor", "asset_id_value", "scan_id_value", "start", "end", "affected_status", "format",
+        "created_at",
+    )
+
+    def has_view_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return bool(request.user.is_active and request.user.is_superuser)
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return False
+
+    def has_delete_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return False
+
+
 class SecurityAuditAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
     list_display = ("action_time", "user", "content_type", "object_id", "operation", "channel")
     list_display_links = None
@@ -411,4 +434,5 @@ admin_site = CicloSecAdminSite(name="admin")
 admin_site.register(get_user_model(), AccountAdmin)
 admin_site.register(Group, ManagedGroupAdmin)
 admin_site.register(ManualSyncAuditEntry, ManualSyncAuditAdmin)
+admin_site.register(ReportAuditEntry, ReportAuditAdmin)
 admin_site.register(LogEntry, SecurityAuditAdmin)

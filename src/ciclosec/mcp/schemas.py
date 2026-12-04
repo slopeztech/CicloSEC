@@ -71,6 +71,15 @@ class ScanRunPage(MCPOutput):
     items: list[ScanRunSummary]
 
 
+class ScanRequestResult(MCPOutput):
+    asset_id: int
+    scan_id: int | None
+    status: str | None
+    outcome: Literal[
+        "accepted", "dispatch_pending", "delivery_uncertain", "duplicate", "queue_full"
+    ]
+
+
 class ComponentSummary(MCPOutput):
     component_id: int
     name: str
@@ -102,6 +111,7 @@ class CorrelationEvidence(MCPOutput):
     ecosystem: str
     package_matches: bool | None
     version_result: bool | None
+    scope_incomplete: bool = False
 
 
 class RiskAssessmentSummary(MCPOutput):
@@ -153,6 +163,10 @@ class SourceFreshnessSummary(MCPOutput):
     last_attempt_at: datetime | None
     last_success_at: datetime | None
     source_updated_at: datetime | None
+    coverage_basis: str
+    coverage_start_at: datetime | None
+    coverage_end_at: datetime | None
+    coverage_complete: bool | None
 
 
 class SourceFreshnessResult(MCPOutput):

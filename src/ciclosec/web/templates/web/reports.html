@@ -1,0 +1,13 @@
+{% extends "web/base.html" %}
+{% block title %}Informes · CicloSec{% endblock %}
+{% block content %}
+  {% include "web/partials/page_heading.html" with eyebrow="Resultados" title="Informes" description="Genera un informe para un escaneo o para un activo y período." only %}
+  <section class="panel">
+    <p>Indica un escaneo o un activo, no ambos. Las fechas incluyen zona horaria y el límite final es exclusivo.</p>
+    <p class="field-help">El informe omite rutas, nombres, evidencia y texto sin validar; un escaneo parcial o fallido no implica cobertura completa. Máximo: 500 escaneos, 5000 hallazgos y 1 MB por informe.</p>
+    <form method="get" action="{% url 'report-render' %}">
+      {% include "web/partials/form_fields.html" with form=form only %}
+      <button class="button button--primary" type="submit">Generar informe</button>
+    </form>
+  </section>
+{% endblock %}

@@ -25,6 +25,10 @@ finding risk, a bounded dashboard, and MCP query tools.
 
 ## Get started
 
+When upgrading an installation without a persistent Redis volume, stop new
+requests and drain or resolve queued scans before running setup: recreating
+the old Redis container can lose its queued messages.
+
 Run the automatic bootstrap from the repository root:
 
 ```powershell

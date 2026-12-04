@@ -153,7 +153,7 @@ def test_intelligence_update_requires_staff_confirmation_and_csrf(
     client = Client(enforce_csrf_checks=True)
     client.force_login(user)
     response = client.get("/intelligence/")
-    assert b"Actualizar todos" not in response.content
+    assert b"Solicitar actualizaci" not in response.content
     token = response.cookies["csrftoken"].value
     assert (
         client.post(
@@ -165,14 +165,16 @@ def test_intelligence_update_requires_staff_confirmation_and_csrf(
     user.is_staff = True
     user.save(update_fields=["is_staff"])
     response = client.get("/intelligence/")
-    assert b"Actualizar todos" in response.content
+    assert b"Solicitar actualizaci" in response.content
     calls = []
 
-    def submit(*, actor: object, confirm: bool, channel: str) -> dict[str, object]:
+    def submit(
+        *, actor: object, confirm: bool, channel: str, provider: str | None = None
+    ) -> dict[str, object]:
         if not confirm:
             raise ManualSyncConfirmationRequired("confirmation required")
         assert channel == "web"
-        calls.append(actor)
+        calls.append((actor, provider))
         return {
             "providers": [
                 {"provider": "nvd", "status": "queued", "duplicate": False, "error": None},
@@ -190,7 +192,7 @@ def test_intelligence_update_requires_staff_confirmation_and_csrf(
         {"csrfmiddlewaretoken": token, "confirm": "true"},
         follow=True,
     )
-    assert calls == [user]
+    assert calls == [(user, None)]
     assert "no se pudo confirmar" in response.content.decode()
     assert "Solicitudes enviadas" not in response.content.decode()
 
@@ -340,6 +342,38 @@ def test_dashboard_and_api_show_unverified_and_changed_sources(client: Client) -
     assert api.status_code == 200
     assert api.json()["coverage"]["counts"]["source_changed"] == 1
     assert api.json()["coverage"]["counts"]["source_unknown"] == 1
+    source = next(item for item in api.json()["sources"] if item["provider"] == "nvd")
+    assert source["coverage_basis"] == "unknown"
+    assert source["coverage_start_at"] is None
+    assert source["coverage_end_at"] is None
+    assert source["coverage_complete"] is None
+
+
+def test_intelligence_page_shows_effective_provider_coverage(client: Client) -> None:
+    user = get_user_model().objects.create_user(username="intelligence-coverage-user")
+    client.force_login(user)
+    IntelligenceSource.objects.create(
+        provider=AdvisoryRecord.Provider.NVD,
+        last_attempt_at=timezone.now(),
+        last_success_at=timezone.now(),
+        confirmed_cursor={
+            "coverage_start": "2026-10-20T00:00:00+00:00",
+            "modified_until": "2026-11-20T12:00:00+00:00",
+            "coverage_complete": False,
+        },
+    )
+
+    response = client.get("/intelligence/")
+
+    assert response.status_code == 200
+    assert b"Cobertura efectiva" in response.content
+    assert b"parcial o no global" in response.content
+    nvd = next(
+        source
+        for source in response.context["sources"]
+        if source["freshness"].provider == AdvisoryRecord.Provider.NVD
+    )
+    assert nvd["freshness"].coverage_start_at is not None
 
 
 def test_dashboard_filters_activity_and_rejects_invalid_values(client: Client) -> None:

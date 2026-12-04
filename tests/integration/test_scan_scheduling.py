@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -988,6 +989,214 @@ def test_concurrent_manual_scan_requests_create_one_audit_event(
     assert event.user_id == next(actor_id for actor_id, status in results if status == 202)
     assert event.object_id == str(scan.pk)
     assert sent == [scan.pk]
+
+
+@pytest.mark.parametrize("channel", ["API", "dashboard", "dashboard_live"])
+def test_scan_request_handles_asset_removed_after_validation(
+    monkeypatch: pytest.MonkeyPatch, channel: str
+) -> None:
+    from django.conf import settings
+
+    from ciclosec.scans.api import views as scan_views
+
+    config = CicloSecConfig()
+    config.scanning.execution.allow_on_demand = True
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    actor = get_user_model().objects.create_user(username="deleted-asset-operator", is_staff=True)
+    asset = Asset.objects.create(name="temporary", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=asset, owner="example", repository_name="repo")
+    sent: list[int] = []
+    monkeypatch.setattr(scan_views, "scan_repository_task", SimpleNamespace(delay=sent.append))
+    lock_operator = scan_views.lock_active_operator
+
+    def remove_asset_after_validation(user: object) -> None:
+        lock_operator(user)
+        Asset.objects.filter(pk=asset.pk).delete()
+
+    monkeypatch.setattr(scan_views, "lock_active_operator", remove_asset_after_validation)
+    if channel == "API":
+        client = APIClient()
+        client.force_authenticate(actor)
+        response = client.post("/api/scans/", {"asset": asset.pk}, format="json")
+    else:
+        client = Client()
+        client.force_login(actor)
+        headers = {"HTTP_X_CICLOSEC_LIVE": "dashboard"} if channel == "dashboard_live" else {}
+        response = client.post(f"/assets/{asset.pk}/scan/", {"asset": asset.pk}, **headers)
+
+    assert response.status_code == 404
+    if channel == "dashboard_live":
+        assert response.json()["detail"] == "El activo ya no existe."
+    assert not ScanRun.objects.exists()
+    assert not LogEntry.objects.exists()
+    assert sent == []
+
+
+@pytest.mark.parametrize("channel", ["API", "dashboard"])
+def test_scan_request_requires_session_csrf(
+    monkeypatch: pytest.MonkeyPatch, channel: str
+) -> None:
+    from django.conf import settings
+
+    from ciclosec.scans.api import views as scan_views
+
+    config = CicloSecConfig()
+    config.scanning.execution.allow_on_demand = True
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    actor = get_user_model().objects.create_user(username="csrf-scan-operator", is_staff=True)
+    asset = Asset.objects.create(name="csrf-fixture", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=asset, owner="example", repository_name="repo")
+    sent: list[int] = []
+    monkeypatch.setattr(scan_views, "scan_repository_task", SimpleNamespace(delay=sent.append))
+    client = APIClient(enforce_csrf_checks=True) if channel == "API" else Client(
+        enforce_csrf_checks=True
+    )
+    client.force_login(actor)
+    path = "/api/scans/" if channel == "API" else f"/assets/{asset.pk}/scan/"
+    assert client.post(path, {"asset": asset.pk}).status_code == 403
+    assert not ScanRun.objects.exists()
+    assert not LogEntry.objects.exists()
+    assert sent == []
+
+    client.get(f"/assets/{asset.pk}/")
+    token = client.cookies["csrftoken"].value
+    response = client.post(path, {"asset": asset.pk}, HTTP_X_CSRFTOKEN=token)
+    assert response.status_code == (202 if channel == "API" else 302)
+    scan = ScanRun.objects.get(asset=asset)
+    assert sent == [scan.pk]
+    assert LogEntry.objects.get().user_id == actor.pk
+
+
+@pytest.mark.parametrize("channel", ["API", "dashboard"])
+def test_requested_scan_failure_is_visible_on_both_channels(
+    monkeypatch: pytest.MonkeyPatch, channel: str
+) -> None:
+    from django.conf import settings
+
+    from ciclosec.scans.api import views as scan_views
+
+    config = CicloSecConfig()
+    config.scanning.execution.allow_on_demand = True
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    actor = get_user_model().objects.create_user(username="scan-observer", is_staff=True)
+    asset = Asset.objects.create(name="fixture", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=asset, owner="example", repository_name="repo")
+    sent: list[int] = []
+    monkeypatch.setattr(scan_views, "scan_repository_task", SimpleNamespace(delay=sent.append))
+    api = APIClient()
+    api.force_authenticate(actor)
+    dashboard = Client()
+    dashboard.force_login(actor)
+    if channel == "API":
+        response = api.post("/api/scans/", {"asset": asset.pk}, format="json")
+        assert response.status_code == 202
+    else:
+        response = dashboard.post(
+            f"/assets/{asset.pk}/scan/",
+            {"asset": asset.pk},
+            HTTP_X_CICLOSEC_LIVE="dashboard",
+        )
+        assert response.status_code == 202
+    scan = ScanRun.objects.get(asset=asset)
+    assert sent == [scan.pk]
+    assert api.get(f"/api/scans/{scan.pk}/").data["status"] == ScanRun.Status.QUEUED
+
+    Asset.objects.filter(pk=asset.pk).update(enabled=False)
+
+    def unexpected_access(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("A disabled asset must not access its source")
+
+    monkeypatch.setattr(services, "checkout_github_repository", unexpected_access)
+    services.scan_registered_repository(scan.pk)
+    result = api.get(f"/api/scans/{scan.pk}/")
+    assert result.data["status"] == ScanRun.Status.FAILED
+    assert result.data["metadata"]["diagnostic_codes"] == ["asset_disabled"]
+    detail = dashboard.get(f"/history/{scan.pk}/")
+    assert "El activo estaba deshabilitado" in detail.content.decode()
+    assert "La ejecución no tiene cobertura completa" in detail.content.decode()
+
+
+def test_concurrent_dashboard_and_api_share_queue_capacity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.conf import settings
+
+    from ciclosec.scans.api import views as scan_views
+    from ciclosec.scans.models import ScanConcurrencyGate
+
+    if connection.vendor != "postgresql":
+        pytest.skip("Concurrent scan admission requires PostgreSQL")
+    config = CicloSecConfig()
+    config.scanning.execution.allow_on_demand = True
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    config.scanning.execution.max_queued_scans = 1
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    actors = [
+        get_user_model().objects.create_user(username=f"capacity-operator-{i}", is_staff=True)
+        for i in range(2)
+    ]
+    assets = [
+        Asset.objects.create(name=f"capacity-asset-{i}", kind=Asset.Kind.REPOSITORY)
+        for i in range(2)
+    ]
+    for i, asset in enumerate(assets):
+        Repository.objects.create(asset=asset, owner="example", repository_name=f"repo-{i}")
+    sent: list[int] = []
+    monkeypatch.setattr(scan_views, "scan_repository_task", SimpleNamespace(delay=sent.append))
+    barrier = threading.Barrier(2)
+    worker_pids: list[int] = []
+    ScanConcurrencyGate.objects.get_or_create(pk=1)
+
+    def request(index: int) -> int:
+        close_old_connections()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                worker_pids.append(cursor.fetchone()[0])
+            if index == 0:
+                client = APIClient()
+                client.force_authenticate(actors[index])
+                barrier.wait(timeout=10)
+                return client.post("/api/scans/", {"asset": assets[index].pk}).status_code
+            client = Client()
+            client.force_login(actors[index])
+            barrier.wait(timeout=10)
+            return client.post(
+                f"/assets/{assets[index].pk}/scan/",
+                {"asset": assets[index].pk},
+                HTTP_X_CICLOSEC_LIVE="dashboard",
+            ).status_code
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        with transaction.atomic():
+            ScanConcurrencyGate.objects.select_for_update().get(pk=1)
+            futures = [executor.submit(request, index) for index in range(2)]
+            deadline = time.monotonic() + 10
+            blocked = 0
+            while time.monotonic() < deadline:
+                if len(worker_pids) == 2:
+                    with connection.cursor() as cursor:
+                        cursor.execute("SELECT pg_stat_clear_snapshot()")
+                        cursor.execute(
+                            "SELECT count(*) FROM pg_stat_activity "
+                            "WHERE pid IN (%s, %s) AND wait_event_type = 'Lock'",
+                            worker_pids,
+                        )
+                        blocked = cursor.fetchone()[0]
+                    if blocked == 2:
+                        break
+                time.sleep(0.02)
+            assert blocked == 2
+        statuses = [future.result(timeout=10) for future in futures]
+    assert sorted(statuses) == [202, 429]
+    assert ScanRun.objects.filter(status=ScanRun.Status.QUEUED).count() == 1
+    assert len(sent) == 1
+    assert LogEntry.objects.count() == 1
 
 
 def test_manual_scan_request_is_visible_in_admin_without_source_details(

@@ -106,7 +106,35 @@ def test_queued_scan_cannot_be_given_a_success_shaped_sbom() -> None:
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("source_format", "source_fixture", "target_format"),
+    ("sbom_format", "fixture"),
+    [
+        (SBOMDocument.Format.CYCLONEDX, "cyclonedx-1.7.json"),
+        (SBOMDocument.Format.SPDX, "spdx-2.3.json"),
+    ],
+)
+def test_same_format_export_preserves_original_validated_document(
+    successful_scan: ScanRun,
+    sbom_format: str,
+    fixture: str,
+) -> None:
+    payload = json.loads((FIXTURES / fixture).read_text(encoding="utf-8"))
+    if sbom_format == SBOMDocument.Format.CYCLONEDX:
+        payload["components"][0]["scope"] = "optional"
+    else:
+        payload["packages"][0]["comment"] = "Preserve the source document."
+    document = ingest_sbom(successful_scan, sbom_format, payload)
+
+    exported = export_sbom(document, sbom_format)
+    normalized = parse_sbom(sbom_format, exported)
+
+    assert json.loads(exported) == payload
+    assert normalized.payload == payload
+    assert len(normalized.components) == document.component_count
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("source_format", "fixture", "target_format"),
     [
         (
             SBOMDocument.Format.CYCLONEDX,
@@ -120,22 +148,14 @@ def test_queued_scan_cannot_be_given_a_success_shaped_sbom() -> None:
         ),
     ],
 )
-def test_export_converts_between_formats_and_preserves_packages_and_edges(
+def test_cross_format_export_is_rejected_when_conversion_may_lose_information(
     successful_scan: ScanRun,
     source_format: str,
-    source_fixture: str,
+    fixture: str,
     target_format: str,
 ) -> None:
-    payload = json.loads((FIXTURES / source_fixture).read_text(encoding="utf-8"))
+    payload = json.loads((FIXTURES / fixture).read_text(encoding="utf-8"))
     document = ingest_sbom(successful_scan, source_format, payload)
 
-    exported = export_sbom(document, target_format)
-    normalized = parse_sbom(target_format, exported)
-
-    assert len(normalized.components) == 2
-    assert len(normalized.dependencies) == 1
-    assert {component.name for component in normalized.components} == {"Flask", "Werkzeug"}
-    assert {component.relationship for component in normalized.components} == {
-        ComponentOccurrence.Relationship.DIRECT,
-        ComponentOccurrence.Relationship.TRANSITIVE,
-    }
+    with pytest.raises(SBOMValidationError, match="conversion can lose information"):
+        export_sbom(document, target_format)

@@ -5,6 +5,7 @@ import io
 import json
 import socket
 from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
@@ -1157,6 +1158,14 @@ def test_http_fetch_retries_rate_limit_using_retry_after(
     assert delays == [0.0]
 
 
+def test_retry_delay_parses_http_date_retry_after() -> None:
+    future = format_datetime(datetime.now(UTC) + timedelta(seconds=10), usegmt=True)
+    past = format_datetime(datetime(1994, 11, 6, 8, 49, tzinfo=UTC), usegmt=True)
+
+    assert 0 < providers._retry_delay(0, future) <= 10
+    assert providers._retry_delay(0, past) == 0
+
+
 def test_permanent_http_error_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = 0
 
@@ -1203,3 +1212,95 @@ def test_source_freshness_distinguishes_unknown_unavailable_stale_and_current() 
     source.last_error = ""
     source.save()
     assert get_source_freshness(provider, now=now).status == IntelligenceSource.Status.STALE
+
+
+@pytest.mark.parametrize(
+    ("provider", "cursor", "basis", "start", "end", "complete"),
+    [
+        (
+            AdvisoryRecord.Provider.NVD,
+            {
+                "coverage_start": "2026-10-20T00:00:00+00:00",
+                "modified_until": "2026-11-20T12:00:00+00:00",
+                "coverage_complete": False,
+            },
+            "time_window",
+            datetime(2026, 10, 20, tzinfo=UTC),
+            datetime(2026, 11, 20, 12, tzinfo=UTC),
+            False,
+        ),
+        (
+            AdvisoryRecord.Provider.OSV,
+            {
+                "coverage_start": "2026-10-20T00:00:00+00:00",
+                "modified_since": "2026-11-20T12:00:00+00:00",
+                "coverage_complete": True,
+            },
+            "time_window",
+            datetime(2026, 10, 20, tzinfo=UTC),
+            datetime(2026, 11, 20, 12, tzinfo=UTC),
+            True,
+        ),
+        (
+            AdvisoryRecord.Provider.OSV,
+            {
+                "coverage_start": "2026-10-20T00:00:00+00:00",
+                "coverage_complete": False,
+                "osv_resume": {
+                    "since": "2026-10-20T00:00:00+00:00",
+                    "boundary": "2026-11-15T10:00:00+00:00",
+                    "newest": "2026-11-20T12:00:00+00:00",
+                    "paths": [],
+                },
+            },
+            "time_window",
+            datetime(2026, 10, 20, tzinfo=UTC),
+            datetime(2026, 11, 15, 10, tzinfo=UTC),
+            False,
+        ),
+        (
+            AdvisoryRecord.Provider.GITHUB,
+            {
+                "coverage_start": "2026-10-20T00:00:00+00:00",
+                "modified_until": "2026-11-20T12:00:00+00:00",
+                "coverage_complete": False,
+            },
+            "time_window",
+            datetime(2026, 10, 20, tzinfo=UTC),
+            datetime(2026, 11, 20, 12, tzinfo=UTC),
+            False,
+        ),
+        (
+            AdvisoryRecord.Provider.CISA_KEV,
+            {"date_released": "2026-11-20T12:00:00+00:00", "coverage_complete": True},
+            "snapshot",
+            None,
+            datetime(2026, 11, 20, 12, tzinfo=UTC),
+            True,
+        ),
+        (
+            AdvisoryRecord.Provider.EPSS,
+            {"last_completed_at": "2026-11-20T12:00:00+00:00", "coverage_complete": False},
+            "local_aliases",
+            None,
+            None,
+            False,
+        ),
+    ],
+)
+def test_source_freshness_reports_provider_coverage(
+    provider: str,
+    cursor: dict[str, object],
+    basis: str,
+    start: datetime | None,
+    end: datetime | None,
+    complete: bool,
+) -> None:
+    IntelligenceSource.objects.create(provider=provider, confirmed_cursor=cursor)
+
+    freshness = get_source_freshness(provider)
+
+    assert freshness.coverage_basis == basis
+    assert freshness.coverage_start_at == start
+    assert freshness.coverage_end_at == end
+    assert freshness.coverage_complete is complete

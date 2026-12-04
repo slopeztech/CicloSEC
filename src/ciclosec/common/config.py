@@ -136,6 +136,7 @@ class McpConfig(StrictModel):
     enabled: bool = False
     transport: Literal["stdio"] = "stdio"
     allow_run_scan: bool = False
+    allow_report_generation: bool = False
     allow_intelligence_sync: bool = False
     allow_finding_decisions: bool = False
 

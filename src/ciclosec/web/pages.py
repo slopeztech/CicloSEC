@@ -38,6 +38,7 @@ from ciclosec.findings.models import Finding
 from ciclosec.findings.services import FindingDecisionError, review_finding
 from ciclosec.intelligence.manual_sync_service import (
     ManualSyncConfirmationRequired,
+    ManualSyncProviderInvalid,
     ManualSyncUnavailable,
     get_manual_sync_status,
     request_manual_sync,
@@ -381,6 +382,11 @@ def request_scan(request: HttpRequest, pk: int) -> HttpResponse:
             return JsonResponse({"detail": "El activo indicado no coincide."}, status=400)
         return HttpResponse("El activo indicado no coincide.", status=400)
     response = ScanRunViewSet.as_view({"post": "create"})(request, audit_channel="dashboard")
+    if response.status_code == 404:
+        detail = "El activo ya no existe."
+        if live_request:
+            return JsonResponse({"detail": detail}, status=404)
+        return HttpResponse(detail, status=404)
     if response.status_code == 403 and response.data.get("code") == OPERATOR_REVOKED:
         detail = "La cuenta ya no tiene permisos de operador."
         if live_request:
@@ -684,6 +690,7 @@ def intelligence(request: HttpRequest) -> HttpResponse:
         {
             "active_nav": "intelligence",
             "sources": sources,
+            "provider_choices": AdvisoryRecord.Provider.choices,
             "runs": runs,
             "can_sync": can_sync,
             "manual_sync": get_manual_sync_status(actor=request.user) if can_sync else None,
@@ -701,9 +708,12 @@ def request_intelligence_update(request: HttpRequest) -> HttpResponse:
             actor=request.user,
             confirm=request.POST.get("confirm") == "true",
             channel=ManualSyncAuditEntry.Channel.WEB,
+            provider=request.POST.get("provider") or None,
         )
     except ManualSyncConfirmationRequired:
         messages.error(request, "Confirma que deseas consultar las fuentes externas.")
+    except ManualSyncProviderInvalid:
+        messages.error(request, "Selecciona un proveedor de inteligencia válido.")
     except (DatabaseError, ManualSyncUnavailable):
         messages.error(
             request, "No se pudo verificar la solicitud; revisa el estado antes de repetir."

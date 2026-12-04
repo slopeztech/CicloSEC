@@ -249,7 +249,7 @@ def test_official_mcp_client_calls_read_only_tools_and_rejects_unsafe_requests(
 
     assert READ_ONLY_TOOLS <= set(tool_names)
     assert READ_ONLY_TOOLS <= read_only_tool_names
-    assert "run_scan" not in tool_names
+    assert "run_scan" in tool_names
     assert all(payloads[name] is not None for name in READ_ONLY_TOOLS)
     assert payloads["list_assets"]["items"][0]["name"] == "mcp-protocol-repository"
     assert payloads["list_assets"]["limit"] == 1
@@ -257,6 +257,13 @@ def test_official_mcp_client_calls_read_only_tools_and_rejects_unsafe_requests(
     assert payloads["list_sbom_components"]["total"] == 2
     assert payloads["list_findings"]["items"][0]["external_id"] == "CVE-2026-0099"
     assert payloads["get_intelligence_freshness"]["sources"]
+    assert all(
+        "coverage_basis" in source
+        and "coverage_start_at" in source
+        and "coverage_end_at" in source
+        and "coverage_complete" in source
+        for source in payloads["get_intelligence_freshness"]["sources"]
+    )
     assert all(response.is_error for response in unsafe)
 
 
@@ -266,6 +273,7 @@ def test_stdio_entrypoint_is_discoverable_by_official_mcp_client(tmp_path: Path)
     config["mcp"]["enabled"] = True
     config["mcp"]["allow_intelligence_sync"] = False
     config["mcp"]["allow_finding_decisions"] = False
+    config["mcp"]["allow_run_scan"] = False
     config_path = tmp_path / "mcp-test.yaml"
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     env = {
@@ -290,11 +298,246 @@ def test_stdio_entrypoint_is_discoverable_by_official_mcp_client(tmp_path: Path)
         env=env,
     )
 
-    async def discover_tools() -> set[str]:
+    async def discover_tools() -> tuple[set[str], bool]:
         async with stdio_client(parameters) as streams:
             async with ClientSession(*streams) as client:
                 await client.initialize()
                 result = await client.list_tools()
-                return {tool.name for tool in result.tools}
+                denied = await client.call_tool("run_scan", {"asset_id": 1, "confirm": True})
+                return {tool.name for tool in result.tools}, denied.is_error
 
-    assert READ_ONLY_TOOLS <= asyncio.run(discover_tools())
+    tools, denied = asyncio.run(discover_tools())
+    assert READ_ONLY_TOOLS <= tools
+    assert "run_scan" in tools
+    assert denied
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("configuration_state")
+def test_official_mcp_client_requests_and_reads_a_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.contrib.auth import get_user_model
+
+    from ciclosec.assets.models import Asset, Repository
+    from ciclosec.common.config import CicloSecConfig
+    from ciclosec.scanners import tasks
+
+    config = CicloSecConfig()
+    config.mcp.enabled = True
+    config.mcp.allow_run_scan = True
+    config.scanning.execution.allow_on_demand = True
+    config.scanning.execution.allow_repository_scanners_with_network = True
+    config.scanning.execution.max_queued_scans = 1
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    get_user_model().objects.create_user(
+        username="protocol-scan", password="test-password", is_staff=True
+    )
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_USERNAME", "protocol-scan")
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_PASSWORD", "test-password")
+    asset = Asset.objects.create(name="protocol-fixture", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=asset, owner="example", repository_name="fixture")
+    other = Asset.objects.create(name="protocol-other", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=other, owner="example", repository_name="other")
+    disabled = Asset.objects.create(
+        name="protocol-disabled", kind=Asset.Kind.REPOSITORY, enabled=False
+    )
+    sent: list[int] = []
+    monkeypatch.setattr(tasks.scan_repository_task, "delay", sent.append)
+
+    async def exercise() -> dict[str, Any]:
+        async with InMemoryTransport(mcp_server.server) as streams:
+            async with ClientSession(*streams) as client:
+                await client.initialize()
+                return {
+                    "invalid": await client.call_tool(
+                        "run_scan", {"asset_id": asset.pk, "confirm": "true"}
+                    ),
+                    "disabled": await client.call_tool(
+                        "run_scan", {"asset_id": disabled.pk, "confirm": True}
+                    ),
+                    "missing": await client.call_tool(
+                        "run_scan", {"asset_id": 2_147_483_647, "confirm": True}
+                    ),
+                    "accepted": await client.call_tool(
+                        "run_scan",
+                        {
+                            "asset_id": asset.pk,
+                            "confirm": True,
+                            "url": "https://example.invalid/unregistered",
+                            "path": "unregistered/path",
+                            "image": "unregistered:latest",
+                        },
+                    ),
+                    "duplicate": await client.call_tool(
+                        "run_scan", {"asset_id": asset.pk, "confirm": True}
+                    ),
+                    "full": await client.call_tool(
+                        "run_scan", {"asset_id": other.pk, "confirm": True}
+                    ),
+                    "history": await client.call_tool(
+                        "list_scan_history", {"asset_id": asset.pk}
+                    ),
+                }
+
+    responses = asyncio.run(exercise())
+    assert all(responses[name].is_error for name in ("invalid", "disabled", "missing"))
+    accepted, duplicate = responses["accepted"], responses["duplicate"]
+    history = responses["history"]
+    assert not accepted.is_error
+    assert accepted.structured_content == {
+        "asset_id": asset.pk,
+        "scan_id": sent[0],
+        "status": "queued",
+        "outcome": "accepted",
+    }
+    assert duplicate.structured_content["outcome"] == "duplicate"
+    assert duplicate.structured_content["scan_id"] == sent[0]
+    assert responses["full"].structured_content["outcome"] == "queue_full"
+    assert responses["full"].structured_content["scan_id"] is None
+    assert history.structured_content["items"][0]["id"] == sent[0]
+    assert history.structured_content["items"][0]["status"] == "queued"
+    assert "test-password" not in str(accepted)
+
+
+def test_stdio_mcp_scan_request_with_simulated_dispatch(tmp_path: Path) -> None:
+    config = yaml.safe_load(
+        (PROJECT_ROOT / "config" / "ciclosec.yaml.example").read_text(encoding="utf-8")
+    )
+    config["mcp"]["enabled"] = True
+    config["mcp"]["allow_run_scan"] = True
+    config["scanning"]["execution"]["allow_on_demand"] = True
+    config["scanning"]["execution"]["allow_repository_scanners_with_network"] = True
+    config_path = tmp_path / "mcp-scan.yaml"
+    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    env = {
+        "PYTHONPATH": str(PROJECT_ROOT / "src"),
+        "CICLOSEC_CONFIG_PATH": str(config_path),
+        "CICLOSEC_DJANGO_SECRET_KEY": "stdio-test-key-not-for-production",
+        "CICLOSEC_DATABASE_URL": f"sqlite:///{(tmp_path / 'mcp-scan.sqlite3').as_posix()}",
+        "CICLOSEC_REDIS_URL": "redis://127.0.0.1:6379/0",
+        "CICLOSEC_MCP_ADMIN_USERNAME": "stdio-scan",
+        "CICLOSEC_MCP_ADMIN_PASSWORD": "test-password",
+    }
+    test_env = {**os.environ, **env}
+    subprocess.run(
+        [sys.executable, "manage.py", "migrate", "--noinput"],
+        cwd=PROJECT_ROOT,
+        env=test_env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    seed = (
+        "from django.contrib.auth import get_user_model; "
+        "from ciclosec.assets.models import Asset, Repository; "
+        "get_user_model().objects.create_user("
+        "username='stdio-scan', password='test-password', is_staff=True); "
+        "asset = Asset.objects.create(name='fixture', kind='repository'); "
+        "Repository.objects.create(asset=asset, owner='example', repository_name='fixture')"
+    )
+    subprocess.run(
+        [sys.executable, "manage.py", "shell", "-c", seed],
+        cwd=PROJECT_ROOT,
+        env=test_env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    server_code = (
+        "from ciclosec.mcp.server import main; "
+        "from ciclosec.scanners.tasks import scan_repository_task; "
+        "scan_repository_task.delay = lambda scan_id: None; "
+        "main()"
+    )
+    parameters = StdioServerParameters(
+        command=sys.executable,
+        args=["-c", server_code],
+        cwd=PROJECT_ROOT,
+        env=env,
+    )
+
+    async def exercise() -> tuple[Any, Any]:
+        async with stdio_client(parameters) as streams:
+            async with ClientSession(*streams) as client:
+                await client.initialize()
+                requested = await client.call_tool("run_scan", {"asset_id": 1, "confirm": True})
+                history = await client.call_tool("list_scan_history", {"asset_id": 1})
+                return requested, history
+
+    requested, history = asyncio.run(exercise())
+    assert not requested.is_error
+    assert requested.structured_content == {
+        "asset_id": 1,
+        "scan_id": 1,
+        "status": "queued",
+        "outcome": "accepted",
+    }
+    assert history.structured_content["items"][0]["id"] == 1
+    assert "test-password" not in str(requested)
+
+
+def test_stdio_mcp_report_text_and_binary(tmp_path: Path) -> None:
+    import base64
+    import io
+
+    from mcp.types import BlobResourceContents, EmbeddedResource, TextResourceContents
+    from openpyxl import load_workbook
+
+    config = yaml.safe_load(
+        (PROJECT_ROOT / "config" / "ciclosec.yaml.example").read_text(encoding="utf-8")
+    )
+    config["mcp"]["enabled"] = True
+    config["mcp"]["allow_report_generation"] = True
+    config_path = tmp_path / "mcp-report.yaml"
+    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    env = {
+        "PYTHONPATH": str(PROJECT_ROOT / "src"),
+        "CICLOSEC_CONFIG_PATH": str(config_path),
+        "CICLOSEC_DJANGO_SECRET_KEY": "stdio-test-key-not-for-production",
+        "CICLOSEC_DATABASE_URL": f"sqlite:///{(tmp_path / 'mcp-report.sqlite3').as_posix()}",
+        "CICLOSEC_REDIS_URL": "redis://127.0.0.1:6379/0",
+        "CICLOSEC_MCP_ADMIN_USERNAME": "stdio-report",
+        "CICLOSEC_MCP_ADMIN_PASSWORD": "test-password",
+    }
+    test_env = {**os.environ, **env}
+    subprocess.run(
+        [sys.executable, "manage.py", "migrate", "--noinput"],
+        cwd=PROJECT_ROOT, env=test_env, check=True, capture_output=True, text=True,
+    )
+    seed = (
+        "from django.contrib.auth import get_user_model; "
+        "from ciclosec.assets.models import Asset; "
+        "from ciclosec.scans.models import ScanRun; "
+        "get_user_model().objects.create_user("
+        "username='stdio-report', password='test-password', is_staff=True); "
+        "asset = Asset.objects.create(name='fixture', kind='repository'); "
+        "ScanRun.objects.create(asset=asset, scanner_name='fixture', status='partial')"
+    )
+    subprocess.run(
+        [sys.executable, "manage.py", "shell", "-c", seed],
+        cwd=PROJECT_ROOT, env=test_env, check=True, capture_output=True, text=True,
+    )
+    parameters = StdioServerParameters(
+        command=sys.executable, args=["-m", "ciclosec.mcp.server"], cwd=PROJECT_ROOT, env=env,
+    )
+
+    async def exercise() -> tuple[Any, Any]:
+        async with stdio_client(parameters) as streams:
+            async with ClientSession(*streams) as client:
+                await client.initialize()
+                return (
+                    await client.call_tool("generate_report", {"scan_id": 1, "format": "json"}),
+                    await client.call_tool("generate_report", {"scan_id": 1, "format": "xlsx"}),
+                )
+
+    text, binary = asyncio.run(exercise())
+    assert not text.is_error and not binary.is_error
+    assert text.structured_content["scans"][0]["status"] == "partial"
+    assert isinstance(text.content[0], EmbeddedResource)
+    assert isinstance(text.content[0].resource, TextResourceContents)
+    assert '"schema_version"' in text.content[0].resource.text
+    assert isinstance(binary.content[0], EmbeddedResource)
+    assert isinstance(binary.content[0].resource, BlobResourceContents)
+    data = base64.b64decode(binary.content[0].resource.blob, validate=True)
+    assert load_workbook(io.BytesIO(data)).active.cell(3, 5).value == "partial"

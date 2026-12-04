@@ -40,6 +40,7 @@ def test_example_configuration_loads_with_documented_defaults() -> None:
     assert config.application.environment == "local"
     assert config.docker.allow_local_daemon is False
     assert config.mcp.allow_run_scan is False
+    assert config.mcp.allow_report_generation is False
     assert config.mcp.allow_intelligence_sync is False
     assert config.mcp.allow_finding_decisions is False
     assert config.scanning.execution.allow_repository_scanners_with_network is False

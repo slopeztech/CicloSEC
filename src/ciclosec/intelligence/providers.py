@@ -14,6 +14,7 @@ import zlib
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from http.client import IncompleteRead
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -147,7 +148,14 @@ def _retry_delay(attempt: int, retry_after: str | None = None) -> float:
         try:
             return min(60.0, max(0.0, float(retry_after)))
         except ValueError:
-            pass
+            try:
+                retry_at = parsedate_to_datetime(retry_after)
+            except (TypeError, ValueError, OverflowError):
+                pass
+            else:
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=UTC)
+                return min(60.0, max(0.0, (retry_at - datetime.now(UTC)).total_seconds()))
     exponential = min(30.0, 2.0**attempt)
     return exponential + random.uniform(0.0, exponential / 2)
 

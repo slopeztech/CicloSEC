@@ -76,6 +76,6 @@
         {% for message in diagnostic_messages %}<li>{{ message }}</li>{% endfor %}
       </ul>
     {% endif %}
-    <div class="form-actions"><a class="button button--secondary" href="{% url 'sbom' %}?asset={{ scan.asset_id }}&amp;scan_id={{ scan.pk }}">Ver SBOM de este escaneo</a><a class="button button--quiet" href="{% url 'findings' %}?scan_id={{ scan.pk }}">Ver hallazgos de este escaneo</a></div>
+    <div class="form-actions"><a class="button button--secondary" href="{% url 'sbom' %}?asset={{ scan.asset_id }}&amp;scan_id={{ scan.pk }}">Ver SBOM de este escaneo</a><a class="button button--quiet" href="{% url 'findings' %}?scan_id={{ scan.pk }}">Ver hallazgos de este escaneo</a><a class="button button--quiet" href="{% url 'reports' %}?scan_id={{ scan.pk }}">Generar informe</a></div>
   </section>
 {% endblock %}

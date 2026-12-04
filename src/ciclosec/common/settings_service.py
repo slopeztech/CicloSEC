@@ -35,6 +35,7 @@ EDITABLE_OPTIONS = frozenset(
         "notifications.enabled",
         "mcp.enabled",
         "mcp.allow_run_scan",
+        "mcp.allow_report_generation",
         "mcp.allow_intelligence_sync",
         "mcp.allow_finding_decisions",
     }
@@ -149,7 +150,10 @@ def get_effective_config() -> CicloSecConfig:
 
 
 def lock_mcp_permission(
-    option: Literal["allow_intelligence_sync", "allow_finding_decisions"],
+    option: Literal[
+        "allow_intelligence_sync", "allow_finding_decisions", "allow_run_scan",
+        "allow_report_generation",
+    ],
 ) -> None:
     """Recheck a protected MCP option while holding the configuration row lock."""
     state = ConfigurationState.objects.select_for_update().get(pk=1)

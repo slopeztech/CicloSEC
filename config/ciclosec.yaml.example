@@ -65,7 +65,10 @@ notifications:
 mcp:
   enabled: false
   transport: stdio
+  # Requires on-demand scanning, explicit confirmation and staff credentials.
   allow_run_scan: false
+  # Requires active staff credentials; report requests are audited.
+  allow_report_generation: false
   # Requires explicit staff credentials in the MCP server environment.
   allow_intelligence_sync: false
   # Requires staff credentials and explicit confirmation for human finding decisions.

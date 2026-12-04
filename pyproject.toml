@@ -11,11 +11,13 @@ dependencies = [
     "django>=5.2,<6.0",
     "djangorestframework>=3.18.3",
     "mcp>=2.3.0,<3.0.0",
+    "openpyxl>=3.1,<4",
     "packageurl-python>=0.17.6",
     "psycopg[binary]>=3.2",
     "pydantic>=2.14.4",
     "python-dotenv>=1.2.4",
     "pyyaml>=6.0.3",
+    "reportlab>=4.0,<5",
     "redis>=8.1.0",
     "spdx-tools>=0.8.5",
 ]
@@ -31,13 +33,17 @@ build-backend = "uv_build"
 dev = [
     "django-stubs>=5.2,<6.0",
     "djangorestframework-stubs>=3.16.9",
+    "jsonschema>=4.0,<5",
     "mkdocs>=1.6.1",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-django>=4.14.0",
+    "pypdf>=5,<7",
     "ruff>=0.17.6",
     "types-pyyaml>=6.0.12.20261113",
+    "types-openpyxl",
+    "types-reportlab",
 ]
 
 [tool.pytest.ini_options]

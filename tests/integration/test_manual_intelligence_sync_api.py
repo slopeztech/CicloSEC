@@ -70,7 +70,11 @@ def test_permissions_and_confirmation(staff, client_for_staff, broker_stub):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_post_get_and_duplicate(client_for_staff, broker_stub):
+def test_post_get_and_duplicate(client_for_staff, broker_stub, monkeypatch):
+    monkeypatch.setattr(
+        "ciclosec.intelligence.manual_sync_service.connection.vendor",
+        "postgresql",
+    )
     before = client_for_staff.get(URL)
     assert all(p["status"] == "never_requested" for p in before.data["providers"])
     response = client_for_staff.post(URL, {"confirm": True}, format="json")
@@ -85,6 +89,41 @@ def test_post_get_and_duplicate(client_for_staff, broker_stub):
     assert len(broker_stub) == 5
     assert all(p["duplicate"] and p["status"] == "queued" for p in duplicate.data["providers"])
     assert client_for_staff.get(URL).data["providers"] == rows
+
+
+@pytest.mark.django_db(transaction=True)
+def test_post_can_target_one_provider(client_for_staff, broker_stub, monkeypatch):
+    monkeypatch.setattr(
+        "ciclosec.intelligence.manual_sync_service.connection.vendor",
+        "postgresql",
+    )
+    response = client_for_staff.post(
+        URL,
+        {"confirm": True, "provider": "osv"},
+        format="json",
+    )
+
+    assert response.status_code == 202
+    assert [item["provider"] for item in response.data["providers"]] == ["osv"]
+    assert [provider for provider, _ in broker_stub] == ["osv"]
+    assert list(ManualSyncRequest.objects.values_list("provider", flat=True)) == ["osv"]
+    assert list(ManualSyncAuditEntry.objects.values_list("provider", flat=True)) == ["osv"]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("provider", ["unknown", ["osv"]])
+def test_post_rejects_unknown_provider(client_for_staff, broker_stub, provider):
+    response = client_for_staff.post(
+        URL,
+        {"confirm": True, "provider": provider},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert response.data == {"detail": "Invalid intelligence provider."}
+    assert not broker_stub
+    assert not ManualSyncRequest.objects.exists()
+    assert not ManualSyncAuditEntry.objects.exists()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -334,7 +373,7 @@ def test_manual_sync_role_matrix(role, allowed, channel, broker_stub):
     if channel == "web":
         page = client.get("/intelligence/")
         if role != "inactive":
-            assert (b"Actualizar todos" in page.content) is allowed
+            assert (b"Solicitar actualizaci" in page.content) is allowed
         response = client.post("/intelligence/update/", {"confirm": "true"})
         expected = 302 if allowed or role == "inactive" else 403
     else:
@@ -346,6 +385,30 @@ def test_manual_sync_role_matrix(role, allowed, channel, broker_stub):
     assert len(broker_stub) == (5 if allowed else 0)
     assert ManualSyncRequest.objects.count() == (5 if allowed else 0)
     assert ManualSyncAuditEntry.objects.count() == (5 if allowed else 0)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_intelligence_dashboard_can_request_one_provider(staff, broker_stub, monkeypatch):
+    monkeypatch.setattr(
+        "ciclosec.intelligence.manual_sync_service.connection.vendor",
+        "postgresql",
+    )
+    client = Client()
+    client.force_login(staff)
+
+    page = client.get("/intelligence/")
+    assert page.status_code == 200
+    assert b'name="provider"' in page.content
+    assert b"Todos los proveedores" in page.content
+
+    response = client.post(
+        "/intelligence/update/",
+        {"confirm": "true", "provider": "osv"},
+    )
+
+    assert response.status_code == 302
+    assert [provider for provider, _ in broker_stub] == ["osv"]
+    assert list(ManualSyncRequest.objects.values_list("provider", flat=True)) == ["osv"]
 
 
 @pytest.mark.django_db(transaction=True)

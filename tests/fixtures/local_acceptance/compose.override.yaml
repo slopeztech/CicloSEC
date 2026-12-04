@@ -1,0 +1,29 @@
+services:
+  postgres:
+    ports: !reset []
+    networks: [default, worker_only]
+  redis:
+    ports: !reset []
+    networks: [default, worker_only]
+  migrate:
+    image: ${CICLOSEC_TEST_APP_IMAGE:?Set a unique synthetic application image tag}
+    volumes: !override
+      - ${CICLOSEC_TEST_CONFIG_PATH:?Set the absolute fixture configuration path}:/app/config/ciclosec.yaml:ro
+  web:
+    image: ${CICLOSEC_TEST_APP_IMAGE:?Set a unique synthetic application image tag}
+    ports: !override
+      - "127.0.0.1:${CICLOSEC_TEST_WEB_PORT:?Set an unused loopback port}:8000"
+    volumes: !override
+      - ${CICLOSEC_TEST_CONFIG_PATH:?Set the absolute fixture configuration path}:/app/config/ciclosec.yaml:ro
+  worker:
+    image: ${CICLOSEC_TEST_APP_IMAGE:?Set a unique synthetic application image tag}
+    env_file: !reset []
+    networks: [worker_only]
+    volumes: !override
+      - ${CICLOSEC_TEST_CONFIG_PATH:?Set the absolute fixture configuration path}:/app/config/ciclosec.yaml:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+  beat:
+    image: ${CICLOSEC_TEST_APP_IMAGE:?Set a unique synthetic application image tag}
+networks:
+  worker_only:
+    internal: true

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import uuid
 from collections import defaultdict, deque
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -18,19 +17,11 @@ from cyclonedx.validation.json import JsonValidator
 from django.db import transaction
 from django.utils import timezone
 from packageurl import PackageURL
-from spdx_tools.spdx.model.actor import Actor, ActorType
-from spdx_tools.spdx.model.document import CreationInfo, Document
-from spdx_tools.spdx.model.package import (
-    ExternalPackageRef,
-    ExternalPackageRefCategory,
-    Package,
-)
-from spdx_tools.spdx.model.relationship import Relationship, RelationshipType
-from spdx_tools.spdx.model.spdx_no_assertion import SpdxNoAssertion
+from spdx_tools.spdx.model.package import ExternalPackageRefCategory, Package
+from spdx_tools.spdx.model.relationship import RelationshipType
 from spdx_tools.spdx.parser.error import SPDXParsingError
 from spdx_tools.spdx.parser.parse_anything import parse_file
 from spdx_tools.spdx.validation.document_validator import validate_full_spdx_document
-from spdx_tools.spdx.writer.write_anything import write_file
 
 from ciclosec.inventory.models import (
     Component,
@@ -43,8 +34,6 @@ from ciclosec.scans.models import ScanRun
 MAX_SBOM_SIZE_BYTES = 10 * 1024 * 1024
 MAX_SBOM_COMPONENTS = 100_000
 CYCLONEDX_SCHEMA_VERSIONS = {
-    "1.0": SchemaVersion.V1_0,
-    "1.1": SchemaVersion.V1_1,
     "1.2": SchemaVersion.V1_2,
     "1.3": SchemaVersion.V1_3,
     "1.4": SchemaVersion.V1_4,
@@ -149,16 +138,16 @@ def _parse_timestamp(value: Any) -> datetime:
     return timezone.now()
 
 
-def _normalize_purl(value: Any) -> tuple[str | None, str]:
+def _normalize_purl(value: Any) -> tuple[str | None, str, str | None]:
     if value is None:
-        return None, "unknown"
+        return None, "unknown", None
     if not isinstance(value, str):
         raise SBOMValidationError("SBOM component package URL must be a string.")
     try:
         package_url = PackageURL.from_string(value)
     except ValueError:
         raise SBOMValidationError("SBOM contains an invalid package URL.") from None
-    return package_url.to_string(), package_url.type
+    return package_url.to_string(), package_url.type, package_url.version
 
 
 def _classify_components(
@@ -179,12 +168,17 @@ def _classify_components(
             raise SBOMValidationError("SBOM contains duplicate component references.")
         refs.add(bom_ref)
 
-        purl, ecosystem = _normalize_purl(item.get("purl"))
+        purl, ecosystem, purl_version = _normalize_purl(item.get("purl"))
+        declared_version = item.get("version")
+        if declared_version is not None and not isinstance(declared_version, str):
+            raise SBOMValidationError("SBOM component version must be a string.")
+        if declared_version and purl_version and declared_version != purl_version:
+            raise SBOMValidationError("SBOM component version conflicts with its package URL.")
         parsed_components.append(
             NormalizedComponent(
                 bom_ref=bom_ref,
                 name=name.strip(),
-                version=str(item.get("version") or ""),
+                version=declared_version or purl_version or "",
                 purl=purl,
                 ecosystem=ecosystem,
                 component_type=str(item.get("type") or item.get("primary_package_purpose") or ""),
@@ -476,143 +470,16 @@ def ingest_sbom(
     return document
 
 
-def _cyclonedx_payload(document: SBOMDocument) -> dict[str, Any]:
-    occurrences = list(document.occurrences.select_related("component").all())
-    refs = {occurrence.bom_ref for occurrence in occurrences}
-    root_ref = "ciclosec-root"
-    while root_ref in refs:
-        root_ref = f"{root_ref}-1"
-    dependencies: dict[str, set[str]] = defaultdict(set)
-    for root_component_ref in document.root_component_refs:
-        if root_component_ref in refs:
-            dependencies[root_ref].add(root_component_ref)
-    for edge in document.dependencies.select_related("source", "target"):
-        dependencies[edge.source.bom_ref].add(edge.target.bom_ref)
-
-    components: list[dict[str, Any]] = []
-    for occurrence in occurrences:
-        component_payload: dict[str, Any] = {
-            "type": "library",
-            "bom-ref": occurrence.bom_ref,
-            "name": occurrence.component.name,
-        }
-        if occurrence.version:
-            component_payload["version"] = occurrence.version
-        if occurrence.component.purl:
-            component_payload["purl"] = occurrence.component.purl
-        if occurrence.scope in {"required", "optional", "excluded"}:
-            component_payload["scope"] = occurrence.scope
-        components.append(component_payload)
-
-    graph = [
-        {"ref": ref, "dependsOn": sorted(targets)} for ref, targets in sorted(dependencies.items())
-    ]
-    graph.extend(
-        {"ref": occurrence.bom_ref, "dependsOn": []}
-        for occurrence in occurrences
-        if occurrence.bom_ref not in dependencies
-    )
-    return {
-        "bomFormat": "CycloneDX",
-        "specVersion": "1.7",
-        "serialNumber": f"urn:uuid:{uuid.uuid4()}",
-        "version": 1,
-        "metadata": {
-            "timestamp": timezone.now().isoformat().replace("+00:00", "Z"),
-            "component": {
-                "type": "application",
-                "bom-ref": root_ref,
-                "name": document.scan_run.asset.name,
-            },
-        },
-        "components": components,
-        "dependencies": graph,
-    }
-
-
-def _spdx_payload(document: SBOMDocument) -> dict[str, Any]:
-    occurrences = list(document.occurrences.select_related("component").all())
-    spdx_ids = {
-        occurrence.bom_ref: f"SPDXRef-Component-{index + 1}"
-        for index, occurrence in enumerate(occurrences)
-    }
-    packages: list[Package] = []
-    for occurrence in occurrences:
-        external_references = (
-            [
-                ExternalPackageRef(
-                    ExternalPackageRefCategory.PACKAGE_MANAGER,
-                    "purl",
-                    occurrence.component.purl,
-                )
-            ]
-            if occurrence.component.purl
-            else []
-        )
-        packages.append(
-            Package(
-                spdx_id=spdx_ids[occurrence.bom_ref],
-                name=occurrence.component.name,
-                version=occurrence.version or None,
-                download_location=SpdxNoAssertion(),
-                files_analyzed=False,
-                external_references=external_references,
-            )
-        )
-
-    relationships = [
-        Relationship(
-            "SPDXRef-DOCUMENT",
-            RelationshipType.DESCRIBES,
-            spdx_ids[ref],
-        )
-        for ref in document.root_component_refs
-        if ref in spdx_ids
-    ]
-    relationships.extend(
-        Relationship(
-            spdx_ids[edge.source.bom_ref],
-            RelationshipType.DEPENDS_ON,
-            spdx_ids[edge.target.bom_ref],
-        )
-        for edge in document.dependencies.select_related("source", "target")
-        if edge.source.bom_ref in spdx_ids and edge.target.bom_ref in spdx_ids
-    )
-    created = document.generated_at
-    if timezone.is_naive(created):
-        created = timezone.make_aware(created, timezone=UTC)
-    spdx_document = Document(
-        creation_info=CreationInfo(
-            spdx_version="SPDX-2.3",
-            spdx_id="SPDXRef-DOCUMENT",
-            name=document.scan_run.asset.name,
-            document_namespace=f"https://ciclosec.local/spdx/{uuid.uuid4()}",
-            creators=[Actor(ActorType.TOOL, "CicloSec")],
-            created=created,
-        ),
-        packages=packages,
-        relationships=relationships,
-    )
-    with TemporaryDirectory(prefix="ciclosec-sbom-") as directory:
-        filename = Path(directory) / "document.spdx.json"
-        write_file(spdx_document, str(filename))
-        serialized_payload = json.loads(filename.read_text(encoding="utf-8"))
-    if not isinstance(serialized_payload, dict):
-        raise SBOMValidationError("SPDX serializer did not return a JSON object.")
-    return serialized_payload
-
-
 def export_sbom(document: SBOMDocument, sbom_format: str) -> str:
-    """Serialize a stored SBOM as validated CycloneDX or SPDX JSON."""
-    if sbom_format == document.format:
-        payload = document.payload
-    elif sbom_format == SBOMDocument.Format.CYCLONEDX:
-        payload = _cyclonedx_payload(document)
-    elif sbom_format == SBOMDocument.Format.SPDX:
-        payload = _spdx_payload(document)
-    else:
+    """Serialize a validated SBOM without converting between formats."""
+    if sbom_format not in {SBOMDocument.Format.CYCLONEDX, SBOMDocument.Format.SPDX}:
         raise SBOMValidationError("SBOM format must be CycloneDX or SPDX.")
+    if sbom_format != document.format:
+        raise SBOMValidationError(
+            "Cross-format SBOM export is unsupported because conversion can lose information."
+        )
 
+    payload = document.payload
     serialized = json.dumps(
         payload,
         ensure_ascii=False,

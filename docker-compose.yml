@@ -17,8 +17,11 @@ services:
 
   redis:
     image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always"]
     ports:
       - "127.0.0.1:${CICLOSEC_REDIS_PORT:-6380}:6379"
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -63,6 +66,18 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          from urllib.request import urlopen;
+          urlopen('http://127.0.0.1:8000/accounts/login/', timeout=2).close()
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
 
   worker:
     profiles: ["app"]
@@ -84,6 +99,16 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          celery -A ciclosec.project.celery:app inspect ping --timeout=3 |
+          python -c "import sys; sys.exit(0 if 'pong' in sys.stdin.read() else 1)"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
 
   beat:
     profiles: ["scheduler"]
@@ -107,3 +132,4 @@ services:
 
 volumes:
   postgres_data:
+  redis_data:

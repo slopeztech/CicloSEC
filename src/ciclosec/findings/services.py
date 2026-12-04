@@ -279,9 +279,14 @@ def _resolve_finding_vulnerability(finding: Finding) -> Vulnerability | None:
 
 def _package_scopes(
     records: list[AdvisoryRecord],
-) -> tuple[list[tuple[AdvisoryRecord, str, str, Mapping[str, Any]]], bool]:
+) -> tuple[list[tuple[AdvisoryRecord, str, str, Mapping[str, Any]]], set[int]]:
     scopes: list[tuple[AdvisoryRecord, str, str, Mapping[str, Any]]] = []
-    unknown_scope = False
+    unknown_scope_records: set[int] = set()
+
+    def mark_unknown_scope(record: AdvisoryRecord) -> None:
+        if record.pk is not None:
+            unknown_scope_records.add(record.pk)
+
     for record in records:
         raw_record = record.raw_record
         if not isinstance(raw_record, dict):
@@ -289,15 +294,15 @@ def _package_scopes(
         if record.provider == AdvisoryRecord.Provider.OSV:
             affected_items = raw_record.get("affected")
             if not isinstance(affected_items, list):
-                unknown_scope = True
+                mark_unknown_scope(record)
                 continue
             for affected in affected_items:
                 if not isinstance(affected, dict):
-                    unknown_scope = True
+                    mark_unknown_scope(record)
                     continue
                 package = affected.get("package")
                 if not isinstance(package, dict):
-                    unknown_scope = True
+                    mark_unknown_scope(record)
                     continue
                 ecosystem = package.get("ecosystem")
                 name = package.get("name")
@@ -307,21 +312,21 @@ def _package_scopes(
                     or not isinstance(name, str)
                     or not name
                 ):
-                    unknown_scope = True
+                    mark_unknown_scope(record)
                     continue
                 scopes.append((record, ecosystem, name, affected))
         elif record.provider == AdvisoryRecord.Provider.GITHUB:
             vulnerabilities = raw_record.get("vulnerabilities")
             if not isinstance(vulnerabilities, list):
-                unknown_scope = True
+                mark_unknown_scope(record)
                 continue
             for vulnerability in vulnerabilities:
                 if not isinstance(vulnerability, dict):
-                    unknown_scope = True
+                    mark_unknown_scope(record)
                     continue
                 package = vulnerability.get("package")
                 if not isinstance(package, dict):
-                    unknown_scope = True
+                    mark_unknown_scope(record)
                     continue
                 ecosystem = package.get("ecosystem")
                 name = package.get("name")
@@ -331,10 +336,10 @@ def _package_scopes(
                     or not isinstance(name, str)
                     or not name
                 ):
-                    unknown_scope = True
+                    mark_unknown_scope(record)
                     continue
                 scopes.append((record, ecosystem, name, vulnerability))
-    return scopes, unknown_scope
+    return scopes, unknown_scope_records
 
 
 def _scope_version_result(
@@ -371,7 +376,25 @@ def _evaluate_applicability(
             [],
         )
 
-    scopes, unknown_scope = _package_scopes(records)
+    scopes, unknown_scope_records = _package_scopes(records)
+    unknown_scope = bool(unknown_scope_records)
+    incomplete_scope_evidence = [
+        {
+            "provider": record.provider,
+            "advisory_id": record.external_id,
+            "source_status": source_statuses.get(
+                record.provider,
+                IntelligenceSource.Status.UNKNOWN,
+            ),
+            "package": "",
+            "ecosystem": "",
+            "package_matches": None,
+            "version_result": None,
+            "scope_incomplete": True,
+        }
+        for record in records
+        if record.pk in unknown_scope_records
+    ][:MAX_CORRELATION_EVIDENCE]
     if not scopes:
         status = (
             Finding.AffectedStatus.POTENTIAL
@@ -379,14 +402,18 @@ def _evaluate_applicability(
             else Finding.AffectedStatus.PENDING_VERIFICATION
         )
         confidence = Finding.Confidence.LOW if unknown_scope else Finding.Confidence.UNKNOWN
-        return status, confidence, []
+        return status, confidence, incomplete_scope_evidence
 
     local_ecosystem, local_name, local_version = _finding_package(finding)
     if not local_name or not _canonical_ecosystem(local_ecosystem):
-        return Finding.AffectedStatus.POTENTIAL, Finding.Confidence.LOW, []
+        return (
+            Finding.AffectedStatus.POTENTIAL,
+            Finding.Confidence.LOW,
+            incomplete_scope_evidence,
+        )
 
     matched_results: list[tuple[bool | None, str]] = []
-    evidence: list[dict[str, Any]] = []
+    evidence = list(incomplete_scope_evidence)
     unresolved_identity = unknown_scope
     for record, ecosystem, package_name, scope in scopes:
         identity_matches = _package_identity_matches(
@@ -419,6 +446,7 @@ def _evaluate_applicability(
                     "ecosystem": ecosystem,
                     "package_matches": identity_matches,
                     "version_result": version_result,
+                    "scope_incomplete": record.pk in unknown_scope_records,
                 }
             )
 
@@ -434,6 +462,8 @@ def _evaluate_applicability(
             )
             return Finding.AffectedStatus.CONFIRMED, confidence, evidence
         if any(result is None for result, _ in matched_results):
+            return Finding.AffectedStatus.POTENTIAL, Finding.Confidence.LOW, evidence
+        if unresolved_identity:
             return Finding.AffectedStatus.POTENTIAL, Finding.Confidence.LOW, evidence
         confidence = (
             Finding.Confidence.HIGH

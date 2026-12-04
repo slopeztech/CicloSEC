@@ -11,7 +11,7 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from rest_framework import status
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.mixins import CreateModelMixin, ListModelMixin, RetrieveModelMixin
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -27,11 +27,12 @@ from ciclosec.scans.models import ScanRun
 from ciclosec.scans.services import (
     ActiveScanError,
     RepositoryScannerNetworkNotAuthorized,
+    ScanAssetInvalid,
     ScanQueueFullError,
-    create_scan_for_locked_asset,
     dispatch_scan,
     get_scan_queue_status,
     record_scan_action,
+    reserve_manual_scan_for_locked_asset,
 )
 
 
@@ -81,10 +82,15 @@ class ScanRunViewSet(
         dispatch_failed = False
         with transaction.atomic():
             lock_active_operator(request.user)
-            asset = Asset.objects.select_for_update().get(pk=serializer.validated_data["asset"].pk)
-            serializer.validate_asset(asset)
+            asset = get_object_or_404(
+                Asset.objects.select_for_update(), pk=serializer.validated_data["asset"].pk
+            )
             try:
-                scan_run = create_scan_for_locked_asset(asset)
+                scan_run = reserve_manual_scan_for_locked_asset(
+                    asset, actor_id=request.user.pk, channel=audit_channel
+                )
+            except ScanAssetInvalid as error:
+                raise ValidationError(str(error)) from None
             except ActiveScanError as error:
                 return Response(
                     {
@@ -112,10 +118,6 @@ class ScanRunViewSet(
                 )
 
             serializer.instance = scan_run
-            record_scan_action(
-                scan=scan_run, actor_id=request.user.pk, operation="request", channel=audit_channel
-            )
-
             def dispatch() -> None:
                 nonlocal dispatch_failed
                 send = (

@@ -10,7 +10,8 @@ producción antes de desplegar.
 
 ### 1.1 Requisito del host
 
-- Docker Desktop o Docker Engine con Docker Compose y daemon activo.
+- Docker Desktop o Docker Engine con daemon activo; el modo Docker requiere
+  Docker Compose v2.17 o posterior (`up --wait`).
 - PowerShell 5.1+ en Windows o Bash en Linux/macOS.
 - Acceso a un repositorio autorizado solo si luego vas a probar escaneos reales.
 
@@ -19,6 +20,10 @@ nativo instala `uv`, Python 3.12, las dependencias bloqueadas y los escáneres
 verificados dentro del entorno del proyecto. El modo Docker instala las
 dependencias Python y los escáneres en la imagen. Docker es el único requisito
 manual del host; se necesita para PostgreSQL y Redis en ambos modos.
+
+Si actualizas una instalación anterior sin volumen persistente de Redis,
+detén nuevas solicitudes y vacía o resuelve primero la cola. El instalador
+puede recrear Redis y perder los mensajes que solo existan en ese contenedor.
 
 Desde la raíz del proyecto, ejecuta una opción:
 
@@ -93,8 +98,9 @@ uv run celery -A ciclosec.project.celery:app worker --loglevel INFO
 ```
 
 PostgreSQL y Redis se ejecutan en Docker y sus puertos de host están enlazados
-a loopback (`5433` y `6380` por defecto). El volumen `postgres_data` persiste
-al detener los servicios; no uses `docker compose down --volumes` para resolver
+a loopback (`5433` y `6380` por defecto). Los volúmenes `postgres_data` y
+`redis_data` persisten al detener los servicios; no uses
+`docker compose down --volumes` para resolver
 problemas de conexión. En instalaciones nuevas la URL nativa de PostgreSQL usa
 `127.0.0.1`, como el puerto publicado por Compose. Si una instalación existente
 usa `localhost` y tarda en conectar, cambia solo el host de
@@ -104,11 +110,20 @@ de la URL y no compartas sus credenciales. El instalador no modifica `.env`.
 ### 1.3 Ejecutar el modo Docker
 
 El modo Docker construye una imagen local con Python, las dependencias del
-proyecto y ambos escáneres; aplica migraciones y arranca web y worker:
+proyecto y ambos escáneres; valida la configuración Compose, aplica migraciones
+y arranca web y worker:
 
 ```powershell
 docker compose --profile app ps
 ```
+
+Web y worker publican su estado de salud en Compose: la web comprueba la página
+de inicio de sesión y el worker responde al ping de Celery. El bootstrap usa
+`docker compose up --wait` para esperar a que web, worker, PostgreSQL y Redis
+estén saludables; después ejecuta `ciclosec_doctor`, que además verifica el
+login, las migraciones, Redis, worker y escáneres. Así, un proceso iniciado no
+se confunde con un servicio listo. El ping demuestra que el worker responde,
+no que una tarea concreta vaya a completarse.
 
 Docker Compose pasa las credenciales de proveedor del `.env` solo al worker;
 la web, las migraciones y Beat reciben únicamente la configuración que
@@ -399,7 +414,15 @@ varias instancias de Beat sobre la misma configuración.
 En el dashboard (`http://127.0.0.1:8000/`), usa **Solicitar escaneo** para el
 activo registrado. También puedes enviar `POST /api/scans/` con
 `{"asset": <id>}`. La API valida que el activo esté habilitado y tenga su
-fuente configurada antes de encolar el trabajo.
+fuente configurada antes de encolar el trabajo. Solo se usa esa fuente
+registrada; las rutas, URLs, comandos o imágenes adicionales en el cuerpo no
+se utilizan como objetivo. Solicitar desde el botón o el POST es la acción explícita y no
+requiere un campo adicional de confirmación. Las sesiones requieren CSRF.
+Si el activo desaparece después de validarse, la solicitud devuelve `404`
+sin crear ni enviar un escaneo.
+También se puede solicitar desde MCP local cuando se habilita expresamente;
+consulta [MCP](MCP.md#optional-scan-requests) para permisos, confirmación y
+estados de entrega.
 
 Si deshabilitas el activo antes de que empiece un trabajo en cola, el worker
 lo registra como fallido sin acceder a su fuente. Si el trabajo ya se ha
@@ -481,13 +504,40 @@ no confirman la salud del broker ni del worker y pueden cambiar. Los límites
 mostrados proceden de la configuración de la instancia web; todas las
 instancias deben compartir la misma configuración.
 
+En Compose, Redis usa AOF con sincronización en cada escritura y el volumen
+`redis_data`; esto conserva los mensajes ante una recreación normal del
+contenedor si el volumen se conserva. No garantiza la supervivencia de un
+fallo de disco, un volumen borrado o una escritura fallida. Antes de actualizar
+una instalación que no tenía este volumen, detén nuevas solicitudes y vacía
+o resuelve la cola: recrear el Redis antiguo puede perder sus mensajes.
+`docker compose down --volumes` también elimina `redis_data`.
+
 Si Redis se interrumpe o reinicia, revisa **todos** los escaneos en cola,
 incluso los que no tengan aviso: una aceptación anterior no demuestra que
-el mensaje siga existiendo. La configuración Compose actual no garantiza
-persistencia de los mensajes. Tras comprobar el estado de workers y broker,
+el mensaje siga existiendo. Tras comprobar el estado de workers y broker,
 un usuario puede cancelar un trabajo que siga en cola y solicitar otro
 explícitamente; cancelar no elimina mensajes antiguos, que los workers
 actualizados deben descartar. No repetir a ciegas trabajos iniciados.
+
+Para verificar la recuperación con servicios Docker desechables y sin ejecutar
+escáneres reales, con las imágenes `postgres:16-alpine` y `redis:7-alpine` ya
+disponibles localmente, desde PowerShell:
+
+```powershell
+$env:CICLOSEC_TEST_WORKER_RESTART = "1"
+$env:PYTHON_DOTENV_DISABLED = "1"
+$env:CICLOSEC_CONFIG_PATH = "config\ciclosec.yaml.example"
+$env:CICLOSEC_DJANGO_SECRET_KEY = "isolated-test-only"
+$env:CICLOSEC_DATABASE_URL = "sqlite:///:memory:"
+$env:CICLOSEC_REDIS_URL = "redis://127.0.0.1:1/0"
+uv run --no-sync pytest tests\integration\test_scan_worker_restart.py -q
+```
+
+La prueba crea recursos etiquetados propios, no descarga imágenes y simula la
+fuente de escaneo. Comprueba también la pérdida sin persistencia y el
+procesamiento de un mensaje conservado tras recrear Redis con la configuración
+de Compose. Docker Desktop puede requerir una red puente dedicada con puertos
+en loopback cuando una red interna no publica los puertos.
 
 Historial y el detalle distinguen la hora de solicitud de la hora de inicio;
 un guion indica que no se registró inicio. El estado en curso y su antigüedad
@@ -717,7 +767,7 @@ equivalen a demostrar seguridad absoluta. Ninguna máquina ni característica
 del sistema se ha instalado o configurado para este diseño.
 
 La navegación incluye **Activos**, **Hallazgos**, **SBOM**, **Historial**,
-**Inteligencia** y **API y MCP**. Desde el detalle de un activo o escaneo
+**Informes**, **Inteligencia** y **API y MCP**. Desde el detalle de un activo o escaneo
 puedes abrir el inventario o filtrar sus hallazgos. Un SBOM vacío no demuestra
 que no existan dependencias. La página de inteligencia muestra la frescura y
 los resultados registrados; no inicia sincronizaciones automáticamente.
@@ -740,6 +790,11 @@ Los hallazgos y sus conteos incluyen ejecuciones históricas. El dashboard
 muestra la comparación de su fuente con la actual; la API y MCP la exponen
 como `asset_source_status` (`matched`, `changed` o `unknown`). Una referencia
 coincidente no prueba que el hallazgo siga vigente ni que se haya corregido.
+
+Desde **Informes** o los detalles del activo o escaneo se puede generar y
+descargar un informe sin ejecutar otro escaneo. Consulta los formatos, filtros,
+límites y datos omitidos en [API](API.md#informes-de-escaneos); para habilitar
+el acceso MCP y su auditoría, consulta [MCP](MCP.md#optional-report-generation).
 
 Comprueba el resultado en:
 
@@ -853,18 +908,41 @@ Un fallo al generar el SBOM requerido marca el escaneo como fallido. Un
 escaneo completo con cero hallazgos no significa que el activo esté protegido
 si la cobertura o la inteligencia están incompletas o atrasadas.
 
+La importación valida CycloneDX JSON 1.2–1.7 y SPDX JSON 2.2/2.3, dentro de
+los límites de 10 MiB y 100 000 componentes. Se conserva el documento original
+con checksum y se normalizan identidades, versiones, alcance disponible y
+relaciones. Si el campo de versión está ausente, se usa la versión del PURL;
+si ambos declaran versiones distintas, se rechaza el documento. Si ninguno
+aporta versión, se presenta como desconocida, igual que las relaciones que no
+se pueden derivar del grafo. El campo
+`scope` no equivale por sí solo a dependencia de desarrollo; los escáneres
+pueden no identificar ese alcance.
+No se ofrece descarga completa por UI/API/MCP. La serialización interna solo
+permite el formato importado: la conversión CycloneDX↔SPDX se rechaza porque
+el modelo normalizado no conserva todos los metadatos ni semánticas de origen.
+Los componentes normalizados disponibles por API/MCP no sustituyen al SBOM
+completo. La cobertura de ecosistemas debe leerse como identidades de paquetes
+reconocidas, no como prueba de que todos los manifiestos o versiones de un
+ecosistema se inventarían.
+
 ### 1.8 Sincronización de inteligencia
 
 Beat ejecuta las tareas con sus cadencias configuradas. Para comprobar los
 proveedores, consulta el panel o la respuesta de `GET /api/dashboard/`.
 Un operador o superadministrador activo puede solicitar la actualización
-de todos desde **Inteligencia**, confirmando que se contactarán fuentes
-externas. La API ofrece `POST /api/intelligence/sync/` con
-`{"confirm": true}` y `GET /api/intelligence/sync/` para consultar la última
-solicitud manual por proveedor. La respuesta `202` indica envío, `409` una
+de una fuente o de todas desde **Inteligencia**, confirmando que se contactarán
+fuentes externas. La API ofrece `POST /api/intelligence/sync/` con
+`{"confirm": true}` y, opcionalmente, un `provider` (`nvd`, `osv`,
+`github_advisories`, `cisa_kev` o `epss`); si se omite, consulta todas.
+`GET /api/intelligence/sync/` permite consultar la última solicitud manual por
+proveedor. La respuesta `202` indica envío, `409` una
 solicitud ya activa y `503` un estado no verificable o una entrega incierta;
 comprueba los resultados individuales antes de repetir. La solicitud no
 garantiza que las fuentes se actualicen ni que su cobertura sea completa.
+El panel, `GET /api/dashboard/` y `get_intelligence_freshness` exponen el
+fundamento, ventana temporal y estado de cobertura de cada fuente; esos datos
+describen el alcance del cursor, no cobertura histórica global. EPSS identifica
+explícitamente que su cobertura local de aliases no verifica el catálogo externo.
 También puede habilitarse expresamente la acción en MCP; consulta [MCP.md](MCP.md).
 La autorización se comprueba de nuevo antes de reservar los trabajos. Una
 revocación posterior no cancela reservas ya confirmadas ni su publicación;
@@ -1028,6 +1106,93 @@ uv run ruff check .
 uv run ruff format --check .
 uv run mypy src/ciclosec
 uv run mkdocs build --strict
+```
+
+#### Recorrido de aceptación local aislado
+
+La prueba optativa `tests\integration\test_local_browser_journey.py` registra
+una imagen sintética, solicita un escaneo real desde el navegador y comprueba
+el SBOM, permisos y siete formatos por dashboard, API y MCP. Acepta tanto un
+resultado completo como uno parcial explícito: **no demuestra cobertura de
+vulnerabilidades**. Las pruebas de cola y recuperación se ejecutan por
+separado con `test_scan_worker_restart.py`.
+
+Usa exclusivamente un proyecto Compose desechable y cuentas sintéticas, con
+Docker local, Node, Playwright para Node y Chromium ya disponibles. La
+construcción de la aplicación puede descargar dependencias y escáneres
+oficiales; requiere autorización de red. El escaneo usa una red interna y no
+debe consultar proveedores. El socket Docker concede acceso privilegiado al
+daemon: ejecuta esta prueba solo en un entorno local confiable. No uses
+credenciales ni activos reales. La prueba crea datos y no los elimina; cada
+ejecución necesita una base aislada nueva.
+
+Ejemplo PowerShell desde la raíz, eligiendo un puerto loopback libre:
+
+```powershell
+docker info | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Docker no está disponible" }
+$fixture = (Resolve-Path "tests\fixtures\local_acceptance").Path
+$id = [guid]::NewGuid().ToString("N")
+$project = "ciclosec-l4-$id"
+$env:CICLOSEC_TEST_APP_IMAGE = "ciclosec:l4-$id"
+$env:CICLOSEC_TEST_CONFIG_PATH = "$fixture\config.yaml"
+$env:CICLOSEC_TEST_WEB_PORT = "38493"
+$env:POSTGRES_DB = "ciclosec_acceptance"
+$env:POSTGRES_USER = "ciclosec_acceptance"
+$env:POSTGRES_PASSWORD = "synthetic_acceptance_test_only"
+$env:CICLOSEC_DJANGO_SECRET_KEY = "synthetic_acceptance_key_test_only"
+$composeArgs = @(
+  "compose", "--project-name", $project, "--env-file", "$fixture\docker.env.example",
+  "-f", "docker-compose.yml", "-f", "$fixture\compose.override.yaml", "--profile", "app"
+)
+$image = "ciclosec-l4-fixture:901da1fd"
+docker image inspect $image 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "La etiqueta de prueba ya existe; no sobrescribir" }
+docker build --network none --tag $image $fixture
+if ($LASTEXITCODE -ne 0) { throw "No se pudo construir la imagen sintética" }
+docker @composeArgs up -d --build --wait --wait-timeout 180
+if ($LASTEXITCODE -ne 0) { throw "No se pudo iniciar el proyecto aislado" }
+docker @composeArgs exec -T web python manage.py shell -c "from django.contrib.auth import get_user_model; U=get_user_model(); U.objects.create_superuser(username='l4-admin', password='synthetic-l4-test-only'); U.objects.create_user(username='l4-reader', password='synthetic-l4-test-only')"
+if ($LASTEXITCODE -ne 0) { throw "No se pudieron crear las cuentas sintéticas" }
+
+$env:PYTHON_DOTENV_DISABLED = "1"
+$env:CICLOSEC_CONFIG_PATH = (Resolve-Path "config\ciclosec.yaml.example").Path
+$env:CICLOSEC_DATABASE_URL = "sqlite:///:memory:"
+$env:CICLOSEC_REDIS_URL = "redis://127.0.0.1:1/0"
+$env:CICLOSEC_TEST_LOCAL_JOURNEY = "1"
+$env:CICLOSEC_TEST_LOCAL_URL = "http://127.0.0.1:$($env:CICLOSEC_TEST_WEB_PORT)"
+$env:CICLOSEC_TEST_LOCAL_IMAGE = $image
+$env:CICLOSEC_TEST_LOCAL_IMAGE_ID = docker image inspect $image --format '{{.Id}}'
+if ($LASTEXITCODE -ne 0) { throw "No se pudo inspeccionar la imagen sintética" }
+$env:CICLOSEC_TEST_LOCAL_ADMIN = "l4-admin"
+$env:CICLOSEC_TEST_LOCAL_ADMIN_PASSWORD = "synthetic-l4-test-only"
+$env:CICLOSEC_TEST_LOCAL_READER = "l4-reader"
+$env:CICLOSEC_TEST_LOCAL_READER_PASSWORD = "synthetic-l4-test-only"
+$env:CICLOSEC_TEST_LOCAL_WEB_CONTAINER = "$project-web-1"
+uv run --no-sync pytest tests\integration\test_local_browser_journey.py -q
+```
+
+Node debe poder resolver el módulo `playwright`; si se instaló fuera del
+proyecto, configura `NODE_PATH` para esa instalación. Opcionalmente,
+`CICLOSEC_TEST_CHROMIUM_PATH` selecciona un Chromium existente. La prueba
+verifica antes de escanear que la URL es loopback, el daemon Docker es local,
+el contenedor web pertenece al proyecto de prueba, el worker usa únicamente
+redes internas y tanto el host como el worker ven el ID exacto de la imagen.
+Estas comprobaciones no sustituyen el aislamiento ni la autorización del
+entorno. El override requiere una versión de Compose compatible con `!reset`
+y `!override`.
+
+Al terminar, comprueba los trabajos activos y reservados y la cola con los
+comandos siguientes. Solo si están vacíos y el proyecto y las etiquetas son
+los creados por esta prueba, elimina sus recursos; `down --volumes` borra
+todos los datos de ese proyecto:
+
+```powershell
+docker @composeArgs exec -T worker celery -A ciclosec.project.celery:app inspect active
+docker @composeArgs exec -T worker celery -A ciclosec.project.celery:app inspect reserved
+docker @composeArgs exec -T redis redis-cli LLEN celery
+docker @composeArgs down --volumes
+docker image rm $env:CICLOSEC_TEST_APP_IMAGE $image
 ```
 
 Problemas habituales:

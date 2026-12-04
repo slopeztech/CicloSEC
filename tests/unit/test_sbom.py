@@ -64,6 +64,182 @@ def test_invalid_purl_is_rejected() -> None:
         parse_sbom(SBOMDocument.Format.CYCLONEDX, payload)
 
 
+@pytest.mark.parametrize(
+    ("purl", "ecosystem"),
+    [
+        ("pkg:npm/%40scope/example@1.2.3", "npm"),
+        ("pkg:pypi/example@1.2.3", "pypi"),
+        ("pkg:maven/org.example/example@1.2.3", "maven"),
+        ("pkg:nuget/Example@1.2.3", "nuget"),
+        ("pkg:golang/github.com/example/example@1.2.3", "golang"),
+        ("pkg:composer/example/example@1.2.3", "composer"),
+        ("pkg:gem/example@1.2.3", "gem"),
+        ("pkg:cargo/example@1.2.3", "cargo"),
+        ("pkg:deb/debian/example@1.2.3?arch=amd64&distro=debian-12", "deb"),
+    ],
+)
+def test_cyclonedx_normalizes_supported_package_ecosystem_urls(
+    purl: str,
+    ecosystem: str,
+) -> None:
+    payload = json.loads((FIXTURES / "cyclonedx-1.7.json").read_text(encoding="utf-8"))
+    payload["components"] = [
+        {
+            "type": "library",
+            "bom-ref": "package",
+            "name": "example",
+            "version": "1.2.3",
+            "purl": purl,
+        }
+    ]
+    payload["dependencies"] = [
+        {"ref": "root-app", "dependsOn": ["package"]},
+        {"ref": "package", "dependsOn": []},
+    ]
+
+    parsed = parse_sbom(SBOMDocument.Format.CYCLONEDX, payload)
+
+    assert len(parsed.components) == 1
+    assert parsed.components[0].ecosystem == ecosystem
+    assert parsed.components[0].relationship == "direct"
+    assert parsed.components[0].version == "1.2.3"
+
+
+@pytest.mark.parametrize(
+    "purl",
+    [
+        "pkg:npm/example@1.2.3",
+        "pkg:pypi/example@1.2.3",
+        "pkg:maven/org.example/example@1.2.3",
+        "pkg:nuget/Example@1.2.3",
+        "pkg:golang/github.com/example/example@1.2.3",
+        "pkg:composer/example/example@1.2.3",
+        "pkg:gem/example@1.2.3",
+        "pkg:cargo/example@1.2.3",
+        "pkg:deb/debian/example@1.2.3?arch=amd64&distro=debian-12",
+    ],
+)
+def test_purl_version_is_used_when_component_version_is_absent(purl: str) -> None:
+    payload = json.loads((FIXTURES / "cyclonedx-1.7.json").read_text(encoding="utf-8"))
+    payload["components"] = [
+        {"type": "library", "bom-ref": "package", "name": "example", "purl": purl}
+    ]
+    payload["dependencies"] = [
+        {"ref": "root-app", "dependsOn": ["package"]},
+        {"ref": "package", "dependsOn": []},
+    ]
+
+    parsed = parse_sbom(SBOMDocument.Format.CYCLONEDX, payload)
+
+    assert parsed.components[0].version == "1.2.3"
+
+
+def test_conflicting_component_and_purl_versions_are_rejected() -> None:
+    payload = json.loads((FIXTURES / "cyclonedx-1.7.json").read_text(encoding="utf-8"))
+    payload["components"][0]["version"] = "9.9.9"
+
+    with pytest.raises(SBOMValidationError, match="conflicts"):
+        parse_sbom(SBOMDocument.Format.CYCLONEDX, payload)
+
+
+def test_cyclonedx_preserves_unknown_version_scope_and_relationship() -> None:
+    payload = json.loads((FIXTURES / "cyclonedx-1.7.json").read_text(encoding="utf-8"))
+    payload["components"] = [
+        {
+            "type": "library",
+            "bom-ref": "runtime",
+            "name": "runtime",
+            "purl": "pkg:pypi/runtime",
+            "scope": "required",
+        },
+        {
+            "type": "library",
+            "bom-ref": "nested",
+            "name": "nested",
+            "purl": "pkg:npm/nested",
+            "scope": "optional",
+        },
+        {
+            "type": "library",
+            "bom-ref": "unlinked",
+            "name": "unlinked",
+            "purl": "pkg:maven/org.example/unlinked",
+            "scope": "excluded",
+        },
+    ]
+    payload["dependencies"] = [
+        {"ref": "root-app", "dependsOn": ["runtime"]},
+        {"ref": "runtime", "dependsOn": ["nested"]},
+        {"ref": "nested", "dependsOn": []},
+        {"ref": "unlinked", "dependsOn": []},
+    ]
+
+    parsed = parse_sbom(SBOMDocument.Format.CYCLONEDX, payload)
+    components = {component.bom_ref: component for component in parsed.components}
+
+    assert components["runtime"].version == ""
+    assert components["runtime"].relationship == "direct"
+    assert components["runtime"].scope == "required"
+    assert components["nested"].version == ""
+    assert components["nested"].relationship == "transitive"
+    assert components["nested"].scope == "optional"
+    assert components["unlinked"].relationship == "unknown"
+    assert components["unlinked"].scope == "excluded"
+
+
+def test_spdx_22_and_23_json_are_accepted() -> None:
+    payload = json.loads((FIXTURES / "spdx-2.3.json").read_text(encoding="utf-8"))
+
+    for version in ("SPDX-2.2", "SPDX-2.3"):
+        versioned_payload = {**payload, "spdxVersion": version}
+        if version == "SPDX-2.2":
+            versioned_payload["packages"] = [
+                {
+                    **package,
+                    "licenseConcluded": "NOASSERTION",
+                    "licenseDeclared": "NOASSERTION",
+                    "copyrightText": "NOASSERTION",
+                }
+                for package in payload["packages"]
+            ]
+        parsed = parse_sbom(SBOMDocument.Format.SPDX, versioned_payload)
+        assert parsed.format_version == version
+        assert len(parsed.components) == 2
+
+
+@pytest.mark.parametrize("version", ["1.2", "1.3", "1.4", "1.5", "1.6", "1.7"])
+def test_supported_cyclonedx_json_versions_are_validated(version: str) -> None:
+    payload = {"bomFormat": "CycloneDX", "specVersion": version, "version": 1}
+
+    parsed = parse_sbom(SBOMDocument.Format.CYCLONEDX, payload)
+
+    assert parsed.format_version == version
+    assert parsed.components == ()
+
+
+@pytest.mark.parametrize("version", ["1.0", "1.1"])
+def test_unavailable_cyclonedx_json_schemas_are_rejected(version: str) -> None:
+    payload = {"bomFormat": "CycloneDX", "specVersion": version, "version": 1}
+
+    with pytest.raises(SBOMValidationError, match="version is not supported"):
+        parse_sbom(SBOMDocument.Format.CYCLONEDX, payload)
+
+
+def test_component_limit_is_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = json.loads((FIXTURES / "cyclonedx-1.7.json").read_text(encoding="utf-8"))
+    monkeypatch.setattr("ciclosec.inventory.sbom.MAX_SBOM_COMPONENTS", 1)
+
+    with pytest.raises(SBOMValidationError, match="component count"):
+        parse_sbom(SBOMDocument.Format.CYCLONEDX, payload)
+
+
+def test_sbom_size_limit_is_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ciclosec.inventory.sbom.MAX_SBOM_SIZE_BYTES", 10)
+
+    with pytest.raises(SBOMValidationError, match="maximum permitted size"):
+        parse_sbom(SBOMDocument.Format.CYCLONEDX, b'{"large":"payload"}')
+
+
 def test_duplicate_json_keys_are_rejected() -> None:
     payload = '{"bomFormat":"CycloneDX","bomFormat":"SPDX"}'
 

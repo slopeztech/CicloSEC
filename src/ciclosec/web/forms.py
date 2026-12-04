@@ -41,6 +41,7 @@ SETTINGS_OPTIONS = {
     "intelligence.stale_after": ("Límite de antigüedad de inteligencia", "duration"),
     "notifications.enabled": ("Habilitar notificaciones configuradas", "bool"),
     "mcp.enabled": ("Habilitar servidor MCP al arrancar", "bool"),
+    "mcp.allow_report_generation": ("Autorizar informes desde MCP", "bool"),
     "mcp.allow_intelligence_sync": ("Autorizar sincronización de inteligencia desde MCP", "bool"),
     "mcp.allow_finding_decisions": ("Autorizar decisiones de hallazgos desde MCP", "bool"),
 }
@@ -89,6 +90,9 @@ SETTINGS_HELP = {
     ),
     "mcp.allow_intelligence_sync": (
         "MCP lo comprueba al autenticar y al reservar; no cancela trabajos aceptados."
+    ),
+    "mcp.allow_report_generation": (
+        "MCP lo comprueba al autenticar y al registrar cada informe."
     ),
     "mcp.allow_finding_decisions": "MCP lo comprueba al autenticar y al guardar una decisión.",
 }

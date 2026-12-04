@@ -1,5 +1,6 @@
 """Durable scan execution history."""
 
+from django.conf import settings
 from django.db import models
 from django.db.models import F, Q
 
@@ -115,3 +116,16 @@ class ScanSchedule(models.Model):
     )
     paused_reason = models.CharField(max_length=32, blank=True)
     source_snapshot = models.JSONField(default=dict)
+
+
+class ReportAuditEntry(models.Model):
+    """Audit metadata for a report released through MCP, never report content."""
+
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    asset_id_value = models.PositiveBigIntegerField()
+    scan_id_value = models.PositiveBigIntegerField(null=True)
+    start = models.DateTimeField(null=True)
+    end = models.DateTimeField(null=True)
+    affected_status = models.CharField(max_length=24, blank=True)
+    format = models.CharField(max_length=16)
+    created_at = models.DateTimeField(auto_now_add=True)

@@ -14,7 +14,7 @@
     </section>
     <section class="panel">
       <h2>Servidor MCP</h2>
-      <p class="detail-copy">Servidor local por stdio, de consulta por defecto; no ejecuta escaneos ni abre un puerto de red. La actualización de inteligencia requiere habilitación y autenticación de administrador.</p>
+      <p class="detail-copy">Servidor local por stdio, de consulta por defecto y sin puerto de red. Las solicitudes de escaneo y la generación de informes requieren habilitación y credenciales de administrador; el servidor no ejecuta escáneres directamente.</p>
       <p class="status {% if mcp_enabled %}status--current{% else %}status--disabled{% endif %}">{% if mcp_enabled %}Habilitado en la configuración{% else %}Deshabilitado en la configuración{% endif %}</p>
       <p class="field-help">Habilítalo en la configuración local y arráncalo desde el directorio del proyecto:</p>
       <pre class="code-block"><code>uv run ciclosec-mcp</code></pre>
