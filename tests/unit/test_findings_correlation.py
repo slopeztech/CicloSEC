@@ -99,6 +99,26 @@ def create_osv_record(
     )
 
 
+@pytest.mark.parametrize("advisory_version", ["2.2.0", "9.0.0"])
+def test_scanner_version_without_sbom_occurrence_is_not_confirmed(
+    correlation_case: tuple[Finding, Vulnerability], advisory_version: str
+) -> None:
+    finding, vulnerability = correlation_case
+    finding.component_occurrence = None
+    finding.evidence = {"aliases": ["CVE-2026-0001"], "ecosystem": "PyPI"}
+    finding.save(update_fields=["component_occurrence", "evidence"])
+    create_osv_record(
+        vulnerability,
+        [{"package": {"ecosystem": "PyPI", "name": "Flask"}, "versions": [advisory_version]}],
+    )
+
+    reevaluate_findings(scan_run_id=finding.scan_run_id)
+
+    finding.refresh_from_db()
+    assert finding.affected_status == Finding.AffectedStatus.POTENTIAL
+    assert finding.confidence == Finding.Confidence.LOW
+
+
 @pytest.mark.parametrize(
     ("purl", "advisory_ecosystem", "package_name"),
     [

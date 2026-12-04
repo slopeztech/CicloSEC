@@ -10,11 +10,18 @@ from celery.exceptions import Reject, Retry
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, connection, connections
 from kombu.exceptions import OperationalError
+from psycopg.errors import DeadlockDetected
 
 from ciclosec.intelligence import coordination, tasks
 from ciclosec.intelligence.coordination import coordinated_provider
+from ciclosec.intelligence.manual_sync import track_manual_sync
 from ciclosec.intelligence.manual_sync_service import get_manual_sync_status
-from ciclosec.intelligence.models import IntelligenceSource, ManualSyncRequest, ProviderTaskAttempt
+from ciclosec.intelligence.models import (
+    IntelligenceSource,
+    ManualSyncRequest,
+    ProviderTaskAttempt,
+    Vulnerability,
+)
 from ciclosec.intelligence.providers import ProviderSyncError, SyncOutcome
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -131,6 +138,99 @@ def test_other_providers_can_run_in_parallel():
         release.set()
         thread.join(10)
     assert not errors
+
+
+def test_deadlocked_provider_retries_after_rollback_without_losing_manual_status():
+    ready = [Event(), Event()]
+    errors = []
+    completed = []
+    task_ids = [str(uuid4()), str(uuid4())]
+    for provider, task_id in zip(("nvd", "cisa_kev"), task_ids, strict=True):
+        ManualSyncRequest.objects.create(provider=provider, task_id=task_id, status="queued")
+
+    def retry(**kwargs):
+        assert not connection.in_atomic_block
+        assert str(kwargs["exc"]) == "Provider synchronization deadlocked; retrying."
+        raise Retry()
+
+    def make_provider(provider, index):
+        @coordinated_provider(provider)
+        @track_manual_sync
+        def run(task):
+            Vulnerability.objects.create(canonical_id=f"CVE-2026-{index + 1:04d}")
+            ready[index].set()
+            assert ready[1 - index].wait(10)
+            Vulnerability.objects.create(canonical_id=f"CVE-2026-{2 - index:04d}")
+            return {"status": "succeeded"}
+
+        return run
+
+    def worker(provider, index):
+        task = _request(task_ids[index])
+        task.max_retries = 5
+        task.retry = retry
+        try:
+            completed.append(make_provider(provider, index)(task))
+        except Exception as error:
+            errors.append(error)
+        finally:
+            connections.close_all()
+
+    threads = [
+        Thread(target=worker, args=("nvd", 0)),
+        Thread(target=worker, args=("cisa_kev", 1)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+    assert all(not thread.is_alive() for thread in threads)
+    assert len(errors) == 1 and isinstance(errors[0], Retry)
+    assert completed == [{"status": "succeeded"}]
+    assert set(ManualSyncRequest.objects.values_list("status", flat=True)) == {
+        "retrying",
+        "succeeded",
+    }
+    assert Vulnerability.objects.count() == 2
+    assert ProviderTaskAttempt.objects.count() == 1
+    retried = ManualSyncRequest.objects.get(status="retrying")
+    task = _request(str(retried.task_id), retries=1)
+    task.max_retries = 5
+
+    @coordinated_provider(retried.provider)
+    @track_manual_sync
+    def finish_retry(task):
+        return {"status": "succeeded"}
+
+    assert finish_retry(task) == {"status": "succeeded"}
+    retried.refresh_from_db()
+    assert retried.status == "succeeded" and retried.attempt == 1
+
+
+@pytest.mark.parametrize("exhausted", [True, False])
+def test_deadlock_retry_exhaustion_and_delivery_failure_are_visible(exhausted):
+    task_id = str(uuid4())
+    ManualSyncRequest.objects.create(
+        provider="nvd", task_id=task_id, status="queued", attempt=5 if exhausted else 0
+    )
+    task = _request(task_id, retries=5 if exhausted else 0)
+    task.max_retries = 5
+
+    def fail_retry(**kwargs):
+        raise Reject()
+
+    task.retry = fail_retry
+
+    @coordinated_provider("nvd")
+    @track_manual_sync
+    def run(task):
+        raise DatabaseError("private database detail") from DeadlockDetected("private deadlock")
+
+    with pytest.raises(ProviderSyncError if exhausted else Reject) as caught:
+        run(task)
+    request = ManualSyncRequest.objects.get(task_id=task_id)
+    assert request.status == ("failed" if exhausted else "uncertain")
+    assert "private" not in "".join(traceback.format_exception(caught.value))
 
 
 def test_rollback_allows_redelivery_without_partial_database_writes():

@@ -268,7 +268,7 @@ def list_scan_history(
     limit: PageLimit = 50,
     offset: PageOffset = 0,
 ) -> ScanRunPage:
-    """List scan status and timing without returning raw output, errors, or metadata."""
+    """List scan status, timing, and fixed diagnostics without raw output or errors."""
     return ScanRunPage.model_validate(
         scan_services.list_scan_history(
             asset_id=asset_id,

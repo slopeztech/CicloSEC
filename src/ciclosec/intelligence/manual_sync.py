@@ -116,9 +116,10 @@ def track_manual_sync(func: Any) -> Any:
         except Retry:
             raise
         except Exception:
-            requests.filter(status=ManualSyncRequest.Status.RUNNING, attempt=attempt).update(
-                status=ManualSyncRequest.Status.FAILED, updated_at=timezone.now()
-            )
+            if not connection.needs_rollback:
+                requests.filter(status=ManualSyncRequest.Status.RUNNING, attempt=attempt).update(
+                    status=ManualSyncRequest.Status.FAILED, updated_at=timezone.now()
+                )
             raise
         outcome = result.get("status")
         if outcome not in {

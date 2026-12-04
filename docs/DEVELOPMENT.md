@@ -408,6 +408,12 @@ the unauthenticated rate limit. Its initial and incremental windows cover
 recently modified records only; they do not represent a full historical NVD
 import. Configure its schedule with `intelligence.providers.nvd`.
 
+Different providers can run concurrently and may contend on shared advisory
+identities. PostgreSQL deadlocks roll back the whole provider attempt and are
+retried with bounded backoff; repeated deadlocks eventually fail. Manual
+request status reflects the retry or failure. Long imports can still contend
+and retrying does not guarantee completion.
+
 The EPSS provider downloads the public feed without transmitting the locally
 known CVE identifiers, then matches scores for those identifiers locally. It
 processes at most 100 batches of 50 identifiers per run and resumes the
@@ -421,6 +427,9 @@ contribute CVSS signals but are not treated as package matches. Exact OSV
 versions and simple numeric dotted version ranges are evaluated; unsupported
 ecosystems, version syntax, or missing versions remain potential or pending
 verification rather than being marked affected.
+Without a linked SBOM occurrence, scanner-reported package versions are not
+treated as verified versions for applicability. Repository scans with an
+empty SBOM and dependency findings are partial with an explicit diagnostic.
 
 Risk priorities use policy `risk-v1`: CVSS contributes up to 40 points,
 EPSS up to 20, CISA KEV adds 25, internet exposure adds 10, and production

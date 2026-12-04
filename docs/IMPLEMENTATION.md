@@ -904,6 +904,11 @@ CycloneDX; no interpretes un alcance desconocido como dependencia de
 producción. Esto no modifica las opciones del escaneo de vulnerabilidades de
 Trivy. Los manifiestos sin versiones resueltas pueden seguir sin generar un
 inventario completo.
+Si el SBOM no contiene componentes pero hay hallazgos de dependencias, el
+escaneo queda parcial y muestra un diagnóstico; conserva los hallazgos y el
+SBOM. Una versión informada por un escáner sin una ocurrencia del SBOM no
+confirma qué versión está presente: la aplicabilidad permanece potencial o
+pendiente hasta disponer de evidencia suficiente.
 Un fallo al generar el SBOM requerido marca el escaneo como fallido. Un
 escaneo completo con cero hallazgos no significa que el activo esté protegido
 si la cobertura o la inteligencia están incompletas o atrasadas.

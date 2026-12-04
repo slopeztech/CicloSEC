@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-import random
 from collections.abc import Callable
 from typing import Any
 
 from celery import shared_task
 
 from ciclosec.findings.tasks import reevaluate_findings_task
-from ciclosec.intelligence.coordination import coordinated_provider, publish_after_commit
+from ciclosec.intelligence.coordination import (
+    _task_retry_delay,
+    coordinated_provider,
+    publish_after_commit,
+)
 from ciclosec.intelligence.manual_sync import retry_manual_sync, track_manual_sync
 from ciclosec.intelligence.providers import (
     ProviderSyncError,
@@ -20,12 +23,6 @@ from ciclosec.intelligence.providers import (
     sync_nvd,
     sync_osv,
 )
-
-
-def _task_retry_delay(retries: int) -> int:
-    base = min(300, 2**retries)
-    jitter = int(random.randint(0, max(1, base // 2)))
-    return int(base + jitter)
 
 
 def _run_provider(task: Any, sync: Callable[[], SyncOutcome]) -> SyncOutcome:

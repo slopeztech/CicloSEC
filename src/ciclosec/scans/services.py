@@ -139,6 +139,10 @@ _DIAGNOSTIC_MESSAGES: dict[str, str] = {
     ),
     ScanRun.Diagnostic.REPOSITORY_SBOM_FAILED: "No se pudo generar el SBOM del repositorio.",
     ScanRun.Diagnostic.SBOM_INVALID: "El SBOM generado no superó la validación.",
+    ScanRun.Diagnostic.SBOM_EMPTY_WITH_DEPENDENCY_FINDINGS: (
+        "El SBOM no contiene componentes, pero hay hallazgos de dependencias. "
+        "Revisa las versiones resueltas antes de interpretar el resultado."
+    ),
     ScanRun.Diagnostic.OSV_UNAVAILABLE: "No se pudieron obtener resultados de OSV-Scanner.",
     ScanRun.Diagnostic.TRIVY_UNAVAILABLE: "No se pudieron obtener hallazgos de Trivy.",
     ScanRun.Diagnostic.OSV_VERSION_UNAVAILABLE: "No se pudo comprobar la versión de OSV-Scanner.",
@@ -446,6 +450,7 @@ def list_scan_history(
                 "duration_seconds": scan.duration_seconds,
                 "warning_count": len(warnings),
                 "has_error": bool(scan.error_summary),
+                "diagnostic_messages": scan_diagnostic_messages(scan),
             }
         )
     return {"total": total, "limit": limit, "offset": offset, "items": items}

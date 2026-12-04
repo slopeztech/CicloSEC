@@ -38,6 +38,7 @@ class ScanRun(models.Model):
         REPOSITORY_CHECKOUT_FAILED = "repository_checkout_failed"
         REPOSITORY_SBOM_FAILED = "repository_sbom_failed"
         SBOM_INVALID = "sbom_invalid"
+        SBOM_EMPTY_WITH_DEPENDENCY_FINDINGS = "sbom_empty_with_dependency_findings"
         OSV_UNAVAILABLE = "osv_unavailable"
         TRIVY_UNAVAILABLE = "trivy_unavailable"
         OSV_VERSION_UNAVAILABLE = "osv_version_unavailable"

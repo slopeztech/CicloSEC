@@ -2794,6 +2794,57 @@ def test_scan_persists_sbom_and_redacted_findings(
     assert osv_finding.vulnerability_id == vulnerability.pk
 
 
+@pytest.mark.parametrize("finding_kind", ["vulnerability", "secret", "none"])
+def test_empty_repository_sbom_with_dependency_findings_is_partial(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    osv_output: bytes,
+    trivy_output: bytes,
+    finding_kind: str,
+) -> None:
+    asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(
+        asset=asset, owner="example", repository_name="repo", credential_env="TEST_GITHUB_TOKEN"
+    )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    sbom = json.loads(SBOM_FIXTURE.read_text(encoding="utf-8"))
+    sbom["components"] = []
+    sbom["dependencies"] = []
+    if finding_kind == "vulnerability":
+        findings = adapters.parse_osv_output(osv_output, tmp_path)
+    elif finding_kind == "secret":
+        findings = tuple(
+            item
+            for item in adapters.parse_trivy_output(trivy_output, tmp_path)
+            if item.kind == Finding.Kind.SECRET
+        )
+    else:
+        findings = ()
+    monkeypatch.setenv("TEST_GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(
+        services, "run_trivy_sbom", lambda *_a, **_k: (ProcessResult(0, b"", b""), sbom)
+    )
+    monkeypatch.setattr(
+        services, "run_osv_scanner", lambda *_a, **_k: (ProcessResult(0, b"", b""), findings)
+    )
+    monkeypatch.setattr(
+        services, "run_trivy_findings", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(services, "list_dependabot_alerts", lambda *_a: [])
+    monkeypatch.setattr(services, "scanner_version", lambda *_a, **_k: "scanner 1.0")
+
+    result = services.scan_repository_checkout(scan, tmp_path)
+
+    assert result.status == (
+        ScanRun.Status.PARTIAL if finding_kind == "vulnerability" else ScanRun.Status.SUCCEEDED
+    )
+    if finding_kind == "vulnerability":
+        assert "sbom_empty_with_dependency_findings" in result.metadata["diagnostic_codes"]
+        assert scan_diagnostic_messages(result)
+        assert result.findings.count() == 1
+        assert result.sbom_documents.count() == 1
+
+
 def test_local_scanner_databases_always_produce_partial_unverified_coverage(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

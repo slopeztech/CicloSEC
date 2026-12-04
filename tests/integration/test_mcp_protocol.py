@@ -92,6 +92,7 @@ def test_official_mcp_client_calls_read_only_tools_and_rejects_unsafe_requests(
                     "duration_seconds": 0.0,
                     "warning_count": 0,
                     "has_error": False,
+                    "diagnostic_messages": [],
                 }
             ],
         }
@@ -321,7 +322,6 @@ def test_official_mcp_client_requests_and_reads_a_scan(
 
     from ciclosec.assets.models import Asset, Repository
     from ciclosec.common.config import CicloSecConfig
-    from ciclosec.scanners import tasks
 
     config = CicloSecConfig()
     config.mcp.enabled = True
@@ -343,7 +343,12 @@ def test_official_mcp_client_requests_and_reads_a_scan(
         name="protocol-disabled", kind=Asset.Kind.REPOSITORY, enabled=False
     )
     sent: list[int] = []
-    monkeypatch.setattr(tasks.scan_repository_task, "delay", sent.append)
+
+    def dispatch(scan_id: int, _send: Any) -> bool:
+        sent.append(scan_id)
+        return True
+
+    monkeypatch.setattr(mcp_server.scan_services, "dispatch_scan", dispatch)
 
     async def exercise() -> dict[str, Any]:
         async with InMemoryTransport(mcp_server.server) as streams:
@@ -397,6 +402,7 @@ def test_official_mcp_client_requests_and_reads_a_scan(
     assert responses["full"].structured_content["scan_id"] is None
     assert history.structured_content["items"][0]["id"] == sent[0]
     assert history.structured_content["items"][0]["status"] == "queued"
+    assert history.structured_content["items"][0]["diagnostic_messages"] == []
     assert "test-password" not in str(accepted)
 
 

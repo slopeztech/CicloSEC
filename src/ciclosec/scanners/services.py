@@ -398,7 +398,7 @@ def _scan_repository_checkout(
         return scan_run
 
     try:
-        parse_sbom("cyclonedx", sbom)
+        parsed_sbom = parse_sbom("cyclonedx", sbom)
     except SBOMValidationError:
         _record_failure(
             scan_run, "Generated SBOM failed validation.", ScanRun.Diagnostic.SBOM_INVALID
@@ -509,6 +509,16 @@ def _scan_repository_checkout(
                 "finding_count": None,
             }
             _add_diagnostic(scan_run, ScanRun.Diagnostic.DEPENDABOT_UNAVAILABLE)
+
+    if not parsed_sbom.components and any(
+        item.kind == Finding.Kind.VULNERABILITY and item.package_name
+        for item in normalized_findings
+    ):
+        warnings.append(
+            "The SBOM contains no components despite dependency findings; "
+            "resolved versions could not be verified."
+        )
+        _add_diagnostic(scan_run, ScanRun.Diagnostic.SBOM_EMPTY_WITH_DEPENDENCY_FINDINGS)
 
     if use_local_databases:
         warnings.append("Local scanner databases were used; their freshness could not be verified.")

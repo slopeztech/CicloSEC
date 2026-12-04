@@ -261,6 +261,27 @@ def test_scan_history_does_not_return_error_text_or_execution_metadata() -> None
     assert "secret-token-must-not-leak" not in repr(result)
 
 
+def test_scan_history_exposes_only_fixed_diagnostics() -> None:
+    from ciclosec.mcp.server import list_scan_history as mcp_scan_history
+
+    asset = _asset("backend")
+    ScanRun.objects.create(
+        asset=asset,
+        scanner_name="test-scanner",
+        status=ScanRun.Status.PARTIAL,
+        warnings=["private/path"],
+        metadata={"diagnostic_codes": ["dependabot_unavailable", "private-secret"]},
+    )
+
+    item = list_scan_history(asset_id=asset.pk, limit=10, offset=0)["items"][0]
+
+    assert len(item["diagnostic_messages"]) == 2
+    assert "Dependabot" in item["diagnostic_messages"][0]
+    assert "private" not in repr(item)
+    mcp_item = mcp_scan_history(asset_id=asset.pk).items[0]
+    assert mcp_item.diagnostic_messages == item["diagnostic_messages"]
+
+
 def test_sbom_query_returns_latest_normalized_components_without_raw_purls() -> None:
     asset = _asset("backend")
     sbom = json.loads(SBOM_FIXTURE.read_text(encoding="utf-8"))

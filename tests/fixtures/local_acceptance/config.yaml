@@ -13,7 +13,7 @@ scanning:
     max_concurrent_scans: 1
     max_queued_scans: 10
     allow_on_demand: true
-    allow_repository_scanners_with_network: false
+    allow_repository_scanners_with_network: true
 github:
   enabled: false
 docker:
@@ -30,5 +30,5 @@ mcp:
   transport: stdio
   allow_run_scan: true
   allow_report_generation: true
-  allow_intelligence_sync: false
+  allow_intelligence_sync: true
   allow_finding_decisions: false

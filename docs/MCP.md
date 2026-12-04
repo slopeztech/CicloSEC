@@ -46,8 +46,9 @@ it records an audit event and does not require confirmation.
   counts completed scans without enough recorded identity to verify it.
   Neither counts as current. A matching branch or tag does not prove that its
   underlying content is unchanged.
-- `list_scan_history`: paginated status/timing summaries, without scan error
-  text, warnings, raw output, or execution metadata.
+- `list_scan_history`: paginated status/timing summaries and fixed, sanitized
+  diagnostic messages, without raw scan errors, warnings, output, or execution
+  metadata. Older or unrecognized diagnostics use a generic message.
 - `list_sbom_components`: normalized component identities from the latest SBOM
   or a selected scan; includes the SBOM checksum but not its raw document,
   package URL qualifiers, or file paths. `source_status` is `matched`,
@@ -58,6 +59,7 @@ it records an audit event and does not require confirmation.
   advisory's package scope could not be interpreted. `asset_source_status` compares the recorded scan source to
   the current configuration (`matched`, `changed`, or `unknown`). Results
   include history, and a matching source does not prove a finding is current.
+  A scanner-reported package version is not proof of the installed version.
 - `get_intelligence_freshness`: provider freshness states, timestamps and
   bounded coverage metadata (`coverage_basis` is `time_window`, `snapshot`,
   `local_aliases` or `unknown`, with start/end and completeness), without
@@ -175,6 +177,8 @@ request per provider and requires the same enabled setting and authentication.
 An uncertain delivery must be investigated before retrying; it does not prove
 that the broker rejected the task. This write tool is marked as having external
 effects; `review_finding` also writes, but does not contact providers.
+Synchronizing CicloSec intelligence does not update the Trivy or OSV-Scanner
+executables or their separate scanner databases.
 The reservation transaction locks and rechecks the synchronization setting
 and then the account's active and staff flags, including for superusers.
 Disabling the setting or revoking the account before the corresponding lock prevents

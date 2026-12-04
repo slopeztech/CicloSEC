@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import random
 from collections.abc import Callable
 from contextvars import ContextVar
 from functools import wraps
@@ -33,6 +34,12 @@ def _manual_task_id(value: Any) -> UUID | None:
         return None
 
 
+def _task_retry_delay(retries: int) -> int:
+    base = min(300, 2**retries)
+    jitter = int(random.randint(0, max(1, base // 2)))
+    return int(base + jitter)
+
+
 def coordinated_provider(provider: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Serialize and deduplicate Celery deliveries in one database transaction."""
 
@@ -50,6 +57,7 @@ def coordinated_provider(provider: str) -> Callable[[Callable[..., Any]], Callab
             attempt = task.request.retries
             deferred_error = None
             result = None
+            retry_deadlock = False
             try:
                 with transaction.atomic(durable=True):
                     with connection.cursor() as cursor:
@@ -69,26 +77,42 @@ def coordinated_provider(provider: str) -> Callable[[Callable[..., Any]], Callab
                     finally:
                         PROVIDER_LOCK_HELD.reset(lock_context)
                     ProviderTaskAttempt.objects.create(**lookup)
-            except Exception:
+            except Exception as error:
                 # The transaction rolled back, including any in-transaction task state.
-                try:
-                    manual_id = _manual_task_id(task_id)
-                    if manual_id is not None:
-                        ManualSyncRequest.objects.filter(
-                            task_id=manual_id,
-                            attempt=attempt,
-                            claim_token=getattr(task.request, "ciclosec_claim_token", None),
-                            status__in=[
-                                "dispatching",
-                                "queued",
-                                "uncertain",
-                                "running",
-                                "retrying",
-                            ],
-                        ).update(status="failed", updated_at=timezone.now())
-                except DatabaseError:
-                    logger.error("Could not record intelligence task failure for %s", provider)
-                raise
+                deadlocked = isinstance(error, DatabaseError) and (
+                    getattr(error.__cause__, "sqlstate", None) == "40P01"
+                )
+                if deadlocked and attempt < task.max_retries:
+                    retry_deadlock = True
+                else:
+                    try:
+                        manual_id = _manual_task_id(task_id)
+                        if manual_id is not None:
+                            ManualSyncRequest.objects.filter(
+                                task_id=manual_id,
+                                attempt=attempt,
+                                claim_token=getattr(task.request, "ciclosec_claim_token", None),
+                                status__in=[
+                                    "dispatching",
+                                    "queued",
+                                    "uncertain",
+                                    "running",
+                                    "retrying",
+                                ],
+                            ).update(status="failed", updated_at=timezone.now())
+                    except DatabaseError:
+                        logger.error("Could not record intelligence task failure for %s", provider)
+                    if deadlocked:
+                        raise ProviderSyncError(
+                            "Provider synchronization failed after repeated database deadlocks."
+                        ) from None
+                    raise
+            if retry_deadlock:
+                from ciclosec.intelligence.manual_sync import retry_manual_sync
+
+                logger.warning("Intelligence synchronization deadlocked for %s; retrying", provider)
+                failure = ProviderSyncError("Provider synchronization deadlocked; retrying.")
+                raise retry_manual_sync(task, exc=failure, countdown=_task_retry_delay(attempt))
             if deferred_error is not None:
                 raise deferred_error
             return result

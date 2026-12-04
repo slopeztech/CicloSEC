@@ -62,6 +62,7 @@ class ScanRunSummary(MCPOutput):
     duration_seconds: float | None
     warning_count: int
     has_error: bool
+    diagnostic_messages: list[str]
 
 
 class ScanRunPage(MCPOutput):

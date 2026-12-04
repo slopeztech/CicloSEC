@@ -231,7 +231,7 @@ def _finding_package(finding: Finding) -> tuple[str, str, str]:
         return (
             occurrence.component.ecosystem,
             occurrence.component.name,
-            occurrence.version or finding.package_version,
+            occurrence.version,
         )
     evidence = finding.evidence
     if not isinstance(evidence, dict):
@@ -245,7 +245,7 @@ def _finding_package(finding: Finding) -> tuple[str, str, str]:
             ecosystem = PackageURL.from_string(package_url).type
         except ValueError:
             ecosystem = ""
-    return ecosystem, finding.package_name, finding.package_version
+    return ecosystem, finding.package_name, ""
 
 
 def _resolve_finding_vulnerability(finding: Finding) -> Vulnerability | None:
