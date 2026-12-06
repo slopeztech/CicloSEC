@@ -13,7 +13,12 @@ from django.views.decorators.cache import never_cache
 from ciclosec.assets.models import Asset
 from ciclosec.common.settings_service import get_effective_config
 from ciclosec.findings.models import Finding, FindingDecision, RiskAssessment
-from ciclosec.intelligence.models import AdvisoryRecord, IntelligenceSource, VulnerabilityAlias
+from ciclosec.intelligence.models import (
+    AdvisoryRecord,
+    IntelligenceSource,
+    SyncRun,
+    VulnerabilityAlias,
+)
 from ciclosec.scans.models import ScanRun
 from ciclosec.web.services import (
     ASSET_PAGE_SIZE,
@@ -48,16 +53,6 @@ class DashboardFilterForm(forms.Form):
     findings_page = forms.IntegerField(min_value=1, initial=1, required=False)
 
 
-_COVERAGE_ROWS = (
-    ("current", "Reciente"),
-    ("partial", "Parcial"),
-    ("failed", "Fallido"),
-    ("in_progress", "En curso"),
-    ("stale", "Desactualizado"),
-    ("source_changed", "Fuente modificada o ausente"),
-    ("source_unknown", "Identidad desconocida"),
-    ("never_scanned", "Sin escanear"),
-)
 _SEVERITY_ROWS = (
     ("critical", "Crítica"),
     ("high", "Alta"),
@@ -251,10 +246,16 @@ def dashboard(request: HttpRequest) -> HttpResponse:
     coverage_counts = coverage["counts"]
     enabled_total = coverage["enabled_total"]
     execution = get_effective_config().scanning.execution
+    active_scans = ScanRun.objects.filter(status=ScanRun.Status.RUNNING)
+    active_syncs = SyncRun.objects.filter(status=SyncRun.Status.RUNNING)
     context = {
         "active_nav": "dashboard",
         "filter_form": filter_form,
         "summary": summary,
+        "active_scans": active_scans.select_related("asset").order_by("-created_at", "-pk")[:5],
+        "active_scan_count": active_scans.count(),
+        "active_syncs": active_syncs.order_by("-started_at", "-pk")[:5],
+        "active_sync_count": active_syncs.count(),
         **_dashboard_insights(
             asset_id=filter_form.cleaned_data["asset_id"],
             affected_status=filter_form.cleaned_data["affected_status"] or None,
@@ -271,23 +272,6 @@ def dashboard(request: HttpRequest) -> HttpResponse:
         "coverage_percent": (
             round(coverage_counts["current"] * 100 / enabled_total) if enabled_total else 0
         ),
-        "coverage_metric_cards": [
-            {
-                "key": "registered",
-                "label": "Registrados",
-                "count": coverage["total_registered"],
-            },
-            {"key": "enabled", "label": "Habilitados", "count": enabled_total},
-            {
-                "key": "disabled",
-                "label": "Deshabilitados",
-                "count": coverage["disabled_total"],
-            },
-            *[
-                {"key": key, "label": label, "count": coverage_counts[key]}
-                for key, label in _COVERAGE_ROWS
-            ],
-        ],
         "severity_rows": _finding_severity_rows(
             asset_id=filter_form.cleaned_data["asset_id"],
             affected_status=filter_form.cleaned_data["affected_status"] or None,

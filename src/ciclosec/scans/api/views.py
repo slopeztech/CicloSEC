@@ -1,12 +1,12 @@
 """Authenticated API for requesting and viewing repository scans."""
 
+import logging
 from collections.abc import Mapping
 from typing import Any, Literal
 
 from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from rest_framework import status
@@ -21,19 +21,28 @@ from ciclosec.assets.models import Asset
 from ciclosec.common.api_pagination import LimitOffsetListMixin
 from ciclosec.common.permissions import OperatorOrReadOnly, lock_active_operator
 from ciclosec.common.settings_service import effective_config
-from ciclosec.scanners.tasks import scan_container_image_task, scan_repository_task
+from ciclosec.scanners.tasks import (
+    scan_container_image_task,
+    scan_ip_target_task,
+    scan_repository_task,
+    scan_web_target_task,
+)
 from ciclosec.scans.api.serializers import ScanRunSerializer
 from ciclosec.scans.models import ScanRun
 from ciclosec.scans.services import (
     ActiveScanError,
     RepositoryScannerNetworkNotAuthorized,
     ScanAssetInvalid,
+    ScanCancellationConflict,
     ScanQueueFullError,
+    cancel_scan,
     dispatch_scan,
     get_scan_queue_status,
-    record_scan_action,
     reserve_manual_scan_for_locked_asset,
+    scan_source_executions,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @method_decorator(never_cache, name="dispatch")
@@ -120,11 +129,14 @@ class ScanRunViewSet(
             serializer.instance = scan_run
             def dispatch() -> None:
                 nonlocal dispatch_failed
-                send = (
-                    scan_container_image_task.delay
-                    if asset.kind == Asset.Kind.CONTAINER_IMAGE
-                    else scan_repository_task.delay
-                )
+                senders: dict[str, Any] = {
+                    Asset.Kind.CONTAINER_IMAGE: scan_container_image_task.delay,
+                    Asset.Kind.REPOSITORY: scan_repository_task.delay,
+                    Asset.Kind.DOMAIN: scan_web_target_task.delay,
+                    Asset.Kind.WEB_SERVICE: scan_web_target_task.delay,
+                    Asset.Kind.IP_ADDRESS: scan_ip_target_task.delay,
+                }
+                send = senders[asset.kind]
                 dispatch_failed = not dispatch_scan(scan_run.pk, send)
 
             transaction.on_commit(dispatch)
@@ -155,21 +167,68 @@ class ScanRunViewSet(
                 {"detail": "Explicit confirmation is required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        with transaction.atomic():
-            lock_active_operator(request.user)
-            scan = get_object_or_404(ScanRun.objects.select_for_update(), pk=pk)
-            if scan.status != ScanRun.Status.QUEUED or scan.started_at is not None:
-                return Response(
-                    {"detail": "Only scans that have not started can be cancelled."},
-                    status=status.HTTP_409_CONFLICT,
-                )
-            if not isinstance(scan.metadata, dict):
-                raise ValueError(f"Scan {scan.pk} has invalid metadata")
-            scan.status = ScanRun.Status.CANCELLED
-            scan.finished_at = timezone.now()
-            scan.metadata = {**scan.metadata, "cancelled_by_user_id": request.user.pk}
-            scan.save(update_fields=["status", "finished_at", "metadata"])
-            record_scan_action(
-                scan=scan, actor_id=request.user.pk, operation="cancel", channel=audit_channel
+        return self._cancel_scan(request, pk, audit_channel, "cancel")
+
+    @action(detail=True, methods=["post"], url_path="cancel-ip")
+    def cancel_ip(
+        self, request: Request, pk: str | None = None,
+        audit_channel: Literal["API", "dashboard"] = "API",
+    ) -> Response:
+        return self._cancel_scan(request, pk, audit_channel, "cancel_ip")
+
+    @action(detail=True, methods=["post"], url_path="cancel-web")
+    def cancel_web(
+        self, request: Request, pk: str | None = None,
+        audit_channel: Literal["API", "dashboard"] = "API",
+    ) -> Response:
+        return self._cancel_scan(request, pk, audit_channel, "cancel_web")
+
+    def _cancel_scan(
+        self, request: Request, pk: str | None, audit_channel: Literal["API", "dashboard"],
+        operation: Literal["cancel", "cancel_ip", "cancel_web"],
+    ) -> Response:
+        confirmation = request.data.get("confirm") if isinstance(request.data, Mapping) else None
+        if confirmation is not True and confirmation != "true":
+            return Response({"detail": "Explicit confirmation is required."}, status=400)
+        try:
+            scan_id = int(pk or "")
+        except ValueError:
+            return Response({"detail": "Scan not found."}, status=404)
+        try:
+            scan, status_code = cancel_scan(
+                scan_id=scan_id, actor=request.user, operation=operation,
+                channel=audit_channel, confirm=True,
             )
-        return Response({"id": scan.pk, "status": scan.status})
+        except ScanRun.DoesNotExist:
+            return Response({"detail": "Scan not found."}, status=404)
+        except ScanCancellationConflict as error:
+            return Response({"detail": str(error)}, status=409)
+        return Response({"id": scan.pk, "status": scan.status}, status=status_code)
+
+    @action(detail=True, methods=["get"], url_path="ports")
+    def ports(self, request: Request, pk: str | None = None) -> Response:
+        scan = self.get_object()
+        try:
+            limit = int(request.query_params.get("limit", 50))
+            offset = int(request.query_params.get("offset", 0))
+        except ValueError:
+            return Response({"detail": "Invalid pagination."}, status=400)
+        if not 1 <= limit <= 100 or offset < 0:
+            return Response({"detail": "Invalid pagination."}, status=400)
+        observations = scan.ports.order_by("port")
+        return Response({
+            "total": observations.count(), "limit": limit, "offset": offset,
+            "items": list(observations.values(
+                "port", "state", "service", "product", "version", "detection",
+            )[offset:offset + limit]),
+        })
+
+    @action(detail=True, methods=["get"])
+    def coverage(self, request: Request, pk: str | None = None) -> Response:
+        scan = self.get_object()
+        try:
+            sources = scan_source_executions(scan)
+        except ValueError:
+            logger.error("Scanner coverage metadata is invalid for scan %s.", scan.pk)
+            return Response({"detail": "Scanner coverage metadata is invalid."}, status=500)
+        return Response({"scan_id": scan.pk, "sources": sources})

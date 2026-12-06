@@ -18,10 +18,13 @@ from ciclosec.scans.models import ScanRun
 
 SourceStatus = Literal["matched", "changed", "unknown"]
 ASSET_WRITE_AUDIT_MESSAGES = {
-    ADDITION: {"API": "Created via API", "dashboard": "Created via dashboard"},
-    CHANGE: {"API": "Saved via API", "dashboard": "Saved via dashboard"},
+    ADDITION: {
+        "API": "Created via API", "dashboard": "Created via dashboard", "MCP": "Created via MCP"
+    },
+    CHANGE: {"API": "Saved via API", "dashboard": "Saved via dashboard", "MCP": "Saved via MCP"},
 }
 ASSET_DELETION_AUDIT_MESSAGE = "Confirmed API deletion"
+ASSET_MCP_DELETION_AUDIT_MESSAGE = "Confirmed MCP deletion"
 _SOURCE_FIELDS = (
     "repository__id",
     "repository__provider",
@@ -31,11 +34,23 @@ _SOURCE_FIELDS = (
     "container_image__id",
     "container_image__image_reference",
     "container_image__source_revision",
+    "web_target__id",
+    "web_target__host",
+    "web_target__scheme",
+    "web_target__port",
+    "web_target__path_scope",
+    "web_target__source_revision",
+    "web_target__openapi_revision",
+    "web_target__openapi__sha256",
+    "ip_target__id",
+    "ip_target__address",
+    "ip_target__source_revision",
 )
 
 
 def record_asset_write(
-    *, actor_id: int | None, obj: Model, created: bool, channel: Literal["API", "dashboard"]
+    *, actor_id: int | None, obj: Model, created: bool,
+    channel: Literal["API", "dashboard", "MCP"]
 ) -> None:
     """Record a saved asset or source within the caller's transaction, without field values."""
     if actor_id is None or obj.pk is None:
@@ -114,9 +129,22 @@ def update_container_image_source(
         return image
 
 
-def list_assets(*, limit: int, offset: int) -> dict[str, Any]:
+def list_assets(
+    *, limit: int, offset: int, asset_id: int | None = None,
+    kind: str | None = None, enabled: bool | None = None, search: str | None = None,
+) -> dict[str, Any]:
     """Return a bounded page of registered asset metadata."""
     assets = Asset.objects.order_by("name", "id")
+    if asset_id is not None:
+        assets = assets.filter(pk=asset_id)
+    if kind is not None:
+        if kind not in Asset.Kind.values:
+            raise ValueError("Unsupported asset kind")
+        assets = assets.filter(kind=kind)
+    if enabled is not None:
+        assets = assets.filter(enabled=enabled)
+    if search and search.strip():
+        assets = assets.filter(name__icontains=search.strip()[:200])
     total = assets.count()
     items = list(
         assets.values(
@@ -164,6 +192,34 @@ def _source_coverage_status(asset: dict[str, Any], metadata: object) -> SourceSt
         if type(revision) is not int or revision < 0:
             return "unknown"
         return "matched" if revision == asset["container_image__source_revision"] else "changed"
+    if asset["kind"] in (Asset.Kind.DOMAIN, Asset.Kind.WEB_SERVICE):
+        source = metadata.get("web_source")
+        if not isinstance(source, dict) or type(source.get("revision")) is not int:
+            return "unknown"
+        web_actual = {
+            "target_id": asset.get("web_target__id"),
+            "kind": asset["kind"],
+            "host": asset.get("web_target__host"),
+            "scheme": asset.get("web_target__scheme"),
+            "port": asset.get("web_target__port"),
+            "path_scope": asset.get("web_target__path_scope"),
+            "revision": asset.get("web_target__source_revision"),
+            "openapi_revision": asset.get("web_target__openapi_revision"),
+            "openapi_sha256": asset.get("web_target__openapi__sha256"),
+        }
+        return "matched" if web_actual["target_id"] and all(
+            source.get(key) == value for key, value in web_actual.items()
+        ) else "changed"
+    if asset["kind"] == Asset.Kind.IP_ADDRESS:
+        source = metadata.get("ip_source")
+        if not isinstance(source, dict) or type(source.get("revision")) is not int:
+            return "unknown"
+        return "matched" if (
+            asset["ip_target__id"] is not None
+            and source.get("target_id") == asset["ip_target__id"]
+            and source.get("address") == asset["ip_target__address"]
+            and source.get("revision") == asset["ip_target__source_revision"]
+        ) else "changed"
     raise ValueError(f"Unsupported persisted asset kind: {asset['kind']}")
 
 
@@ -196,6 +252,28 @@ def scan_source_status_for_asset(*, asset: Asset, metadata: object) -> SourceSta
         if image is not None:
             data["container_image__image_reference"] = image.image_reference
             data["container_image__source_revision"] = image.source_revision
+    elif asset.kind in (Asset.Kind.DOMAIN, Asset.Kind.WEB_SERVICE):
+        target = getattr(asset, "web_target", None)
+        document = getattr(target, "openapi", None) if target is not None else None
+        data.update(
+            {
+                "web_target__id": target.pk if target else None,
+                "web_target__host": target.host if target else None,
+                "web_target__scheme": target.scheme if target else None,
+                "web_target__port": target.port if target else None,
+                "web_target__path_scope": target.path_scope if target else None,
+                "web_target__source_revision": target.source_revision if target else None,
+                "web_target__openapi_revision": target.openapi_revision if target else None,
+                "web_target__openapi__sha256": document.sha256 if document else None,
+            }
+        )
+    elif asset.kind == Asset.Kind.IP_ADDRESS:
+        target = getattr(asset, "ip_target", None)
+        data.update({
+            "ip_target__id": target.pk if target else None,
+            "ip_target__address": target.address if target else None,
+            "ip_target__source_revision": target.source_revision if target else None,
+        })
     return _source_coverage_status(data, metadata)
 
 
@@ -216,6 +294,9 @@ def get_asset_coverage(*, now: datetime | None = None) -> dict[str, Any]:
     schedule_keys = {
         Asset.Kind.REPOSITORY: "repositories",
         Asset.Kind.CONTAINER_IMAGE: "container_images",
+        Asset.Kind.DOMAIN: "domains",
+        Asset.Kind.WEB_SERVICE: "web_services",
+        Asset.Kind.IP_ADDRESS: "ip_addresses",
     }
     freshness_windows = {
         kind: duration_seconds(scan_schedules.get(schedule_key, "24h"))

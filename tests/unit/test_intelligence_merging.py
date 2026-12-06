@@ -115,8 +115,12 @@ def test_osv_merge_and_reversal_preserve_references_and_recompute_risk(
     assert finding.vulnerability_id == ghsa.pk
     signals = RiskAssessment.objects.get(finding=finding).factors["signals"]
     assert not any(signal["name"] == "cvss" for signal in signals)
-    with pytest.raises(providers.ProviderSyncError, match="previously reversed"):
-        providers._upsert_osv_record(record, run)
+    assert providers._upsert_osv_record(record, run)
+    assert VulnerabilityMerge.objects.count() == 1
+    assert AdvisoryRecord.objects.filter(
+        provider=AdvisoryRecord.Provider.OSV,
+        external_id=record["id"],
+    ).exists()
 
 
 def test_merge_detail_limits_members_without_omitting_reference_counts(
@@ -223,12 +227,14 @@ def test_multiple_cves_remain_separate_for_review(
     )
     record["aliases"] = [ghsa.canonical_id, another.canonical_id]
 
-    with pytest.raises(providers.ProviderSyncError, match="multiple CVE"):
-        providers._upsert_osv_record(record, run)
+    assert providers._upsert_osv_record(record, run)
 
     cve.refresh_from_db()
     ghsa.refresh_from_db()
+    advisory = AdvisoryRecord.objects.get(provider=AdvisoryRecord.Provider.OSV)
     assert cve.merged_into_id is None and ghsa.merged_into_id is None
+    assert advisory.vulnerability_id == cve.pk
+    assert advisory.raw_record["aliases"] == [ghsa.canonical_id, another.canonical_id]
     assert not VulnerabilityMerge.objects.exists()
 
 

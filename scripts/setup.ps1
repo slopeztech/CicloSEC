@@ -195,6 +195,6 @@ Invoke-Checked $uvCommand @("run", "--no-sync", "python", "manage.py", "migrate"
 Invoke-Checked $uvCommand @("run", "--no-sync", "python", "manage.py", "check")
 
 Write-Host "Native setup is ready. Python dependencies and scanners are installed in the project environment."
-Write-Host "Start the web process with: uv run python manage.py runserver 127.0.0.1:8000"
+Write-Host "Start the web process with: uv run uvicorn ciclosec.project.asgi:application --host 127.0.0.1 --port 8000 --loop ciclosec.project.event_loop:new_event_loop"
 Write-Host "Start a Windows worker with: uv run celery -A ciclosec.project.celery:app worker --loglevel INFO --pool solo"
 Write-Host "Create a local account with: uv run python manage.py createsuperuser"

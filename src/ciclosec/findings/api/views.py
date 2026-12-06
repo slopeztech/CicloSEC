@@ -3,7 +3,7 @@
 from typing import Any
 
 from django.contrib.auth import get_user_model
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from rest_framework import status
@@ -50,6 +50,8 @@ class FindingViewSet(LimitOffsetListMixin, ReadOnlyModelViewSet[Finding]):
         asset_id = self.request.query_params.get("asset")
         affected_status = self.request.query_params.get("affected_status")
         finding_source = self.request.query_params.get("source")
+        scan_id = self.request.query_params.get("scan")
+        sort = self.request.query_params.get("sort")
         search = self.request.query_params.get("search")
         if asset_id:
             try:
@@ -60,12 +62,20 @@ class FindingViewSet(LimitOffsetListMixin, ReadOnlyModelViewSet[Finding]):
             queryset = queryset.filter(affected_status=affected_status)
         if finding_source in Finding.Source.values:
             queryset = queryset.filter(source=finding_source)
+        if scan_id:
+            try:
+                queryset = queryset.filter(scan_run_id=int(scan_id))
+            except (TypeError, ValueError):
+                return queryset.none()
         if search:
             search = search.strip()[:200]
             if search:
                 queryset = queryset.filter(
                     Q(external_id__icontains=search) | Q(package_name__icontains=search)
+                    | Q(asset__name__icontains=search)
                 )
+        if sort == "risk":
+            return queryset.order_by(F("risk_assessment__score").desc(nulls_last=True), "-id")
         return queryset.order_by("-created_at", "-id")
 
     @action(detail=True, methods=["post"], url_path="decision")

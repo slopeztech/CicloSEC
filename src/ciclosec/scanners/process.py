@@ -8,7 +8,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -19,6 +19,10 @@ from ciclosec.scanners.windows_job import WindowsJob, start_windows_process
 
 class ScannerExecutionError(RuntimeError):
     """An external scanner could not be run safely or returned invalid output."""
+
+
+class ScannerCancelled(ScannerExecutionError):
+    """A cooperative cancellation stopped the external scanner."""
 
 
 @dataclass(frozen=True)
@@ -76,6 +80,7 @@ def run_process(
     max_output_bytes: int,
     allowed_exit_codes: frozenset[int] = frozenset({0}),
     environment: Mapping[str, str] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
 ) -> ProcessResult:
     """Run a fixed scanner argument vector without a shell or inherited secrets."""
     if not arguments or any(
@@ -90,6 +95,8 @@ def run_process(
     executable = shutil.which(arguments[0])
     if executable is None:
         raise ScannerExecutionError(f"Required scanner is unavailable: {Path(arguments[0]).name}")
+    if cancel_check is not None and cancel_check():
+        raise ScannerCancelled("Scanner cancelled before starting")
 
     job: WindowsJob | None = None
     linux_group = sys.platform == "linux"
@@ -182,6 +189,9 @@ def run_process(
             started_readers.append(reader)
         deadline = time.monotonic() + timeout_seconds
         while True:
+            if cancel_check is not None and cancel_check():
+                stop_process()
+                raise ScannerCancelled("Scanner stopped after cancellation")
             try:
                 exited = has_exited(process) if linux_group else process.poll() is not None
             except OSError:

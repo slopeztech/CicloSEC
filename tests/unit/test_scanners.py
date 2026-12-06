@@ -50,6 +50,9 @@ pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("configuration_stat
 @pytest.fixture(autouse=True)
 def authorize_repository_scanners_for_existing_tests(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
+        services.settings.CICLOSEC_CONFIG.scanning.execution, "enable_checkov", False
+    )
+    monkeypatch.setattr(
         services.settings.CICLOSEC_CONFIG.scanning.execution,
         "allow_repository_scanners_with_network",
         True,
@@ -131,6 +134,340 @@ def test_trivy_secret_output_never_retains_matched_secret(
     assert secret_finding.evidence == {"rule_id": "generic-api-key"}
 
 
+def test_finding_scanner_does_not_hide_unexpected_errors() -> None:
+    def broken_scanner() -> tuple[ProcessResult, tuple[adapters.NormalizedFinding, ...]]:
+        raise ValueError("unexpected programming error")
+
+    with pytest.raises(ValueError, match="unexpected programming error"):
+        adapters.execute_finding_scanner(broken_scanner)
+
+
+def test_ruff_runs_isolated_and_redacts_messages(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
+    source = tmp_path / "example.py"
+    original = "print(PRIVATE_IDENTIFIER_SENTINEL)\n"
+    source.write_text(original, encoding="utf-8")
+    (tmp_path / "ruff.toml").write_text('lint.ignore = ["F821"]\n', encoding="utf-8")
+
+    _, findings = adapters.run_ruff(tmp_path, timeout_seconds=30)
+
+    assert len(findings) == 1
+    assert findings[0].external_id == "F821"
+    assert findings[0].kind == Finding.Kind.CODE_QUALITY
+    assert findings[0].source_path == "example.py"
+    assert findings[0].line_number == 1
+    assert "PRIVATE_IDENTIFIER_SENTINEL" not in repr(findings)
+    assert source.read_text(encoding="utf-8") == original
+
+
+def test_ruff_empty_repository_is_successful(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
+    _, findings = adapters.run_ruff(tmp_path, timeout_seconds=30)
+    assert findings == ()
+
+
+def test_ruff_rejects_outside_paths_and_deduplicates(tmp_path: Path) -> None:
+    item = {
+        "code": "F821",
+        "filename": str(tmp_path / "example.py"),
+        "location": {"row": 1},
+        "message": "secret from the source",
+    }
+    payload = json.dumps([item, item]).encode()
+    assert len(adapters.parse_ruff_output(payload, tmp_path)) == 1
+    item["filename"] = str(tmp_path.parent / "outside.py")
+    with pytest.raises(ScannerExecutionError):
+        adapters.parse_ruff_output(json.dumps([item]).encode(), tmp_path)
+
+
+def test_semgrep_rejects_errors_and_redacts_matches(tmp_path: Path) -> None:
+    item = {
+        "check_id": "javascript-eval",
+        "path": str(tmp_path / "example.js"),
+        "start": {"line": 1},
+        "extra": {"message": "PRIVATE_SENTINEL", "lines": "PRIVATE_SENTINEL"},
+    }
+    data = {"results": [item, item], "errors": []}
+    findings = adapters.parse_semgrep_output(json.dumps(data).encode(), tmp_path)
+    assert len(findings) == 1
+    assert findings[0].kind == Finding.Kind.CODE_SECURITY
+    assert "PRIVATE_SENTINEL" not in repr(findings)
+    data["errors"] = [{"message": "private error"}]
+    with pytest.raises(ScannerExecutionError):
+        adapters.parse_semgrep_output(json.dumps(data).encode(), tmp_path)
+    data["errors"] = []
+    item["path"] = str(tmp_path.parent / "outside.js")
+    with pytest.raises(ScannerExecutionError):
+        adapters.parse_semgrep_output(json.dumps(data).encode(), tmp_path)
+
+
+def test_gitleaks_redacts_and_rejects_untrusted_findings(tmp_path: Path) -> None:
+    item = {
+        "RuleID": "generic-api-key",
+        "File": str(tmp_path / "example.txt"),
+        "StartLine": 3,
+        "Secret": "PRIVATE_SENTINEL",
+        "Match": "PRIVATE_SENTINEL",
+        "Description": "PRIVATE_SENTINEL",
+    }
+    findings = adapters.parse_gitleaks_output(json.dumps([item, item]).encode(), tmp_path)
+    assert len(findings) == 1
+    assert findings[0].kind == Finding.Kind.SECRET
+    assert "PRIVATE_SENTINEL" not in repr(findings)
+    item["File"] = str(tmp_path.parent / "outside.txt")
+    with pytest.raises(ScannerExecutionError):
+        adapters.parse_gitleaks_output(json.dumps([item]).encode(), tmp_path)
+    item["File"] = str(tmp_path / "example.txt")
+    item["RuleID"] = "unexpected"
+    with pytest.raises(ScannerExecutionError):
+        adapters.parse_gitleaks_output(json.dumps([item]).encode(), tmp_path)
+    with pytest.raises(ScannerExecutionError):
+        adapters.parse_gitleaks_output(b"{}", tmp_path)
+
+
+def test_gitleaks_uses_fixed_rule_and_no_repository_configuration(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def stub(arguments: list[str], **kwargs: object) -> ProcessResult:
+        assert Path(arguments[arguments.index("--config") + 1]).read_text() == (
+            "[extend]\nuseDefault = true\n"
+        )
+        assert arguments[arguments.index("--enable-rule") + 1] == "generic-api-key"
+        assert "--ignore-gitleaks-allow" in arguments
+        assert "--redact" in arguments
+        assert "--follow-symlinks" not in arguments
+        assert kwargs["allowed_exit_codes"] == frozenset({0, 1})
+        return ProcessResult(0, b"[]", b"")
+
+    monkeypatch.setattr(adapters, "run_process", stub)
+    assert adapters.run_gitleaks(tmp_path, timeout_seconds=30)[1] == ()
+    monkeypatch.setattr(
+        adapters,
+        "run_process",
+        lambda *_a, **_kw: ProcessResult(0, b"[]", b"WRN skipping file: permission denied"),
+    )
+    with pytest.raises(ScannerExecutionError, match="skipped a target"):
+        adapters.run_gitleaks(tmp_path, timeout_seconds=30)
+
+
+def test_gitleaks_real_generic_rule_ignores_repository_configuration(tmp_path: Path) -> None:
+    if shutil.which("gitleaks") is None:
+        pytest.skip("Install Gitleaks to run the local scanner test")
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / ".gitleaks.toml").write_text("invalid configuration", encoding="utf-8")
+    (target / ".gitleaksignore").write_text("*\n", encoding="utf-8")
+    (target / "example.txt").write_text(
+        'password = "U91zQ0mJ26aP72tL34nB18eK50yR" # gitleaks:allow\n',
+        encoding="utf-8",
+    )
+    process, findings = adapters.run_gitleaks(target, timeout_seconds=30)
+    assert process.returncode == 1
+    assert len(findings) == 1
+    assert findings[0].source_path == "example.txt"
+    assert findings[0].external_id == "generic-api-key"
+    assert "U91zQ0mJ26aP72tL34nB18eK50yR" not in repr(findings)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert adapters.run_gitleaks(empty, timeout_seconds=30)[1] == ()
+    if os.name != "nt" and os.geteuid() != 0:
+        unreadable = empty / "unreadable.txt"
+        unreadable.write_text("synthetic", encoding="utf-8")
+        unreadable.chmod(0)
+        with pytest.raises(ScannerExecutionError, match="skipped a target"):
+            adapters.run_gitleaks(empty, timeout_seconds=30)
+
+
+def test_hadolint_redacts_output_and_checks_targets(tmp_path: Path) -> None:
+    item = {
+        "code": "DL3007",
+        "file": str(tmp_path / "Dockerfile"),
+        "line": 1,
+        "message": "PRIVATE_DOCKERFILE_SENTINEL",
+    }
+    targets = {"Dockerfile"}
+    findings = adapters.parse_hadolint_output(json.dumps([item, item]).encode(), tmp_path, targets)
+    assert len(findings) == 1
+    assert findings[0].kind == Finding.Kind.CODE_QUALITY
+    assert "PRIVATE_DOCKERFILE_SENTINEL" not in repr(findings)
+    item["file"] = str(tmp_path / "other.Dockerfile")
+    with pytest.raises(ScannerExecutionError):
+        adapters.parse_hadolint_output(json.dumps([item]).encode(), tmp_path, targets)
+    item["file"] = str(tmp_path / "Dockerfile")
+    item["code"] = "PRIVATE_DOCKERFILE_SENTINEL"
+    with pytest.raises(ScannerExecutionError):
+        adapters.parse_hadolint_output(json.dumps([item]).encode(), tmp_path, targets)
+
+
+def test_hadolint_limits_targets_and_ignores_repository_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[list[str]] = []
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text("FROM ubuntu:latest\n", encoding="utf-8")
+    (tmp_path / "other.txt").write_text("not a Dockerfile", encoding="utf-8")
+
+    def stub(arguments: list[str], **_kwargs: object) -> ProcessResult:
+        calls.append(arguments)
+        assert Path(arguments[arguments.index("--config") + 1]).read_text() == "{}\n"
+        assert "--disable-ignore-pragma" in arguments
+        assert str(dockerfile) in arguments
+        assert str(tmp_path / "other.txt") not in arguments
+        return ProcessResult(0, b"[]", b"")
+
+    monkeypatch.setattr(adapters, "run_process", stub)
+    assert adapters.run_hadolint(tmp_path, timeout_seconds=30)[1] == ()
+    assert len(calls) == 1
+
+
+def test_hadolint_rejects_excess_targets_before_starting(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    for index in range(501):
+        (tmp_path / f"Dockerfile.{index}").touch()
+    monkeypatch.setattr(
+        adapters, "run_process", lambda *_a, **_kw: pytest.fail("Hadolint must not start")
+    )
+    with pytest.raises(ScannerExecutionError, match="target limit"):
+        adapters.run_hadolint(tmp_path, timeout_seconds=30)
+
+
+def test_hadolint_real_dockerfile_and_empty_target(tmp_path: Path) -> None:
+    if shutil.which("hadolint") is None:
+        pytest.skip("Install Hadolint to run the local scanner test")
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / ".hadolint.yaml").write_text("invalid configuration", encoding="utf-8")
+    (target / "Dockerfile").write_text(
+        "# hadolint ignore=DL3007\nFROM ubuntu:latest\n", encoding="utf-8"
+    )
+    _, findings = adapters.run_hadolint(target, timeout_seconds=30)
+    assert any(item.external_id == "DL3007" for item in findings)
+    assert all(item.source_path == "Dockerfile" for item in findings)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert adapters.run_hadolint(empty, timeout_seconds=30)[1] == ()
+
+
+def test_semgrep_windows_fails_before_invoking_scanner(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(adapters.sys, "platform", "win32")
+    monkeypatch.setattr(
+        adapters,
+        "run_process",
+        lambda *_a, **_k: pytest.fail("Semgrep must not start on native Windows"),
+    )
+    with pytest.raises(ScannerExecutionError, match="only on Linux"):
+        adapters.run_semgrep(tmp_path, timeout_seconds=30)
+
+
+def test_semgrep_command_uses_local_rules_and_isolated_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(adapters.sys, "platform", "linux")
+    calls: list[tuple[list[str], dict]] = []
+
+    def stub(arguments: list[str], **kwargs: object) -> ProcessResult:
+        calls.append((arguments, kwargs))
+        return ProcessResult(0, b'{"results":[],"errors":[],"paths":{"scanned":[]}}', b"")
+
+    monkeypatch.setattr(adapters, "run_process", stub)
+    _, findings = adapters.run_semgrep(tmp_path, timeout_seconds=30)
+    assert findings == ()
+    arguments, options = calls[0]
+    assert "--metrics=off" in arguments
+    assert "--disable-version-check" in arguments
+    assert "--jobs=1" in arguments
+    assert arguments[arguments.index("--max-target-bytes") + 1] == "5242880"
+    assert "--allow-local-builds" not in arguments
+    assert Path(arguments[arguments.index("--config") + 1]).name == "semgrep.yaml"
+    environment = options["environment"]
+    assert environment["SEMGREP_SEND_METRICS"] == "off"
+    assert environment["HOME"] != os.environ.get("HOME")
+
+
+def test_semgrep_rejects_silently_skipped_supported_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(adapters.sys, "platform", "linux")
+    (tmp_path / "example.py").write_text("print('synthetic')\n", encoding="utf-8")
+    monkeypatch.setattr(
+        adapters,
+        "run_process",
+        lambda *_a, **_kw: ProcessResult(
+            0, b'{"results":[],"errors":[],"paths":{"scanned":[]}}', b""
+        ),
+    )
+    with pytest.raises(ScannerExecutionError, match="skipped"):
+        adapters.run_semgrep(tmp_path, timeout_seconds=30)
+
+
+def test_semgrep_rejects_missing_or_outside_coverage_paths(tmp_path: Path) -> None:
+    data = {"results": [], "errors": []}
+    with pytest.raises(ScannerExecutionError, match="coverage"):
+        adapters.parse_semgrep_output(json.dumps(data).encode(), tmp_path, expected_paths=set())
+    data["paths"] = {"scanned": [str(tmp_path.parent / "outside.py")]}
+    with pytest.raises(ScannerExecutionError, match="skipped"):
+        adapters.parse_semgrep_output(json.dumps(data).encode(), tmp_path, expected_paths=set())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Native Semgrep disabled on Windows")
+def test_semgrep_real_local_rules_and_empty_target(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    binary_dir = Path(__file__).parents[2] / "tools" / "semgrep" / ".venv" / "bin"
+    if (binary_dir / "semgrep").is_file():
+        monkeypatch.setenv("PATH", str(binary_dir) + os.pathsep + os.environ["PATH"])
+    elif shutil.which("semgrep") is None:
+        pytest.skip("Install the isolated Semgrep tool environment")
+    target = tmp_path / "target"
+    target.mkdir()
+    sources = {
+        "example.py": 'import subprocess\nsubprocess.run("PRIVATE_SENTINEL", shell=True)\n',
+        "example.js": "eval(PRIVATE_SENTINEL);\n",
+        "example.go": (
+            'package main\nimport "os/exec"\n'
+            'func main(){exec.Command("sh", "-c", "PRIVATE_SENTINEL")}\n'
+        ),
+    }
+    for name, content in sources.items():
+        (target / name).write_text(content, encoding="utf-8")
+    (tmp_path / "outside.js").write_text("eval(OUTSIDE_SENTINEL);\n", encoding="utf-8")
+    process, findings = adapters.run_semgrep(target, timeout_seconds=90)
+    assert {finding.external_id for finding in findings} == {
+        "python-subprocess-shell",
+        "javascript-eval",
+        "go-shell-command",
+    }
+    assert "PRIVATE_SENTINEL" not in repr(findings)
+    assert "OUTSIDE_SENTINEL" not in repr(findings)
+    assert not any("outside.js" in path for path in json.loads(process.stdout)["paths"]["scanned"])
+    assert all(
+        (target / name).read_text(encoding="utf-8") == text for name, text in sources.items()
+    )
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    (empty / "readme.txt").write_text("no supported languages", encoding="utf-8")
+    assert adapters.run_semgrep(empty, timeout_seconds=90)[1] == ()
+    large = tmp_path / "large"
+    large.mkdir()
+    (large / "large.py").write_text(
+        "#" + "x" * 1_100_000 + '\nimport subprocess\nsubprocess.run("test", shell=True)\n',
+        encoding="utf-8",
+    )
+    assert adapters.run_semgrep(large, timeout_seconds=90)[1][0].external_id == (
+        "python-subprocess-shell"
+    )
+    (large / ".semgrepignore").write_text("large.py\n", encoding="utf-8")
+    with pytest.raises(ScannerExecutionError, match="skipped"):
+        adapters.run_semgrep(large, timeout_seconds=90)
+
+
 def test_local_database_scanner_commands_disable_scanner_network_requests(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -153,7 +490,7 @@ def test_local_database_scanner_commands_disable_scanner_network_requests(
     adapters.run_trivy_sbom(tmp_path, timeout_seconds=30, offline=True)
     adapters.run_trivy_findings(tmp_path, timeout_seconds=30, offline=True)
 
-    assert "--offline" in commands[0]
+    assert commands[0][:4] == ["osv-scanner", "scan", "source", "--offline"]
     trivy_local_flags = {
         "--skip-db-update",
         "--skip-java-db-update",
@@ -163,6 +500,40 @@ def test_local_database_scanner_commands_disable_scanner_network_requests(
     }
     assert trivy_local_flags.issubset(commands[1])
     assert trivy_local_flags.issubset(commands[2])
+
+
+def test_osv_real_offline_database(tmp_path: Path) -> None:
+    if os.environ.get("CICLOSEC_TEST_OSV_OFFLINE_SMOKE") != "1":
+        pytest.skip("Run only in an isolated container without network access")
+    if shutil.which("osv-scanner") is None:
+        pytest.fail("The isolated test requires OSV-Scanner")
+    target = tmp_path / "source"
+    target.mkdir()
+    (target / "requirements.txt").write_text("smokepackage==1.0\n", encoding="utf-8")
+    cache = tmp_path / "cache"
+    archive = cache / "osv-scalibr" / "PyPI" / "all.zip"
+    archive.parent.mkdir(parents=True)
+    vulnerability = {
+        "id": "PYSEC-2026-99999",
+        "modified": "2026-01-01T00:00:00Z",
+        "published": "2026-01-01T00:00:00Z",
+        "affected": [{
+            "package": {"ecosystem": "PyPI", "name": "smokepackage"},
+            "ranges": [{"type": "ECOSYSTEM", "events": [
+                {"introduced": "0"}, {"fixed": "2.0"},
+            ]}],
+        }],
+    }
+    with zipfile.ZipFile(archive, "w") as archive_file:
+        archive_file.writestr("PYSEC-2026-99999.json", json.dumps(vulnerability))
+    _, findings = adapters.run_osv_scanner(
+        target, timeout_seconds=90, offline=True, cache_directory=str(cache)
+    )
+    assert any(item.external_id == "PYSEC-2026-99999" for item in findings)
+    with pytest.raises(ScannerExecutionError):
+        adapters.run_osv_scanner(
+            target, timeout_seconds=90, offline=True, cache_directory=str(tmp_path / "missing")
+        )
 
 
 def test_local_database_inspection_reports_missing_and_present_caches(tmp_path: Path) -> None:
@@ -1272,7 +1643,7 @@ def test_repository_scan_rechecks_revocation_between_external_operations(
     assert not result.sbom_documents.exists()
 
 
-@pytest.mark.parametrize("revoke_after", ["inspect", "sbom"])
+@pytest.mark.parametrize("revoke_after", ["inspect", "sbom", "findings"])
 def test_image_scan_rechecks_docker_permission_between_external_operations(
     monkeypatch: pytest.MonkeyPatch, revoke_after: str
 ) -> None:
@@ -1324,6 +1695,7 @@ def test_image_scan_rechecks_docker_permission_between_external_operations(
         "run_trivy_image_findings",
         lambda *_a, **_k: operation("findings", (ProcessResult(0, b"", b""), ())),
     )
+    monkeypatch.setattr(services, "scanner_version", lambda *_a, **_k: operation("version", "test"))
 
     result = services.scan_registered_container_image(scan.pk)
 
@@ -2725,6 +3097,397 @@ def test_github_archive_extraction_accepts_expected_repository_layout(
     assert (extracted / "requirements.txt").read_text(encoding="utf-8") == "Flask==2.2.0\n"
 
 
+def test_ruff_findings_are_recorded_as_code_quality(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from ciclosec.mcp.server import list_findings
+    from ciclosec.scans.report_presentation import recommendations
+    from ciclosec.scans.reports import build_report
+
+    asset = Asset.objects.create(name="python", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(
+        asset=asset, owner="example", repository_name="python", credential_env="TEST_GITHUB_TOKEN"
+    )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    (tmp_path / "example.py").write_text("print(MISSING_NAME)\n", encoding="utf-8")
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("TEST_GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(services.settings.CICLOSEC_CONFIG.scanning.execution, "enable_ruff", True)
+    sbom = json.loads(SBOM_FIXTURE.read_text(encoding="utf-8"))
+    monkeypatch.setattr(
+        services, "run_trivy_sbom", lambda *_a, **_k: (ProcessResult(0, b"", b""), sbom)
+    )
+    monkeypatch.setattr(
+        services, "run_osv_scanner", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(
+        services, "run_trivy_findings", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(services, "list_dependabot_alerts", lambda *_a: [])
+    monkeypatch.setattr(services, "scanner_version", lambda exe, *_a, **_k: f"{exe} 1.0")
+
+    result = services.scan_repository_checkout(scan, tmp_path)
+
+    assert result.status == ScanRun.Status.SUCCEEDED
+    finding = result.findings.get(source=Finding.Source.RUFF)
+    assert finding.kind == Finding.Kind.CODE_QUALITY
+    assert finding.vulnerability is None
+    assert finding.affected_status == Finding.AffectedStatus.NOT_APPLICABLE
+    assert finding.risk_assessment.score is None
+    assert result.metadata["source_results"]["ruff"] == {
+        "status": "available",
+        "finding_count": 1,
+    }
+    assert result.metadata["scanner_executions"]["ruff"]["version"] == "ruff 1.0"
+    assert "MISSING_NAME" not in json.dumps(result.metadata)
+    reader = get_user_model().objects.create_user(username="ruff-reader")
+    client = APIClient()
+    client.force_authenticate(reader)
+    response = client.get(f"/api/scans/{scan.pk}/")
+    assert response.status_code == 200
+    assert response.data["metadata"]["source_results"]["ruff"]["finding_count"] == 1
+    mcp_findings = list_findings(asset_id=asset.pk)
+    assert mcp_findings.items[0].kind == Finding.Kind.CODE_QUALITY
+    assert mcp_findings.items[0].source == Finding.Source.RUFF
+    guidance = recommendations(build_report(scan_id=scan.pk))
+    assert any("no representan por sí solos vulnerabilidades" in item for item in guidance)
+
+
+def test_unavailable_ruff_leaves_repository_scan_partial_without_exposing_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    asset = Asset.objects.create(name="python", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(
+        asset=asset, owner="example", repository_name="python", credential_env="TEST_GITHUB_TOKEN"
+    )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    monkeypatch.setenv("TEST_GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(services.settings.CICLOSEC_CONFIG.scanning.execution, "enable_ruff", True)
+    sbom = json.loads(SBOM_FIXTURE.read_text(encoding="utf-8"))
+    monkeypatch.setattr(
+        services, "run_trivy_sbom", lambda *_a, **_k: (ProcessResult(0, b"", b""), sbom)
+    )
+    monkeypatch.setattr(
+        services, "run_osv_scanner", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(
+        services, "run_trivy_findings", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(services, "list_dependabot_alerts", lambda *_a: [])
+    monkeypatch.setattr(services, "scanner_version", lambda exe, *_a, **_k: f"{exe} 1.0")
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise ScannerExecutionError("private-ruff-error-sentinel")
+
+    monkeypatch.setattr(services, "run_ruff", fail)
+    result = services.scan_repository_checkout(scan, tmp_path)
+    assert result.status == ScanRun.Status.PARTIAL
+    assert result.metadata["source_results"]["ruff"] == {
+        "status": "unavailable",
+        "finding_count": None,
+    }
+    assert result.metadata["scanner_executions"]["ruff"]["diagnostic"] == "ruff_unavailable"
+    assert "private-ruff-error-sentinel" not in json.dumps(result.metadata)
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_semgrep_results_are_persisted_without_false_vulnerability_correlation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unavailable: bool
+) -> None:
+    from ciclosec.mcp.server import list_findings
+    from ciclosec.scans.report_presentation import recommendations
+    from ciclosec.scans.reports import build_report
+
+    asset = Asset.objects.create(name="sast", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(
+        asset=asset, owner="example", repository_name="sast", credential_env="TEST_GITHUB_TOKEN"
+    )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    monkeypatch.setenv("TEST_GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(
+        services.settings.CICLOSEC_CONFIG.scanning.execution, "enable_semgrep", True
+    )
+    sbom = json.loads(SBOM_FIXTURE.read_text(encoding="utf-8"))
+    monkeypatch.setattr(
+        services, "run_trivy_sbom", lambda *_a, **_k: (ProcessResult(0, b"", b""), sbom)
+    )
+    monkeypatch.setattr(
+        services, "run_osv_scanner", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(
+        services, "run_trivy_findings", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(services, "list_dependabot_alerts", lambda *_a: [])
+    monkeypatch.setattr(services, "scanner_version", lambda exe, *_a, **_k: f"{exe} 1.0")
+    monkeypatch.setattr(services, "semgrep_version", lambda *_a, **_k: "1.188.0")
+    data = {
+        "results": [
+            {
+                "check_id": "javascript-eval",
+                "path": str(tmp_path / "example.js"),
+                "start": {"line": 2},
+                "extra": {"message": "PRIVATE_SAST_SENTINEL"},
+            }
+        ],
+        "errors": [],
+    }
+
+    def scan_source(*_args: object, **_kwargs: object):
+        if unavailable:
+            raise ScannerExecutionError("PRIVATE_SAST_SENTINEL")
+        return ProcessResult(0, b"", b""), adapters.parse_semgrep_output(
+            json.dumps(data).encode(), tmp_path
+        )
+
+    monkeypatch.setattr(services, "run_semgrep", scan_source)
+    result = services.scan_repository_checkout(scan, tmp_path)
+    execution = result.metadata["scanner_executions"]["semgrep"]
+    assert execution["version"] == "1.188.0"
+    assert "PRIVATE_SAST_SENTINEL" not in json.dumps(result.metadata)
+    if unavailable:
+        assert result.status == ScanRun.Status.PARTIAL
+        assert execution["diagnostic"] == "semgrep_unavailable"
+        assert execution["finding_count"] is None
+    else:
+        assert result.status == ScanRun.Status.SUCCEEDED
+        finding = result.findings.get(source=Finding.Source.SEMGREP)
+        assert finding.kind == Finding.Kind.CODE_SECURITY
+        assert finding.vulnerability is None
+        assert finding.affected_status == Finding.AffectedStatus.NOT_APPLICABLE
+        assert finding.risk_assessment.score is None
+        assert execution["finding_count"] == 1
+        assert list_findings(asset_id=asset.pk).items[0].kind == Finding.Kind.CODE_SECURITY
+        guidance = recommendations(build_report(scan_id=scan.pk))
+        assert any("coincidencia SAST" in text for text in guidance)
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_gitleaks_findings_and_failure_are_redacted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unavailable: bool
+) -> None:
+    from ciclosec.mcp.server import list_findings
+    from ciclosec.scans.reports import build_report
+
+    asset = Asset.objects.create(name="secrets", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(
+        asset=asset, owner="example", repository_name="secrets", credential_env="TEST_GITHUB_TOKEN"
+    )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    monkeypatch.setenv("TEST_GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(
+        services.settings.CICLOSEC_CONFIG.scanning.execution, "enable_gitleaks", True
+    )
+    sbom = json.loads(SBOM_FIXTURE.read_text(encoding="utf-8"))
+    monkeypatch.setattr(
+        services, "run_trivy_sbom", lambda *_a, **_k: (ProcessResult(0, b"", b""), sbom)
+    )
+    monkeypatch.setattr(
+        services, "run_osv_scanner", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(
+        services, "run_trivy_findings", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(services, "list_dependabot_alerts", lambda *_a: [])
+    monkeypatch.setattr(services, "scanner_version", lambda exe, *_a, **_k: f"{exe} 1.0")
+    item = {
+        "RuleID": "generic-api-key",
+        "File": str(tmp_path / "example.txt"),
+        "StartLine": 1,
+        "Secret": "PRIVATE_SECRET_SENTINEL",
+    }
+
+    def scan_source(*_args: object, **_kwargs: object):
+        if unavailable:
+            raise ScannerExecutionError("PRIVATE_SECRET_SENTINEL")
+        return ProcessResult(1, b"", b""), adapters.parse_gitleaks_output(
+            json.dumps([item]).encode(), tmp_path
+        )
+
+    monkeypatch.setattr(services, "run_gitleaks", scan_source)
+    result = services.scan_repository_checkout(scan, tmp_path)
+    execution = result.metadata["scanner_executions"]["gitleaks"]
+    assert execution["version"] == "gitleaks 1.0"
+    assert "PRIVATE_SECRET_SENTINEL" not in json.dumps(result.metadata)
+    if unavailable:
+        assert result.status == ScanRun.Status.PARTIAL
+        assert execution["diagnostic"] == "gitleaks_unavailable"
+        assert execution["finding_count"] is None
+    else:
+        assert result.status == ScanRun.Status.SUCCEEDED
+        finding = result.findings.get(source=Finding.Source.GITLEAKS)
+        assert finding.kind == Finding.Kind.SECRET
+        assert finding.vulnerability is None
+        assert "PRIVATE_SECRET_SENTINEL" not in str(finding.evidence)
+        assert execution["finding_count"] == 1
+        assert list_findings(asset_id=asset.pk).items[0].source == Finding.Source.GITLEAKS
+        client = APIClient()
+        client.force_authenticate(get_user_model().objects.create_user(username="secret-reader"))
+        response = client.get(f"/api/scans/{scan.pk}/")
+        assert response.status_code == 200
+        assert "PRIVATE_SECRET_SENTINEL" not in json.dumps(response.data)
+        assert "PRIVATE_SECRET_SENTINEL" not in repr(build_report(scan_id=scan.pk))
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_hadolint_findings_and_failure_are_reported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unavailable: bool
+) -> None:
+    from ciclosec.mcp.server import list_findings
+    from ciclosec.scans.reports import build_report
+
+    asset = Asset.objects.create(name="dockerfile", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(
+        asset=asset,
+        owner="example",
+        repository_name="dockerfile",
+        credential_env="TEST_GITHUB_TOKEN",
+    )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    monkeypatch.setenv("TEST_GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(
+        services.settings.CICLOSEC_CONFIG.scanning.execution, "enable_hadolint", True
+    )
+    sbom = json.loads(SBOM_FIXTURE.read_text(encoding="utf-8"))
+    monkeypatch.setattr(
+        services, "run_trivy_sbom", lambda *_a, **_k: (ProcessResult(0, b"", b""), sbom)
+    )
+    monkeypatch.setattr(
+        services, "run_osv_scanner", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(
+        services, "run_trivy_findings", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(services, "list_dependabot_alerts", lambda *_a: [])
+    monkeypatch.setattr(services, "scanner_version", lambda exe, *_a, **_k: f"{exe} 1.0")
+    item = {
+        "code": "DL3007",
+        "file": str(tmp_path / "Dockerfile"),
+        "line": 1,
+        "message": "PRIVATE_DOCKERFILE_SENTINEL",
+    }
+
+    def scan_source(*_args: object, **_kwargs: object):
+        if unavailable:
+            raise ScannerExecutionError("PRIVATE_DOCKERFILE_SENTINEL")
+        return ProcessResult(1, b"", b""), adapters.parse_hadolint_output(
+            json.dumps([item]).encode(), tmp_path, {"Dockerfile"}
+        )
+
+    monkeypatch.setattr(services, "run_hadolint", scan_source)
+    result = services.scan_repository_checkout(scan, tmp_path)
+    execution = result.metadata["scanner_executions"]["hadolint"]
+    assert execution["version"] == "hadolint 1.0"
+    assert "PRIVATE_DOCKERFILE_SENTINEL" not in json.dumps(result.metadata)
+    if unavailable:
+        assert result.status == ScanRun.Status.PARTIAL
+        assert execution["diagnostic"] == "hadolint_unavailable"
+    else:
+        assert result.status == ScanRun.Status.SUCCEEDED
+        finding = result.findings.get(source=Finding.Source.HADOLINT)
+        assert finding.kind == Finding.Kind.CODE_QUALITY
+        assert finding.vulnerability is None
+        assert finding.affected_status == Finding.AffectedStatus.NOT_APPLICABLE
+        assert execution["finding_count"] == 1
+        assert list_findings(asset_id=asset.pk).items[0].source == Finding.Source.HADOLINT
+        assert "PRIVATE_DOCKERFILE_SENTINEL" not in repr(build_report(scan_id=scan.pk))
+        client = APIClient()
+        client.force_authenticate(get_user_model().objects.create_user(username="docker-reader"))
+        response = client.get(f"/api/scans/{scan.pk}/")
+        assert response.status_code == 200
+        assert "PRIVATE_DOCKERFILE_SENTINEL" not in json.dumps(response.data)
+
+
+@pytest.mark.parametrize(
+    ("unavailable", "docker_authorized"), [(False, True), (True, True), (True, False)]
+)
+def test_checkov_findings_and_partial_scope_are_reported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unavailable: bool, docker_authorized: bool
+) -> None:
+    from ciclosec.mcp.server import list_findings
+    from ciclosec.scanners.checkov import parse_checkov_output
+    from ciclosec.scans.reports import build_report
+
+    asset = Asset.objects.create(name="iac", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(
+        asset=asset, owner="example", repository_name="iac", credential_env="TEST_GITHUB_TOKEN"
+    )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    monkeypatch.setenv("TEST_GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(
+        services.settings.CICLOSEC_CONFIG.scanning.execution, "enable_checkov", True
+    )
+    monkeypatch.setattr(services.settings.CICLOSEC_CONFIG.docker, "enabled", True)
+    monkeypatch.setattr(
+        services.settings.CICLOSEC_CONFIG.docker, "allow_local_daemon", docker_authorized
+    )
+    sbom = json.loads(SBOM_FIXTURE.read_text(encoding="utf-8"))
+    monkeypatch.setattr(
+        services, "run_trivy_sbom", lambda *_a, **_k: (ProcessResult(0, b"", b""), sbom)
+    )
+    monkeypatch.setattr(
+        services, "run_osv_scanner", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(
+        services, "run_trivy_findings", lambda *_a, **_k: (ProcessResult(0, b"", b""), ())
+    )
+    monkeypatch.setattr(services, "list_dependabot_alerts", lambda *_a: [])
+    monkeypatch.setattr(services, "scanner_version", lambda exe, *_a, **_k: f"{exe} 1.0")
+    (tmp_path / "main.tf").write_text("synthetic", encoding="utf-8")
+    payload = json.dumps(
+        {
+            "summary": {
+                "failed": 1,
+                "skipped": 0,
+                "parsing_errors": 0,
+                "checkov_version": "3.4.14",
+            },
+            "results": {
+                "failed_checks": [
+                    {
+                        "check_id": "CKV_AWS_18",
+                        "file_abs_path": "/ciclosec-repository/main.tf",
+                        "file_line_range": [1, 1],
+                        "code_block": "PRIVATE_IAC_SENTINEL",
+                    }
+                ]
+            },
+        }
+    ).encode()
+
+    def scan_source(*_args: object, **_kwargs: object):
+        if not docker_authorized:
+            pytest.fail("Checkov must not access the Docker daemon")
+        if unavailable:
+            raise ScannerExecutionError("PRIVATE_IAC_SENTINEL")
+        return ProcessResult(1, payload, b""), parse_checkov_output(payload, tmp_path)
+
+    monkeypatch.setattr(services, "run_checkov", scan_source)
+    result = services.scan_repository_checkout(scan, tmp_path)
+    execution = result.metadata["scanner_executions"]["checkov"]
+    assert result.status == ScanRun.Status.PARTIAL
+    assert execution["scope"] == "local_snapshot"
+    assert "PRIVATE_IAC_SENTINEL" not in json.dumps(result.metadata)
+    if unavailable:
+        assert execution["diagnostic"] == "checkov_unavailable"
+        assert execution["version"] is None
+        if not docker_authorized:
+            assert any("not authorized" in warning for warning in result.warnings)
+    else:
+        assert execution["version"] == "checkov 3.4.14"
+        assert execution["finding_count"] == 1
+        assert "checkov_partial_scope" in result.metadata["diagnostic_codes"]
+        finding = result.findings.get(source=Finding.Source.CHECKOV)
+        assert finding.kind == Finding.Kind.CODE_SECURITY
+        assert finding.vulnerability is None
+        assert list_findings(asset_id=asset.pk).items[0].source == Finding.Source.CHECKOV
+        assert "PRIVATE_IAC_SENTINEL" not in repr(build_report(scan_id=scan.pk))
+        client = APIClient()
+        client.force_authenticate(get_user_model().objects.create_user(username="iac-reader"))
+        response = client.get(f"/api/scans/{scan.pk}/")
+        assert response.status_code == 200
+        assert "PRIVATE_IAC_SENTINEL" not in json.dumps(response.data)
+
+
 def test_scan_persists_sbom_and_redacted_findings(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -2786,6 +3549,14 @@ def test_scan_persists_sbom_and_redacted_findings(
         "trivy": {"status": "available", "finding_count": 2},
         "github_dependabot": {"status": "available", "finding_count": 0},
     }
+    execution = result.metadata["scanner_executions"]
+    assert execution["osv_scanner"]["status"] == "available"
+    assert execution["osv_scanner"]["finding_count"] == 1
+    assert execution["osv_scanner"]["version"] == "osv-scanner 1.0.0"
+    assert execution["osv_scanner"]["diagnostic"] is None
+    assert execution["trivy"]["finding_count"] == 2
+    assert execution["trivy"]["duration_ms"] >= 0
+    assert "SECRET_VALUE_SENTINEL" not in json.dumps(execution)
     secret_finding = result.findings.get(kind=Finding.Kind.SECRET)
     assert "SECRET_VALUE_SENTINEL" not in json.dumps(secret_finding.evidence)
     osv_finding = result.findings.get(source=Finding.Source.OSV_SCANNER)
@@ -2916,7 +3687,7 @@ def test_scanner_partial_result_keeps_sbom_and_warnings(
     )
 
     def fail_osv(*_args: object, **_kwargs: object) -> None:
-        raise ScannerExecutionError("Required scanner is unavailable: osv-scanner")
+        raise ScannerExecutionError("private-scanner-error-sentinel")
 
     monkeypatch.setattr(services, "run_osv_scanner", fail_osv)
     monkeypatch.setattr(
@@ -2944,6 +3715,11 @@ def test_scanner_partial_result_keeps_sbom_and_warnings(
         "status": "available",
         "finding_count": 0,
     }
+    execution = result.metadata["scanner_executions"]["osv_scanner"]
+    assert execution["diagnostic"] == "osv_unavailable"
+    assert execution["finding_count"] is None
+    assert execution["duration_ms"] >= 0
+    assert "private-scanner-error-sentinel" not in json.dumps(result.metadata)
     result.refresh_from_db()
     assert result.metadata["diagnostic_codes"] == ["osv_unavailable"]
 
@@ -3310,6 +4086,12 @@ def test_local_container_image_scan_persists_sbom_findings_and_digest(
     assert counts["current" if source_change == "none" else "source_changed"] == 1
     assert result.metadata["image_source"] == "docker"
     assert result.metadata["image_digest"] == image_id
+    assert result.metadata["source_results"]["trivy"] == {
+        "status": "available",
+        "finding_count": 2,
+    }
+    assert result.metadata["scanner_executions"]["trivy"]["version"] == "Trivy 0.1.0"
+    assert result.metadata["scanner_executions"]["trivy"]["duration_ms"] >= 0
     secret_finding = result.findings.get(kind=Finding.Kind.SECRET)
     assert "SECRET_VALUE_SENTINEL" not in json.dumps(secret_finding.evidence)
 
@@ -3354,6 +4136,10 @@ def test_image_optional_errors_do_not_expose_exception_text(
         "trivy_version_unavailable",
     ]
     assert scan.warnings == ["Trivy image findings unavailable.", "Trivy version unavailable."]
+    assert scan.metadata["scanner_executions"]["trivy"]["diagnostic"] == (
+        "image_findings_unavailable"
+    )
+    assert scan.metadata["scanner_executions"]["trivy"]["version"] is None
     reader = get_user_model().objects.create_user(username="image-error-reader")
     client = APIClient()
     client.force_authenticate(reader)

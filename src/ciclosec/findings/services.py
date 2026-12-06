@@ -10,7 +10,7 @@ from typing import Any
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Prefetch, Q, QuerySet
+from django.db.models import F, Prefetch, Q, QuerySet
 from django.utils import timezone
 from packageurl import PackageURL
 
@@ -29,6 +29,7 @@ from ciclosec.intelligence.models import (
     Vulnerability,
     VulnerabilityAlias,
 )
+from ciclosec.intelligence.providers import DISTRIBUTION_OSV_ECOSYSTEMS
 
 RISK_POLICY_VERSION = "risk-v1"
 MAX_CORRELATION_EVIDENCE = 50
@@ -291,7 +292,10 @@ def _package_scopes(
         raw_record = record.raw_record
         if not isinstance(raw_record, dict):
             raise CorrelationError("Advisory record payload is not a JSON object")
-        if record.provider == AdvisoryRecord.Provider.OSV:
+        if (
+            record.provider == AdvisoryRecord.Provider.OSV
+            or record.provider in DISTRIBUTION_OSV_ECOSYSTEMS
+        ):
             affected_items = raw_record.get("affected")
             if not isinstance(affected_items, list):
                 mark_unknown_scope(record)
@@ -349,7 +353,10 @@ def _scope_version_result(
 ) -> tuple[bool | None, str]:
     if not version:
         return None, Finding.Confidence.LOW
-    if record.provider == AdvisoryRecord.Provider.OSV:
+    if (
+        record.provider == AdvisoryRecord.Provider.OSV
+        or record.provider in DISTRIBUTION_OSV_ECOSYSTEMS
+    ):
         return _evaluate_osv_affected(version, scope)
     expression = scope.get("vulnerable_version_range")
     if not isinstance(expression, str) or not expression:
@@ -363,7 +370,11 @@ def _evaluate_applicability(
     records: list[AdvisoryRecord],
     source_statuses: Mapping[str, str],
 ) -> tuple[str, str, list[dict[str, Any]]]:
-    if finding.kind == Finding.Kind.SECRET:
+    if finding.kind in {
+        Finding.Kind.SECRET,
+        Finding.Kind.CODE_QUALITY,
+        Finding.Kind.CODE_SECURITY,
+    }:
         return (
             Finding.AffectedStatus.NOT_APPLICABLE,
             Finding.Confidence.HIGH,
@@ -416,12 +427,22 @@ def _evaluate_applicability(
     evidence = list(incomplete_scope_evidence)
     unresolved_identity = unknown_scope
     for record, ecosystem, package_name, scope in scopes:
-        identity_matches = _package_identity_matches(
-            local_ecosystem,
-            local_name,
-            ecosystem,
-            package_name,
-        )
+        distribution_names = {"deb", "debian", "ubuntu", "apk", "alpine", "rpm", "red hat"}
+        local_family = local_ecosystem.strip().casefold().split(":", 1)[0]
+        source_family = ecosystem.strip().casefold().split(":", 1)[0]
+        if (
+            record.provider in DISTRIBUTION_OSV_ECOSYSTEMS
+            or local_family in distribution_names
+            or source_family in distribution_names
+        ):
+            identity_matches = None
+        else:
+            identity_matches = _package_identity_matches(
+                local_ecosystem,
+                local_name,
+                ecosystem,
+                package_name,
+            )
         version_result: bool | None = None
         version_confidence: str = Finding.Confidence.LOW
         if identity_matches is True:
@@ -846,6 +867,11 @@ def list_finding_summaries(
     affected_status: str | None,
     limit: int,
     offset: int,
+    finding_id: int | None = None,
+    source: str | None = None,
+    search: str | None = None,
+    scan_id: int | None = None,
+    sort: str = "recent",
 ) -> dict[str, Any]:
     """Return bounded, redacted finding and risk summaries."""
     if affected_status is not None and affected_status not in Finding.AffectedStatus.values:
@@ -869,6 +895,24 @@ def list_finding_summaries(
         findings = findings.filter(asset_id=asset_id)
     if affected_status is not None:
         findings = findings.filter(affected_status=affected_status)
+    if finding_id is not None:
+        findings = findings.filter(pk=finding_id)
+    if scan_id is not None:
+        findings = findings.filter(scan_run_id=scan_id)
+    if source is not None:
+        if source not in Finding.Source.values:
+            raise ValueError("Unsupported finding source")
+        findings = findings.filter(source=source)
+    if search and search.strip():
+        term = search.strip()[:200]
+        findings = findings.filter(
+            Q(external_id__icontains=term) | Q(package_name__icontains=term)
+            | Q(asset__name__icontains=term)
+        )
+    if sort == "risk":
+        findings = findings.order_by(F("risk_assessment__score").desc(nulls_last=True), "-id")
+    elif sort != "recent":
+        raise ValueError("Unsupported finding sort order")
     total = findings.count()
     items: list[dict[str, Any]] = []
     for finding in findings[offset : offset + limit]:

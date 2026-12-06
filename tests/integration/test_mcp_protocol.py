@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -21,6 +22,7 @@ from ciclosec.mcp import server as mcp_server
 PROJECT_ROOT = Path(__file__).parents[2]
 READ_ONLY_TOOLS = {
     "list_assets",
+    "get_web_target",
     "get_asset_coverage",
     "list_scan_history",
     "list_sbom_components",
@@ -36,7 +38,9 @@ def test_official_mcp_client_calls_read_only_tools_and_rejects_unsafe_requests(
     asset_id = 42
     scan_id = 84
 
-    def list_assets(*, limit: int, offset: int) -> dict[str, Any]:
+    def list_assets(
+        *, limit: int, offset: int, kind: str | None, enabled: bool | None, search: str | None,
+    ) -> dict[str, Any]:
         return {
             "total": 1,
             "limit": limit,
@@ -73,7 +77,9 @@ def test_official_mcp_client_calls_read_only_tools_and_rejects_unsafe_requests(
             "freshness_windows_seconds": {"repository": 86400},
         }
 
-    def list_scan_history(*, asset_id: int | None, limit: int, offset: int) -> dict[str, Any]:
+    def list_scan_history(
+        *, asset_id: int | None, limit: int, offset: int, status: str | None,
+    ) -> dict[str, Any]:
         return {
             "total": 1,
             "limit": limit,
@@ -93,6 +99,8 @@ def test_official_mcp_client_calls_read_only_tools_and_rejects_unsafe_requests(
                     "warning_count": 0,
                     "has_error": False,
                     "diagnostic_messages": [],
+                    "dispatch_uncertain": False,
+                    "cancellation_pending": False,
                 }
             ],
         }
@@ -144,6 +152,10 @@ def test_official_mcp_client_calls_read_only_tools_and_rejects_unsafe_requests(
         affected_status: str | None,
         limit: int,
         offset: int,
+        source: str | None,
+        search: str | None,
+        scan_id: int | None,
+        sort: str,
     ) -> dict[str, Any]:
         return {
             "total": 1,
@@ -154,7 +166,7 @@ def test_official_mcp_client_calls_read_only_tools_and_rejects_unsafe_requests(
                     "id": 99,
                     "asset_id": asset_id,
                     "asset_name": "mcp-protocol-repository",
-                    "scan_run_id": scan_id,
+                    "scan_run_id": scan_id if scan_id is not None else 84,
                     "asset_source_status": "matched",
                     "vulnerability_id": 1,
                     "canonical_id": "CVE-2026-0099",
@@ -191,6 +203,16 @@ def test_official_mcp_client_calls_read_only_tools_and_rejects_unsafe_requests(
 
     monkeypatch.setattr(mcp_server.asset_services, "list_assets", list_assets)
     monkeypatch.setattr(mcp_server.asset_services, "get_asset_coverage", get_asset_coverage)
+    monkeypatch.setattr(
+        mcp_server.WebTarget.objects,
+        "filter",
+        lambda **kwargs: SimpleNamespace(
+            first=lambda: SimpleNamespace(
+                host="github.com", scheme="https", port=443, path_scope="/", source_revision=0,
+                is_verified=True, verified_at=now, verified_until=now, verified_method="dns",
+            )
+        ),
+    )
     monkeypatch.setattr(mcp_server.scan_services, "list_scan_history", list_scan_history)
     monkeypatch.setattr(mcp_server.inventory_services, "list_asset_components", list_components)
     monkeypatch.setattr(mcp_server.finding_services, "list_finding_summaries", list_findings)
@@ -212,6 +234,9 @@ def test_official_mcp_client_calls_read_only_tools_and_rejects_unsafe_requests(
                 responses = {
                     "list_assets": await client.call_tool("list_assets", {"limit": 1, "offset": 0}),
                     "get_asset_coverage": await client.call_tool("get_asset_coverage", {}),
+                    "get_web_target": await client.call_tool(
+                        "get_web_target", {"asset_id": asset_id}
+                    ),
                     "list_scan_history": await client.call_tool(
                         "list_scan_history",
                         {"asset_id": asset_id, "limit": 10, "offset": 0},

@@ -28,10 +28,12 @@ dejan de autenticarla en la siguiente petición.
 | Generar informes de escaneos por UI/API | No | No | Sí | Sí | Sí |
 | Crear o editar activos y fuentes en UI/API | No | No | No | Sí | Sí |
 | Borrar activos o fuentes por API | No | No | No | No | Sí |
-| Solicitar, programar o cancelar un escaneo en cola en UI/API | No | No | No | Sí | Sí |
+| Solicitar, programar o cancelar un escaneo en cola en UI/API | No | No | No | Sí¹ | Sí |
+| Solicitar cancelación de escaneo web o IP en ejecución en UI/API | No | No | No | Sí | Sí |
 | Revisar o asignar un hallazgo en UI/API | No | No | No | Sí | Sí |
 | Solicitar sincronización manual o consultar su estado detallado en API | No | No | No | Sí | Sí |
 | Consultar y modificar configuración en UI | No | No | No | No | Sí |
+| Gestionar cuentas, grupos y consultar auditorías por API | No | No | No | No | Sí |
 | Django admin: cuentas, grupos y auditorías disponibles | No | No | No | No | Sí |
 | Borrar cuentas desde Django admin | No | No | No | No | No |
 
@@ -42,11 +44,159 @@ un rol. Las peticiones web y las API autenticadas mediante sesión exigen CSRF
 para métodos inseguros; DRF también admite autenticación Basic, que no usa
 protección CSRF de sesión. No exponga estas credenciales ni el servicio sin
 un transporte y despliegue apropiadamente protegidos.
+¹ Solo un superadministrador puede habilitar o reautorizar la programación IP;
+un operador puede deshabilitarla.
+
+### Configuración por API
+
+Un superadministrador activo puede consultar `GET /api/configuration/`. Devuelve
+la revisión y exclusivamente las opciones editables, sin variables de credenciales.
+Para modificar opciones, envía `POST /api/configuration/` con
+`{"revision": 0, "changes": {"notifications.enabled": false}, "confirm": true}`.
+La revisión se obtiene de la lectura; un cambio concurrente devuelve `409`.
+Los cambios utilizan la misma validación, bloqueo y auditoría que el dashboard.
+
+### Cuentas, grupos y auditoría por API
+
+Las rutas `/api/admin/accounts/` y `/api/admin/groups/` permiten listar y crear;
+las rutas `/{id}/` permiten consultar y modificar mediante `PATCH`. Los grupos
+se pueden borrar con `DELETE` y `{"confirm": true}`; las cuentas no se pueden
+borrar. `POST /api/admin/accounts/{id}/password/` cambia o deshabilita la
+contraseña. Las operaciones de escritura exigen `confirm: true`; los campos de
+contraseña son `password1`, `password2` y `usable_password`. Las contraseñas y
+sus hashes no aparecen en respuestas ni auditorías. Emplea transporte seguro.
+
+`GET /api/admin/permissions/` lista identificadores de permisos para asignarlos
+a grupos o cuentas. Las listas aceptan `limit` (1–100) y `offset`.
+`GET /api/admin/audit/?kind=actions|configuration|reports|intelligence` ofrece
+auditoría paginada y redactada. Los mensajes arbitrarios y los valores antiguos
+de configuración no se devuelven. Las operaciones revalidan al superadministrador
+bajo bloqueo y conservan la protección del último administrador con contraseña.
+
+`GET /api/report-history/` pagina el historial propio; un superadministrador
+puede consultar el de todos. `DELETE /api/report-history/{id}/` requiere
+`{"confirm": true}`, aplica el mismo alcance y registra la eliminación.
+
+`GET /api/intelligence/providers/{provider}/` devuelve cobertura, recuentos y
+una página de ejecuciones (`limit` y `offset`). Omite mensajes de error crudos
+y cursores arbitrarios; `has_error` indica si una ejecución registró un error.
+
+`GET /api/findings/` permite filtrar por `asset`, `scan`, `affected_status`,
+`source` y `search` (identificador, paquete o nombre de activo). `sort=risk`
+ordena por prioridad; `sort=recent` conserva el orden cronológico por defecto.
 
 No existe una operación UI/API/MCP de exportación SBOM completa ni una de
 reversión de equivalencias. El comando de reversión de consola usa un operador
 autodeclarado y queda fuera de esta matriz. Los canales MCP tienen una frontera
 de confianza distinta, descrita en [MCP](MCP.md).
+
+## Dominios y servicios web
+
+Registra un activo `domain` o `web_service` en `/api/assets/` y crea su fuente
+en `/api/web-targets/` con `asset` y `host`. Para un servicio web también son
+obligatorios `scheme` (`http` o `https`), `port` y `path_scope` (prefijo de
+ruta). El host se normaliza a IDNA; no se admiten direcciones IP, nombres
+locales, credenciales, puertos embebidos ni URLs en ese campo.
+El prefijo representa una ruta y sus subrutas por segmentos: `/app` no
+autoriza `/application`. Las sondas aplican este límite antes de cada solicitud.
+
+Un operador crea un desafío mediante
+`POST /api/web-targets/{id}/challenge/` con
+`{"method":"dns","confirm":true}` o `{"method":"https","confirm":true}`.
+El valor devuelto caduca en 24 horas. Para DNS se publica como TXT exacto en
+`_ciclosec-verification.<host>`; para HTTPS, como contenido exacto de
+`https://<host>/.well-known/ciclosec-verification.txt`, sin redirecciones.
+El método HTTPS usa siempre el puerto 443 del host, independientemente del
+puerto de servicio registrado. Después, `POST /api/web-targets/{id}/verify/`
+con `{"confirm":true}` comprueba el desafío. Los resultados son `verified`
+(200), `mismatch` (422), `stale` (409) o `unavailable` (503). La comprobación
+requiere resolución DNS y, para HTTPS, conexión saliente explícita.
+
+HTTPS resuelve direcciones IPv4 públicas y conecta a una IP validada sin
+resolverla de nuevo; conserva SNI y validación TLS, no usa proxies ni sigue
+redirecciones. No se admiten destinos IPv6, respuestas comprimidas ni chunked.
+Existen límites de tiempo y tamaño. Estos controles no garantizan la seguridad
+del enrutamiento ni autentican DNSSEC.
+
+La verificación dura 30 días y cualquier cambio de host, esquema, puerto o
+ruta la invalida, incluso si luego se revierte. Cada desafío, resultado y cambio
+de fuente se audita sin guardar el valor del desafío en el historial.
+`GET /api/web-targets/{id}/history/` pagina con `limit` y `offset` (máximo
+100). `GET /api/web-targets/{id}/export/` descarga el alcance y una página de
+historial JSON, sin el desafío; incluye el total para solicitar más páginas.
+La salida contiene dominios y datos de auditoría que pueden ser sensibles.
+Un operador puede solicitar un escaneo bajo demanda con `POST /api/scans/` y
+`{"asset": ID}` cuando esté habilitado y la prueba esté vigente. La operación
+autoriza consultas DNS y hasta dos GET al origen y ruta registrados; no sigue
+redirecciones. La programación web requiere autorización independiente por
+activo. La cola
+guarda la identidad del alcance, la prueba y el documento; se comprueban de
+nuevo antes de cada operación de red y antes de guardar resultados.
+
+Para un servicio web, `GET /api/web-targets/{id}/openapi/` permite a operadores
+consultar el hash y la revisión del alcance. `POST` multipart al mismo endpoint,
+con `file`, `confirm=true` y `source_revision`, sube o reemplaza un documento
+JSON/YAML de hasta 1 MiB. Para eliminarlo se envía `operation=delete`,
+`confirm=true` y `source_revision`. No se devuelve el contenido. El documento
+se guarda en la base de datos y puede contener información sensible; su
+eliminación no borra copias de seguridad. Tras cambiar el alcance debe subirse
+de nuevo para volver a analizarlo. Se rechazan referencias externas y varias
+construcciones YAML; véase [Spectral](../tools/spectral/README.md).
+
+La sonda consulta A, AAAA, CAA y los TXT de SPF y `_dmarc` mediante el resolver
+configurado. Para SPF y DMARC solo cuenta registros que comienzan con la versión
+correspondiente; no evalúa su política ni busca DMARC en dominios superiores.
+Un NXDOMAIN sin evidencia SOA se informa como no disponible. Solo conecta
+a una IPv4 pública validada y fijada. No valida DNSSEC ni CAA heredado. TLS
+valida la cadena y el nombre, e informa la caducidad y el protocolo negociado,
+no todos los protocolos admitidos. Cabeceras, atributos de cookies,
+disponibilidad, redirección y `security.txt` son observaciones limitadas: no se
+almacenan cuerpos ni valores y `security.txt` se omite si queda fuera del
+alcance. Los checks y advertencias figuran en `metadata.web_checks` y
+`warnings`. Se devuelve estado parcial cuando una comprobación necesaria falla.
+Spectral usa un ruleset local reducido, no una auditoría exhaustiva, y requiere
+la imagen aislada instalada y autorización del daemon Docker; si no está
+disponible, el escaneo queda parcial. Sin documento se omite Spectral.
+
+## Resultados de escáner
+
+`GET /api/scans/{id}/coverage/` devuelve estados y datos normalizados por
+fuente sin mensajes de error ni metadatos arbitrarios.
+Las fuentes desconocidas se agrupan como `unknown`, sin mostrar su nombre.
+
+El detalle de un escaneo completado puede incluir `metadata.scanner_executions`
+para las herramientas que generan hallazgos. Cada entrada contiene `status`,
+`finding_count`, `duration_ms`, `version` y `diagnostic`; el recuento y la
+versión pueden ser `null` si no están disponibles. La duración no incluye la
+consulta de versión. No incluye salida completa ni texto de errores. Si falla
+antes de guardar resultados, este campo puede no estar presente. `source_results`
+conserva su formato existente y también identifica Trivy en imágenes locales.
+Estos datos no prueban cobertura completa ni frescura de las bases de datos.
+
+Si un administrador habilita Ruff, sus resultados tienen `source: "ruff"` y
+`kind: "code_quality"`; no son vulnerabilidades confirmadas ni reciben una
+puntuación de vulnerabilidad. Se conservan regla, ruta relativa y línea, no
+mensajes ni fragmentos de código. Un fallo de Ruff deja el escaneo parcial.
+
+Semgrep, cuando está habilitado, devuelve `source: "semgrep"` y
+`kind: "code_security"`. Sus coincidencias requieren revisión y no equivalen a
+un CVE ni prueban explotabilidad. Se conservan regla, ruta y línea, no código
+ni mensajes originales. En Windows nativo el análisis está bloqueado y la
+fuente se informa como no disponible.
+
+Gitleaks, si está habilitado, añade hallazgos `source: "gitleaks"` y
+`kind: "secret"` con la regla genérica. Son posibles secretos, no una
+confirmación: pueden coincidir con hallazgos de Trivy y producir falsos
+positivos. Solo se conserva la regla, la ruta y la línea, no el valor detectado.
+
+Hadolint, cuando está habilitado, devuelve `source: "hadolint"` y
+`kind: "code_quality"` para Dockerfiles; sus avisos requieren revisión y no
+demuestran por sí solos una vulnerabilidad. Se conservan regla, ruta y línea.
+
+Checkov devuelve `source: "checkov"` y `kind: "code_security"`, con regla,
+ruta y línea sin contenido del archivo. `source_results` y
+`scanner_executions` incluyen `scope: "local_snapshot"`; el escaneo general
+queda parcial porque la cobertura de módulos externos no está verificada.
 
 ## Informes de escaneos
 
@@ -62,21 +212,80 @@ no representa necesariamente el estado actual del activo.
 
 `format` es obligatorio y admite `html`, `pdf`, `json`, `csv`, `xlsx`,
 `markdown` y `sarif` (SARIF 2.1.0); HTML se visualiza y los demás se descargan.
-JSON usa `schema_version: "1.0"`. El mismo DTO alimenta ambos canales y MCP.
-La salida contiene identificadores, estados, fechas, resumen de incidencias,
+JSON usa `schema_version: "1.3"`. El mismo DTO alimenta ambos
+canales y MCP. La versión 1.1 añadió `ports`, `web_checks` y `analysis_type`;
+la 1.2 añade diagnósticos normalizados por escaneo, sin errores ni avisos crudos.
+La 1.3 añade cobertura por fuente: estado, recuento, duración, versión numérica
+y código de diagnóstico reconocido cuando estén disponibles. Omite campos
+arbitrarios y las versiones que no se ajustan al formato numérico reconocido.
+Los consumidores estrictos de versiones anteriores deben actualizarse.
+CSV/XLSX añaden columnas al final y filas
+de tipo `port`, `web_check` y `source`; SARIF incluye estas observaciones en las
+propiedades de la ejecución, nunca como resultados de vulnerabilidad.
+Por defecto la salida contiene identificadores, estados, fechas, resumen de incidencias,
 clasificación e identificadores CVE/GHSA con formato reconocido. Omite nombres
-de activos y paquetes, versiones, rutas, descripciones, evidencia, código,
+de activos y paquetes, versiones de paquetes, rutas, descripciones, evidencia, código,
 credenciales, salida cruda y metadatos arbitrarios; consulta el hallazgo por
 su ID en CicloSec para más detalle. El informe no equivale a un SBOM ni acredita
 cobertura completa cuando los escaneos son parciales, fallidos o pendientes.
 
-El límite por solicitud es 500 escaneos, 5000 hallazgos y 1 000 000 bytes por
+Por decisión del usuario, todos los formatos incluyen por defecto las
+observaciones TCP seleccionadas: puerto, estado, servicio, producto, versión
+y método de detección. Producto y versión pueden proceder de respuestas de
+servicios y contener información sensible o texto remoto; protege el informe
+y compártelo solo con destinatarios autorizados. Un puerto abierto no es una
+vulnerabilidad, `table` es una estimación por número y `probed` identifica
+sondas activas. También se incluyen las comprobaciones web y sus resultados
+estructurados permitidos, sin URLs de redirección, cuerpos, cookies ni
+cabeceras sin redactar. Los filtros de afectación solo aplican a hallazgos.
+El estado de cada escaneo debe consultarse antes de interpretar una lista de
+observaciones vacía o parcial; no implica que todos los puertos estén cerrados.
+
+HTML, PDF y Markdown incluyen resumen de severidades, escaneos, recomendaciones
+orientativas y enlaces a NVD o GitHub Advisory Database construidos localmente
+solo para identificadores válidos. XLSX añade una hoja de resumen y filtros.
+Las recomendaciones no prueban afectación ni una versión corregida. Los enlaces
+no se consultan al generar el informe; abrirlos implica contactar al sitio externo.
+
+Opcionalmente, marca **Incluir nombres y versiones de paquetes** en el dashboard
+o usa `include_packages=true` en API para HTML, PDF, Markdown o XLSX. Se incluyen
+los nombres y versiones registrados para hallazgos de vulnerabilidad, que pueden
+ser sensibles o contener texto aportado por el escáner; no se incluyen para
+hallazgos de secretos. Comparte el archivo únicamente con destinatarios de
+confianza. Rutas, títulos, evidencia cruda y versiones corregidas siguen excluidos.
+En PDF, los caracteres de paquetes no representables por la fuente integrada se
+muestran como secuencias Unicode (por ejemplo, `\u4f8b`), sin perder su valor.
+La opción se rechaza para JSON, CSV y SARIF; sus contratos no cambian.
+
+La opción independiente `include_evidence=true` incluye en todos los formatos
+solo indicadores normalizados de correlación para vulnerabilidades: proveedor,
+estado de la fuente, coincidencia de paquete, resultado de versión y alcance
+incompleto. Se omiten identificadores, nombres, rutas y evidencia cruda de la
+correlación, así como cualquier evidencia de hallazgos de secretos. La opción
+queda registrada en el historial y la auditoría; por defecto está desactivada.
+
+El límite por solicitud es 500 escaneos, 5000 hallazgos, 5000 observaciones
+TCP y 1 000 000 bytes por
 salida; se responde 400 si se excede cualquiera, sin truncar. Acota el período o
 el estado de afectación. Los CSV/XLSX neutralizan valores que puedan interpretarse
 como fórmulas. Parámetros repetidos, desconocidos o inválidos también devuelven
 400. Los informes no se guardan en el servidor; el navegador o cliente puede
 guardar su propia copia y debe protegerla. La consulta puede cambiar mientras
 se generan datos si hay escaneos en curso; no es una instantánea histórica.
+
+El dashboard guarda únicamente metadatos de informes generados con éxito por
+dashboard, API y MCP (actor, fecha, alcance, formato y opciones de paquetes y
+evidencia), no
+el archivo. Cada usuario activo ve y puede borrar sus registros; los
+superadministradores ven y pueden borrar todos. Se conservan sin límite hasta
+borrado manual. Regenerar crea un informe nuevo con datos actuales y puede
+fallar si el recurso ya no existe. La migración incorpora la auditoría MCP
+previa disponible; los informes anteriores de API y dashboard no se pueden
+reconstruir. Borrar una entrada no borra la auditoría MCP independiente.
+Si no se pueden guardar los metadatos no se entrega el informe (503 en HTTP).
+La interfaz interpreta las fechas locales en la zona horaria configurada del
+servidor y rechaza horas ambiguas o inexistentes; la API sigue requiriendo
+ISO 8601 con zona horaria explícita.
 
 Para validar SARIF sin acceso de red durante la prueba, descarga previamente el
 [esquema SARIF 2.1.0](https://json.schemastore.org/sarif-2.1.0.json) y define
@@ -176,6 +385,10 @@ reintentes automáticamente.
 cancela un escaneo no iniciado. No elimina el mensaje del broker ni detiene
 un worker en ejecución; los workers actualizados descartan las entregas de
 escaneos cancelados. El dashboard ofrece la misma acción confirmada.
+Para escaneos web en cola o ejecución, `POST /api/scans/<id>/cancel-web/`
+requiere la misma confirmación. Un `202` significa solicitud pendiente, no
+detención confirmada: el worker termina la operación en curso, limpia Spectral
+y confirma `cancelled`; si no puede confirmar la limpieza, informa `failed`.
 
 Al habilitar o reautorizar una programación desde UI/API se registra actor,
 fecha, ID del activo y canal en la misma transacción que la programación y la
@@ -228,8 +441,9 @@ aplica la matriz de roles de sesión; requiere acceso controlado a la consola.
 La sincronización manual de inteligencia y su estado requieren un operador o
 superadministrador activo; el `POST /api/intelligence/sync/` exige además
 `{"confirm": true}` y CSRF para sesiones. Puede incluir `provider` con uno de
-`nvd`, `osv`, `github_advisories`, `cisa_kev` o `epss`; si se omite, conserva
-la solicitud compatible de todos los proveedores. Antes de crear las reservas, el
+`nvd`, `osv`, `github_advisories`, `cisa_kev`, `epss`, `debian_osv`,
+`ubuntu_osv`, `redhat_osv` o `alpine_osv`; si se omite, solicita
+todos los proveedores. Antes de crear las reservas, el
 servicio bloquea y comprueba al actor en PostgreSQL. Si la revocación se
 confirma antes del bloqueo, no se reservan ni publican trabajos. Una vez
 confirmadas las reservas, la publicación puede continuar aunque se revoque al
@@ -253,6 +467,11 @@ del cursor, no cobertura histórica global; EPSS no demuestra integridad del
 catálogo externo. La evidencia de correlación también
 marca `scope_incomplete` cuando no se pudo interpretar todo el alcance de un
 aviso.
+Los proveedores de distribución son espejos de ecosistema OSV, con ventana
+inicial de 30 días y cobertura no verificada; no envían inventarios locales ni
+confirman automáticamente la afectación de paquetes de distribución. Su
+programación está desactivada por defecto. Consulta
+[procedencia y licencias](SECURITY_SCAN_EXPANSION_PLAN.md#fase-5--proveedores-de-inteligencia-adicionales).
 
 ## Lecturas y privacidad
 
@@ -370,3 +589,20 @@ La decisión se audita y no modifica el estado técnico ni el riesgo calculado.
 El contrato versionado está disponible en `/api/openapi.json` y su página de
 ejemplos en `/api/docs/`. Los endpoints pueden cambiar solo mediante migración
 compatible o nueva versión del contrato.
+# Inventario IP
+
+`POST /api/assets/` permite el tipo `ip_address`. `POST /api/ip-targets/`
+registra su IP pública individual, lista explícita de puertos TCP y límites
+`max_ports`, `timeout_seconds`, `interval_seconds` y `port_delay_seconds`.
+Un superusuario debe llamar a `POST /api/ip-targets/{id}/authorization/` con
+`operation` (`authorize` o `revoke`), `source_revision`, `confirm: true` y,
+para autorizar, una `reference` no sensible. La autorización es una declaración
+auditada, no una prueba técnica de propiedad. El historial paginado está en
+`GET /api/ip-targets/{id}/history/`; el alcance exacto de cada evento se consulta
+en `GET /api/ip-targets/{id}/history/{event_id}/`. Los cambios lo invalidan.
+La solicitud manual habitual en `POST /api/scans/` exige autorización vigente;
+`GET /api/scans/{id}/ports/` devuelve observaciones TCP paginadas.
+`POST /api/scans/{id}/cancel-ip/` con `confirm: true` solicita la detención:
+un `202` significa pendiente, no detenido. Un superusuario puede autorizar
+programación por IP; se respetan el alcance, la caducidad y el intervalo mínimo.
+Los límites y advertencias de Nmap figuran en el plan de expansión.

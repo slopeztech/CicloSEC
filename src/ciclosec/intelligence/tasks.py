@@ -18,11 +18,15 @@ from ciclosec.intelligence.providers import (
     ProviderSyncError,
     SyncOutcome,
     sync_cisa_kev,
+    sync_distribution_osv,
     sync_epss,
     sync_github_advisories,
     sync_nvd,
     sync_osv,
 )
+
+OSV_BATCHES_PER_CHAIN = 10
+OSV_CHAIN_COOLDOWN_SECONDS = 60
 
 
 def _run_provider(task: Any, sync: Callable[[], SyncOutcome]) -> SyncOutcome:
@@ -85,27 +89,113 @@ def sync_cisa_kev_task(self: Any) -> dict[str, Any]:
 )  # type: ignore[untyped-decorator]
 @coordinated_provider("osv")
 @track_manual_sync
-def sync_osv_task(self: Any, batches_remaining: int = 1) -> dict[str, Any]:
-    """Advance the OSV checkpoint with an explicitly bounded chain of batches."""
+def sync_osv_task(self: Any, batches_remaining: int = OSV_BATCHES_PER_CHAIN) -> dict[str, Any]:
+    """Advance OSV in bounded batches until the bootstrap checkpoint is complete."""
     if isinstance(batches_remaining, bool) or not isinstance(batches_remaining, int):
-        raise ValueError("OSV batches_remaining must be an integer between 1 and 10")
-    if not 1 <= batches_remaining <= 10:
-        raise ValueError("OSV batches_remaining must be an integer between 1 and 10")
+        raise ValueError(
+            f"OSV batches_remaining must be an integer between 1 and {OSV_BATCHES_PER_CHAIN}"
+        )
+    if not 1 <= batches_remaining <= OSV_BATCHES_PER_CHAIN:
+        raise ValueError(
+            f"OSV batches_remaining must be an integer between 1 and {OSV_BATCHES_PER_CHAIN}"
+        )
     outcome = _run_provider(self, sync_osv)
 
     payload = _outcome_payload(outcome)
-    if outcome.continue_bootstrap and batches_remaining > 1:
+    if outcome.continue_bootstrap:
+        next_batches_remaining = (
+            batches_remaining - 1 if batches_remaining > 1 else OSV_BATCHES_PER_CHAIN
+        )
+        countdown = 2 if batches_remaining > 1 else OSV_CHAIN_COOLDOWN_SECONDS
         publish_after_commit(
             self,
             sync_osv_task,
             action="continuation",
             payload=payload,
-            kwargs={"batches_remaining": batches_remaining - 1},
-            countdown=2,
+            kwargs={"batches_remaining": next_batches_remaining},
+            countdown=countdown,
         )
     else:
         publish_after_commit(self, reevaluate_findings_task, action="reevaluation", payload=payload)
     return payload
+
+
+def _run_distribution_osv(task: Any, provider: str, batches_remaining: int) -> dict[str, Any]:
+    if isinstance(batches_remaining, bool) or not isinstance(batches_remaining, int):
+        raise ValueError("Invalid distribution OSV batch limit")
+    if not 1 <= batches_remaining <= OSV_BATCHES_PER_CHAIN:
+        raise ValueError("Invalid distribution OSV batch limit")
+    outcome = _run_provider(task, lambda: sync_distribution_osv(provider))
+    payload = _outcome_payload(outcome)
+    if outcome.continue_bootstrap:
+        remaining = batches_remaining - 1 if batches_remaining > 1 else OSV_BATCHES_PER_CHAIN
+        publish_after_commit(
+            task,
+            task,
+            action="continuation",
+            payload=payload,
+            kwargs={"batches_remaining": remaining},
+            countdown=2 if batches_remaining > 1 else OSV_CHAIN_COOLDOWN_SECONDS,
+        )
+    else:
+        publish_after_commit(task, reevaluate_findings_task, action="reevaluation", payload=payload)
+    return payload
+
+
+@shared_task(
+    bind=True,
+    name="ciclosec.intelligence.tasks.sync_debian_osv_task",
+    max_retries=5,
+    acks_late=True,
+)  # type: ignore[untyped-decorator]
+@coordinated_provider("debian_osv")
+@track_manual_sync
+def sync_debian_osv_task(
+    self: Any, batches_remaining: int = OSV_BATCHES_PER_CHAIN
+) -> dict[str, Any]:
+    return _run_distribution_osv(self, "debian_osv", batches_remaining)
+
+
+@shared_task(
+    bind=True,
+    name="ciclosec.intelligence.tasks.sync_ubuntu_osv_task",
+    max_retries=5,
+    acks_late=True,
+)  # type: ignore[untyped-decorator]
+@coordinated_provider("ubuntu_osv")
+@track_manual_sync
+def sync_ubuntu_osv_task(
+    self: Any, batches_remaining: int = OSV_BATCHES_PER_CHAIN
+) -> dict[str, Any]:
+    return _run_distribution_osv(self, "ubuntu_osv", batches_remaining)
+
+
+@shared_task(
+    bind=True,
+    name="ciclosec.intelligence.tasks.sync_redhat_osv_task",
+    max_retries=5,
+    acks_late=True,
+)  # type: ignore[untyped-decorator]
+@coordinated_provider("redhat_osv")
+@track_manual_sync
+def sync_redhat_osv_task(
+    self: Any, batches_remaining: int = OSV_BATCHES_PER_CHAIN
+) -> dict[str, Any]:
+    return _run_distribution_osv(self, "redhat_osv", batches_remaining)
+
+
+@shared_task(
+    bind=True,
+    name="ciclosec.intelligence.tasks.sync_alpine_osv_task",
+    max_retries=5,
+    acks_late=True,
+)  # type: ignore[untyped-decorator]
+@coordinated_provider("alpine_osv")
+@track_manual_sync
+def sync_alpine_osv_task(
+    self: Any, batches_remaining: int = OSV_BATCHES_PER_CHAIN
+) -> dict[str, Any]:
+    return _run_distribution_osv(self, "alpine_osv", batches_remaining)
 
 
 @shared_task(

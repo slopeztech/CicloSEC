@@ -617,8 +617,57 @@ def test_openapi_contract_and_docs_are_available(
     document = contract.json()
     assert document["openapi"] == "3.0.3"
     assert "/api/findings/{id}/decision/" in document["paths"]
+    assert "post" in document["paths"]["/api/scans/{id}/cancel-web/"]
+    assert {"get", "post"} <= document["paths"]["/api/assets/{id}/scan-schedule/"].keys()
     assert docs.status_code == 200
     assert b"/api/openapi.json" in docs.content
+
+
+@pytest.mark.django_db
+def test_openapi_covers_router_operations_and_security(api_client: APIClient) -> None:
+    import re
+
+    from drf_spectacular.validation import validate_schema
+
+    from ciclosec.project.urls import router
+
+    document = api_client.get("/api/openapi.json").json()
+    validate_schema(document)
+    for route in router.urls:
+        pattern = route.pattern.regex.pattern
+        if "(?P<format>" in pattern or not getattr(route.callback, "actions", None):
+            continue
+        pattern = pattern.removeprefix("^").removesuffix("$").replace("\\/", "/")
+        pattern = re.sub(r"\(\?P<([^>]+)>[^)]+\)", r"{\1}", pattern)
+        path = "/api/" + pattern.replace("{pk}", "{id}")
+        assert path in document["paths"]
+        assert set(route.callback.actions) - {"head"} <= document["paths"][path].keys()
+    assert document["components"]["securitySchemes"]["cookieAuth"]["in"] == "cookie"
+    assert document["components"]["securitySchemes"]["basicAuth"]["scheme"] == "basic"
+    assert "202" in document["paths"]["/api/scans/"]["post"]["responses"]
+    assert "ip_address" in next(
+        p for p in document["paths"]["/api/assets/"]["get"]["parameters"] if p["name"] == "kind"
+    )["schema"]["enum"]
+    assert "/api/intelligence/sync/" in document["paths"]
+    assert "/api/configuration/" in document["paths"]
+    assert "/api/navigation-counts/" in document["paths"]
+    assert "202" not in document["paths"]["/api/scans/{id}/cancel-queued/"]["post"]["responses"]
+    assert "202" in document["paths"]["/api/scans/{id}/cancel-web/"]["post"]["responses"]
+
+    def response_schema(path: str) -> dict:
+        return document["paths"][path]["get"]["responses"]["200"]["content"][
+            "application/json"
+        ]["schema"]
+
+    assert set(response_schema("/api/scans/queue-status/")["required"]) == {
+        "queued_count", "queued_limit", "running_count", "running_limit",
+        "delivery_uncertain_count", "queue_full",
+    }
+    assert set(
+        response_schema("/api/scans/{id}/ports/")["properties"]["items"]["items"]["required"]
+    ) == {"port", "state", "service", "product", "version", "detection"}
+    assert "scope" in response_schema("/api/ip-targets/{id}/history/{event_id}/")["required"]
+    assert "sbom_checksum_sha256" in response_schema("/api/assets/{id}/sbom/")["required"]
 
 
 @pytest.mark.django_db

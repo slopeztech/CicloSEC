@@ -23,13 +23,66 @@ from ciclosec.intelligence.models import (
     AdvisoryRecord,
     IntelligenceSource,
     ManualSyncRequest,
+    SyncRun,
     Vulnerability,
     VulnerabilityAlias,
 )
 from ciclosec.inventory.sbom import ingest_sbom
-from ciclosec.scans.models import ScanRun
+from ciclosec.scans.models import ReportHistoryEntry, ScanRun
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("configuration_state")]
+
+
+def test_navigation_counts_are_global_and_report_history_is_private(client: Client) -> None:
+    reader = get_user_model().objects.create_user(username="nav-reader")
+    other = get_user_model().objects.create_user(username="nav-other")
+    admin = get_user_model().objects.create_superuser(username="nav-admin", password="test")
+    asset = Asset.objects.create(name="nav-asset", kind=Asset.Kind.REPOSITORY)
+    scan = ScanRun.objects.create(asset=asset, scanner_name="test", status=ScanRun.Status.RUNNING)
+    ScanRun.objects.create(asset=asset, scanner_name="queued", status=ScanRun.Status.QUEUED)
+    Finding.objects.create(
+        scan_run=scan,
+        asset=asset,
+        source=Finding.Source.TRIVY,
+        kind=Finding.Kind.VULNERABILITY,
+        fingerprint="f" * 64,
+    )
+    for actor in (reader, other):
+        ReportHistoryEntry.objects.create(
+            actor=actor,
+            asset_id_value=asset.pk,
+            format="json",
+            channel="api",
+            created_at=timezone.now(),
+        )
+    client.force_login(reader)
+    expected = {"assets": 1, "findings": 1, "running_scans": 1, "reports": 1}
+    for path in (
+        "/",
+        "/assets/",
+        "/findings/",
+        "/sbom/",
+        "/history/",
+        "/reports/",
+        "/intelligence/",
+        "/integrations/",
+    ):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.context["navigation_counts"] == expected
+        assert b'data-navigation-count="findings" title="1 hallazgos' in response.content
+    assert client.get("/", {"asset_id": 999}).context["navigation_counts"] == expected
+    assert client.get("/api/navigation-counts/").json() == expected
+    client.force_login(admin)
+    assert client.get("/api/navigation-counts/").json()["reports"] == 2
+    assert client.get("/settings/").context["navigation_counts"]["reports"] == 2
+
+
+def test_navigation_counts_require_active_authentication(client: Client) -> None:
+    assert client.get("/api/navigation-counts/").status_code == 302
+    user = get_user_model().objects.create_user(username="nav-disabled", is_active=False)
+    client.force_login(user)
+    assert client.get("/api/navigation-counts/").status_code in {302, 403}
 
 
 def test_dashboard_redirects_anonymous_users_to_login(client: Client) -> None:
@@ -240,9 +293,10 @@ def test_authenticated_dashboard_shows_coverage_and_stale_source_status(client: 
     response = client.get("/")
 
     assert response.status_code == 200
-    assert b"Cobertura de escaneos" in response.content
-    assert b"Solo incluye activos registrados y habilitados" in response.content
-    assert b"Sin escanear" in response.content
+    assert b"Cobertura efectiva" in response.content
+    assert b"Cobertura de escaneos" not in response.content
+    assert b"filters-panel" not in response.content
+    assert "En ejecución".encode() in response.content
     assert b"Frescura de fuentes" in response.content
     assert b"Desactualizada" in response.content
     assert b'href="/findings/">Ver hallazgos' in response.content
@@ -336,8 +390,6 @@ def test_dashboard_and_api_show_unverified_and_changed_sources(client: Client) -
     api = client.get("/api/dashboard/")
 
     assert page.status_code == 200
-    assert "Fuente modificada o ausente" in page.content.decode()
-    assert "Identidad desconocida" in page.content.decode()
     assert page.context["coverage_percent"] == 0
     assert api.status_code == 200
     assert api.json()["coverage"]["counts"]["source_changed"] == 1
@@ -374,6 +426,67 @@ def test_intelligence_page_shows_effective_provider_coverage(client: Client) -> 
         if source["freshness"].provider == AdvisoryRecord.Provider.NVD
     )
     assert nvd["freshness"].coverage_start_at is not None
+
+
+def test_intelligence_provider_detail_shows_version_records_and_run_history(
+    client: Client,
+) -> None:
+    user = get_user_model().objects.create_user(username="provider-detail-user")
+    client.force_login(user)
+    IntelligenceSource.objects.create(
+        provider=AdvisoryRecord.Provider.EPSS,
+        status=IntelligenceSource.Status.CURRENT,
+        last_attempt_at=timezone.now(),
+        last_success_at=timezone.now(),
+        confirmed_cursor={"model_version": "v2026.06.15", "coverage_complete": False},
+    )
+    vulnerability = Vulnerability.objects.create(canonical_id="CVE-2026-1234")
+    AdvisoryRecord.objects.create(
+        vulnerability=vulnerability,
+        provider=AdvisoryRecord.Provider.EPSS,
+        external_id="CVE-2026-1234",
+    )
+    SyncRun.objects.create(
+        provider=AdvisoryRecord.Provider.EPSS,
+        mode=SyncRun.Mode.FULL,
+        status=SyncRun.Status.SUCCEEDED,
+        records_fetched=1,
+        records_processed=1,
+        cursor_after={"coverage_complete": False},
+    )
+
+    response = client.get("/intelligence/epss/")
+
+    assert response.status_code == 200
+    assert b"v2026.06.15" in response.content
+    assert b"1 / 1" in response.content
+    assert b"Cobertura parcial o no global" in response.content
+    assert b"Historial de actualizaciones" in response.content
+    assert response.context["run_count"] == 1
+    assert client.get("/intelligence/unknown-provider/").status_code == 404
+    IntelligenceSource.objects.create(
+        provider=AdvisoryRecord.Provider.OSV,
+        confirmed_cursor={"coverage_complete": False, "review_required": True},
+    )
+    osv_detail = client.get("/intelligence/osv/")
+    assert osv_detail.status_code == 200
+    assert b"alias ambiguos no se fusionaron con varios CVE" in osv_detail.content
+    assert osv_detail.context["osv_review_required"] is True
+    listing = client.get("/intelligence/")
+    assert b"/intelligence/epss/" in listing.content
+
+
+@pytest.mark.parametrize("provider", ["debian_osv", "ubuntu_osv", "redhat_osv", "alpine_osv"])
+def test_distribution_provider_detail_discloses_mirror_and_partial_coverage(
+    client: Client, provider: str
+) -> None:
+    user = get_user_model().objects.create_user(username="distribution-detail-user")
+    client.force_login(user)
+    response = client.get(f"/intelligence/{provider}/")
+    assert response.status_code == 200
+    assert b"OSV.dev" in response.content
+    assert b"no una descarga directa" in response.content
+    assert b"no est\xc3\xa1n verificados" in response.content
 
 
 def test_dashboard_filters_activity_and_rejects_invalid_values(client: Client) -> None:
@@ -509,8 +622,25 @@ def test_dashboard_live_refresh_returns_only_the_server_rendered_panels(
 
     assert response.status_code == 200
     assert b'id="dashboard-live-content"' in response.content
-    assert b'id="coverage-title"' in response.content
+    assert b'id="running-title"' in response.content
     assert b"<html" not in response.content
+
+
+def test_running_panel_excludes_queued_and_finished_work(client: Client) -> None:
+    client.force_login(get_user_model().objects.create_user(username="running-user"))
+    asset = Asset.objects.create(name="running-asset", kind=Asset.Kind.REPOSITORY)
+    running = ScanRun.objects.create(asset=asset, scanner_name="running-scanner", status="running")
+    ScanRun.objects.create(asset=asset, scanner_name="queued-scanner", status="queued")
+    SyncRun.objects.create(provider="nvd", mode="incremental", status="running")
+    SyncRun.objects.create(provider="epss", mode="incremental", status="succeeded")
+
+    response = client.get("/", HTTP_X_CICLOSEC_LIVE="dashboard")
+
+    assert response.context["active_scan_count"] == 1
+    assert response.context["active_sync_count"] == 1
+    assert f"/history/{running.pk}/".encode() in response.content
+    assert b"running-scanner" in response.content
+    assert b"queued-scanner" not in response.content
 
 
 def test_dashboard_shows_actionable_historical_risks_and_recent_local_cves(client: Client) -> None:
@@ -1213,6 +1343,26 @@ def test_scan_detail_distinguishes_empty_source_from_unavailable_source(client: 
     assert "no disponible" in content
     assert "base local, fecha sin verificar" in content
     assert "CicloSec no pudo verificar su actualidad" in content
+
+
+@pytest.mark.parametrize("sources", [{}, {
+    "web_posture": {"status": "available", "finding_count": 0},
+    "spectral": {"status": "skipped", "finding_count": None},
+}])
+def test_scan_detail_shows_web_checks_once(client: Client, sources: dict) -> None:
+    user = get_user_model().objects.create_user(username="web-check-viewer")
+    client.force_login(user)
+    asset = Asset.objects.create(name="web", kind=Asset.Kind.WEB_SERVICE)
+    scan = ScanRun.objects.create(
+        asset=asset, scanner_name="web-posture",
+        metadata={
+            "source_results": sources,
+            "web_checks": {"http": {"status": "available", "value": {"status": 200}}},
+        },
+    )
+    content = client.get(f"/history/{scan.pk}/").content.decode()
+    assert content.count("Comprobaciones web") == 1
+    assert content.count("http: disponible") == 1
 
 
 def test_scan_detail_explains_absent_historical_diagnostics(client: Client) -> None:

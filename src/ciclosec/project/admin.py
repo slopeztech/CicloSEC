@@ -22,7 +22,11 @@ from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest
 
-from ciclosec.assets.services import ASSET_DELETION_AUDIT_MESSAGE, ASSET_WRITE_AUDIT_MESSAGES
+from ciclosec.assets.services import (
+    ASSET_DELETION_AUDIT_MESSAGE,
+    ASSET_MCP_DELETION_AUDIT_MESSAGE,
+    ASSET_WRITE_AUDIT_MESSAGES,
+)
 from ciclosec.common.models import ConfigurationState
 from ciclosec.intelligence.models import ManualSyncAuditEntry
 from ciclosec.scans.models import ReportAuditEntry
@@ -32,6 +36,17 @@ _SCHEDULE_AUDIT_DETAILS = {
     message: (operation, channel)
     for operation, messages in SCHEDULE_AUDIT_MESSAGES.items()
     for channel, message in messages.items()
+}
+_SCAN_CHANGE_DETAILS = {
+    **{message: ("Cancelación en cola", channel)
+       for channel, message in SCAN_AUDIT_MESSAGES[CHANGE].items()},
+    **{
+        f"Requested {kind} scan cancellation via {channel}": (
+            f"Cancelación {kind}", channel
+        )
+        for kind in ("IP", "WEB")
+        for channel in ("API", "dashboard", "MCP")
+    },
 }
 
 
@@ -307,12 +322,14 @@ class ManualSyncAuditAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
 
 
 class ReportAuditAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
-    list_display = ("created_at", "actor", "asset_id_value", "scan_id_value", "format")
+    list_display = (
+        "created_at", "actor", "asset_id_value", "scan_id_value", "format", "include_packages"
+    )
     list_select_related = ("actor",)
     ordering = ("-created_at", "-id")
     readonly_fields = (
         "actor", "asset_id_value", "scan_id_value", "start", "end", "affected_status", "format",
-        "created_at",
+        "include_packages", "include_evidence", "created_at",
     )
 
     def has_view_permission(self, request: HttpRequest, obj: Any = None) -> bool:
@@ -353,11 +370,15 @@ class SecurityAuditAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
                         action_flag=CHANGE,
                         change_message__in=ASSET_WRITE_AUDIT_MESSAGES[CHANGE].values(),
                     )
-                    | Q(action_flag=DELETION, change_message=ASSET_DELETION_AUDIT_MESSAGE)
+                    | Q(action_flag=DELETION, change_message__in=[
+                        ASSET_DELETION_AUDIT_MESSAGE, ASSET_MCP_DELETION_AUDIT_MESSAGE,
+                    ])
                 )
                 & Q(
                     content_type__app_label="assets",
-                    content_type__model__in=("asset", "repository", "containerimage"),
+                    content_type__model__in=(
+                        "asset", "repository", "containerimage", "webtarget", "iptarget",
+                    ),
                 )
                 | Q(
                     content_type__app_label="assets",
@@ -374,7 +395,7 @@ class SecurityAuditAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
                         )
                         | Q(
                             action_flag=CHANGE,
-                            change_message__in=SCAN_AUDIT_MESSAGES[CHANGE].values(),
+                            change_message__in=_SCAN_CHANGE_DETAILS,
                         )
                     )
                 )
@@ -384,7 +405,10 @@ class SecurityAuditAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
     @admin.display(description="Acción")
     def operation(self, obj: LogEntry) -> str:
         if obj.content_type and obj.content_type.app_label == "scans":
-            return {ADDITION: "Solicitud manual", CHANGE: "Cancelación en cola"}[obj.action_flag]
+            return (
+                "Solicitud manual" if obj.action_flag == ADDITION
+                else _SCAN_CHANGE_DETAILS[obj.change_message][0]
+            )
         if obj.change_message in _SCHEDULE_AUDIT_DETAILS:
             operation, _ = _SCHEDULE_AUDIT_DETAILS[obj.change_message]
             return {
@@ -396,6 +420,8 @@ class SecurityAuditAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
     @admin.display(description="Canal", ordering="change_message")
     def channel(self, obj: LogEntry) -> str:
         if obj.content_type and obj.content_type.app_label == "scans":
+            if obj.action_flag == CHANGE:
+                return _SCAN_CHANGE_DETAILS[obj.change_message][1]
             return next(
                 channel
                 for channel, message in SCAN_AUDIT_MESSAGES[obj.action_flag].items()
@@ -405,6 +431,8 @@ class SecurityAuditAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
             return _SCHEDULE_AUDIT_DETAILS[obj.change_message][1]
         if obj.action_flag == DELETION and obj.change_message == ASSET_DELETION_AUDIT_MESSAGE:
             return "API"
+        if obj.action_flag == DELETION and obj.change_message == ASSET_MCP_DELETION_AUDIT_MESSAGE:
+            return "MCP"
         return next(
             channel
             for channel, message in ASSET_WRITE_AUDIT_MESSAGES[obj.action_flag].items()

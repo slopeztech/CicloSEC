@@ -5,19 +5,32 @@
   <div class="detail-grid">
     <section class="panel">
       <h2>API local</h2>
-      <p class="detail-copy">La API requiere autenticación y ofrece consultas de activos, escaneos, hallazgos y cobertura.</p>
+      <p class="detail-copy">La API requiere una cuenta activa mediante sesión o autenticación Basic. Las escrituras con sesión requieren CSRF; operaciones y permisos dependen del rol y la configuración.</p>
       <a class="endpoint-link" href="/api/assets/"><code>GET /api/assets/</code><span>↗</span></a>
+      <a class="endpoint-link" href="/api/repositories/"><code>GET /api/repositories/</code><span>↗</span></a>
+      <a class="endpoint-link" href="/api/container-images/"><code>GET /api/container-images/</code><span>↗</span></a>
       <a class="endpoint-link" href="/api/findings/"><code>GET /api/findings/</code><span>↗</span></a>
       <a class="endpoint-link" href="/api/scans/"><code>GET /api/scans/</code><span>↗</span></a>
       <a class="endpoint-link" href="{% url 'api-dashboard' %}"><code>GET /api/dashboard/</code><span>↗</span></a>
+      <a class="endpoint-link" href="/api/scans/queue-status/"><code>GET /api/scans/queue-status/</code><span>↗</span></a>
+      <p class="field-help">También: <code>GET /api/assets/{id}/sbom/</code>, <code>GET /api/reports/</code>, programación de escaneos, cancelación en cola, decisiones de hallazgos y sincronización de inteligencia. Consulta parámetros, límites y permisos antes de operar.</p>
+      <p class="field-help">Ejemplo: <code>GET /api/reports/?scan_id=1&amp;format=json</code>. Elige un escaneo o un activo; las fechas de API deben incluir zona horaria. El informe está limitado y puede contener información sensible si se solicitan paquetes.</p>
       <a class="button button--secondary api-doc-link" href="/api/docs/">Documentación del contrato</a>
+      <a class="button button--secondary api-doc-link" href="/api/openapi.json">OpenAPI JSON</a>
     </section>
     <section class="panel">
       <h2>Servidor MCP</h2>
-      <p class="detail-copy">Servidor local por stdio, de consulta por defecto y sin puerto de red. Las solicitudes de escaneo y la generación de informes requieren habilitación y credenciales de administrador; el servidor no ejecuta escáneres directamente.</p>
+      <p class="detail-copy">Servidor local por stdio, de consulta por defecto y sin puerto de red. Los accesos opcionales requieren habilitación y credenciales de una cuenta staff activa; el servidor no ejecuta escáneres directamente.</p>
       <p class="status {% if mcp_enabled %}status--current{% else %}status--disabled{% endif %}">{% if mcp_enabled %}Habilitado en la configuración{% else %}Deshabilitado en la configuración{% endif %}</p>
       <p class="field-help">Habilítalo en la configuración local y arráncalo desde el directorio del proyecto:</p>
       <pre class="code-block"><code>uv run ciclosec-mcp</code></pre>
+      <h3>Herramientas de consulta</h3>
+      <p class="field-help"><code>list_assets</code>, <code>get_asset_coverage</code>, <code>list_scan_history</code>, <code>list_sbom_components</code>, <code>list_findings</code> y <code>get_intelligence_freshness</code>. <code>get_manual_intelligence_sync_status</code> requiere permisos adicionales.</p>
+      <h3>Operaciones opcionales</h3>
+      <p class="field-help"><code>generate_report</code>, <code>run_scan</code>, <code>review_finding</code> y <code>request_intelligence_sync</code> requieren sus permisos específicos. Las escrituras requieren confirmación; la generación de informes no.</p>
+      <p class="field-help">Las opciones son <code>mcp.allow_report_generation</code>, <code>mcp.allow_run_scan</code>, <code>mcp.allow_finding_decisions</code> y <code>mcp.allow_intelligence_sync</code>. Las operaciones protegidas usan <code>CICLOSEC_MCP_ADMIN_USERNAME</code> y <code>CICLOSEC_MCP_ADMIN_PASSWORD</code> en el entorno del servidor. Nunca publiques sus valores.</p>
+      <p class="field-help">Ejemplo de herramienta: <code>generate_report</code> con <code>{"scan_id": 1, "format": "json"}</code>. Las consultas paginadas admiten hasta 100 registros. El informe queda registrado sin guardar el archivo.</p>
+      <p class="field-help">El host MCP puede acceder a los datos que devuelven sus herramientas y no aplica permisos por activo. Conecta solo hosts de confianza. No hay exportación SBOM completa ni acceso arbitrario al sistema de archivos.</p>
     </section>
   </div>
 {% endblock %}

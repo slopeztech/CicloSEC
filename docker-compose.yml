@@ -60,7 +60,9 @@ services:
       CICLOSEC_REDIS_URL: redis://redis:6379/0
     volumes:
       - ./config/ciclosec.yaml:/app/config/ciclosec.yaml:ro
-    command: ["python", "manage.py", "runserver", "0.0.0.0:8000"]
+    command:
+      ["uvicorn", "ciclosec.project.asgi:application", "--host", "0.0.0.0", "--port", "8000",
+       "--loop", "ciclosec.project.event_loop:new_event_loop"]
     ports:
       - "127.0.0.1:${CICLOSEC_WEB_PORT:-8000}:8000"
     depends_on:

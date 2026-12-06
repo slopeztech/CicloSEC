@@ -44,6 +44,8 @@ def test_example_configuration_loads_with_documented_defaults() -> None:
     assert config.mcp.allow_intelligence_sync is False
     assert config.mcp.allow_finding_decisions is False
     assert config.scanning.execution.allow_repository_scanners_with_network is False
+    assert config.scanning.execution.enable_checkov is True
+    assert CicloSecConfig().scanning.execution.enable_checkov is True
     assert config.scanning.execution.repository_scanner_use_local_databases is False
     assert config.scanning.execution.repository_scanner_osv_db_cache_directory is None
     assert config.scanning.execution.repository_scanner_trivy_cache_directory is None

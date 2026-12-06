@@ -17,7 +17,21 @@ app.autodiscover_tasks()
 app.conf.imports = ("ciclosec.scanners.tasks", "ciclosec.intelligence.tasks")
 
 schedule_entries: tuple[
-    tuple[Literal["cisa_kev", "osv", "github_advisories", "nvd", "epss"], str, str],
+    tuple[
+        Literal[
+            "cisa_kev",
+            "osv",
+            "github_advisories",
+            "nvd",
+            "epss",
+            "debian_osv",
+            "ubuntu_osv",
+            "redhat_osv",
+            "alpine_osv",
+        ],
+        str,
+        str,
+    ],
     ...,
 ] = (
     ("cisa_kev", "1h", "ciclosec.intelligence.tasks.sync_cisa_kev_task"),
@@ -29,6 +43,10 @@ schedule_entries: tuple[
     ),
     ("nvd", "6h", "ciclosec.intelligence.tasks.sync_nvd_task"),
     ("epss", "24h", "ciclosec.intelligence.tasks.sync_epss_task"),
+    ("debian_osv", "24h", "ciclosec.intelligence.tasks.sync_debian_osv_task"),
+    ("ubuntu_osv", "24h", "ciclosec.intelligence.tasks.sync_ubuntu_osv_task"),
+    ("redhat_osv", "24h", "ciclosec.intelligence.tasks.sync_redhat_osv_task"),
+    ("alpine_osv", "24h", "ciclosec.intelligence.tasks.sync_alpine_osv_task"),
 )
 
 

@@ -50,9 +50,10 @@ class ScanRunSerializer(serializers.ModelSerializer[ScanRun]):
         asset = validated_data["asset"]
         return ScanRun.objects.create(
             asset=asset,
-            scanner_name=(
-                "container-image-security"
-                if asset.kind == Asset.Kind.CONTAINER_IMAGE
-                else "repository-security"
-            ),
+            scanner_name={
+                Asset.Kind.CONTAINER_IMAGE: "container-image-security",
+                Asset.Kind.REPOSITORY: "repository-security",
+                Asset.Kind.DOMAIN: "web-posture",
+                Asset.Kind.WEB_SERVICE: "web-posture",
+            }[asset.kind],
         )

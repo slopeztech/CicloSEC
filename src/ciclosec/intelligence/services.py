@@ -9,7 +9,8 @@ from django.utils import timezone
 
 from ciclosec.common.config import duration_seconds
 from ciclosec.common.settings_service import get_effective_config
-from ciclosec.intelligence.models import AdvisoryRecord, IntelligenceSource
+from ciclosec.intelligence.models import AdvisoryRecord, IntelligenceSource, SyncRun
+from ciclosec.intelligence.providers import DISTRIBUTION_OSV_ECOSYSTEMS
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,7 @@ def _coverage_details(
         )
     if provider == AdvisoryRecord.Provider.EPSS:
         return "local_aliases", None, None, coverage_complete
-    if provider == AdvisoryRecord.Provider.OSV:
+    if provider == AdvisoryRecord.Provider.OSV or provider in DISTRIBUTION_OSV_ECOSYSTEMS:
         coverage_end = _cursor_timestamp(cursor.get("modified_since"))
         resume = cursor.get("osv_resume")
         if coverage_complete is False and isinstance(resume, dict):
@@ -114,3 +115,40 @@ def get_source_freshness(provider: str, *, now: datetime | None = None) -> Sourc
         source.last_error,
         *coverage,
     )
+
+
+def get_provider_details(provider: str, *, limit: int, offset: int) -> dict[str, object]:
+    """Return bounded provider activity without raw errors, cursors or advisory records."""
+    if provider not in AdvisoryRecord.Provider.values:
+        raise ValueError("Invalid intelligence provider.")
+    freshness = get_source_freshness(provider)
+    source = IntelligenceSource.objects.filter(provider=provider).first()
+    cursor = source.confirmed_cursor if source and isinstance(source.confirmed_cursor, dict) else {}
+    records = AdvisoryRecord.objects.filter(provider=provider)
+    runs = SyncRun.objects.filter(provider=provider).order_by("-started_at", "-id")
+    return {
+        "provider": provider,
+        "status": freshness.status,
+        "last_attempt_at": freshness.last_attempt_at,
+        "last_success_at": freshness.last_success_at,
+        "source_updated_at": freshness.source_updated_at,
+        "coverage_basis": freshness.coverage_basis,
+        "coverage_start_at": freshness.coverage_start_at,
+        "coverage_end_at": freshness.coverage_end_at,
+        "coverage_complete": freshness.coverage_complete,
+        "review_required": cursor.get("review_required") is True,
+        "record_count": records.count(),
+        "active_record_count": records.filter(is_active=True).count(),
+        "total": runs.count(),
+        "limit": limit,
+        "offset": offset,
+        "items": [
+            {
+                "id": run.pk, "status": run.status, "mode": run.mode,
+                "started_at": run.started_at, "completed_at": run.completed_at,
+                "records_fetched": run.records_fetched, "records_processed": run.records_processed,
+                "records_failed": run.records_failed, "has_error": bool(run.error_summary),
+            }
+            for run in runs[offset:offset + limit]
+        ],
+    }

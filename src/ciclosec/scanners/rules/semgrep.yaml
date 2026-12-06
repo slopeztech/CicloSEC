@@ -1,0 +1,16 @@
+rules:
+  - id: python-subprocess-shell
+    languages: [python]
+    message: Review subprocess invocation with shell enabled.
+    severity: WARNING
+    pattern: subprocess.$F(..., shell=True, ...)
+  - id: javascript-eval
+    languages: [javascript, typescript]
+    message: Review dynamic code evaluation.
+    severity: WARNING
+    pattern: eval(...)
+  - id: go-shell-command
+    languages: [go]
+    message: Review shell command execution.
+    severity: WARNING
+    pattern: exec.Command("sh", "-c", ...)

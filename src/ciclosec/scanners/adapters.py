@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
-from collections.abc import Mapping
+import sys
+import tempfile
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,6 +20,8 @@ DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 SCANNER_EXIT_CODES = frozenset({0, 1})
 SEVERITIES = {"UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL"}
 IMAGE_ID_PATTERN = re.compile(r"^(?:sha256:)?([0-9a-fA-F]{64})$")
+SEMGREP_RULES = frozenset({"python-subprocess-shell", "javascript-eval", "go-shell-command"})
+SEMGREP_SUFFIXES = frozenset({".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go"})
 
 
 @dataclass(frozen=True)
@@ -46,6 +52,43 @@ class ScanOutput:
     findings: tuple[NormalizedFinding, ...]
     tool_versions: dict[str, str]
     warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class FindingScanResult:
+    """Normalized results and safe execution metadata for one scanner invocation."""
+
+    findings: tuple[NormalizedFinding, ...] | None
+    duration_ms: int
+
+    def source_result(self) -> dict[str, int | str | None]:
+        return {
+            "status": "available" if self.findings is not None else "unavailable",
+            "finding_count": len(self.findings) if self.findings is not None else None,
+        }
+
+    def execution_metadata(
+        self, *, version: str | None, diagnostic: str
+    ) -> dict[str, int | str | None]:
+        return {
+            **self.source_result(),
+            "duration_ms": self.duration_ms,
+            "version": version,
+            "diagnostic": diagnostic if self.findings is None else None,
+        }
+
+
+def execute_finding_scanner(
+    scanner: Callable[[], tuple[ProcessResult, tuple[NormalizedFinding, ...]]],
+) -> FindingScanResult:
+    """Run an existing bounded scanner without retaining raw output or exception text."""
+    started = time.monotonic()
+    try:
+        _, findings = scanner()
+    except ScannerExecutionError:
+        findings = None
+    duration_ms = max(0, round((time.monotonic() - started) * 1000))
+    return FindingScanResult(findings=findings, duration_ms=duration_ms)
 
 
 def _decode_json(payload: bytes, *, scanner: str) -> dict[str, Any]:
@@ -349,6 +392,401 @@ def parse_trivy_output(payload: bytes, root: Path) -> tuple[NormalizedFinding, .
     return tuple(findings.values())
 
 
+def parse_ruff_output(payload: bytes, root: Path) -> tuple[NormalizedFinding, ...]:
+    """Keep only fixed rule IDs and locations, never code or tool messages."""
+    try:
+        results = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ScannerExecutionError("Ruff returned invalid JSON") from None
+    if not isinstance(results, list):
+        raise ScannerExecutionError("Ruff returned an invalid result list")
+    findings: dict[str, NormalizedFinding] = {}
+    for result in results:
+        if not isinstance(result, dict):
+            raise ScannerExecutionError("Ruff returned an invalid finding")
+        code = result.get("code")
+        location = result.get("location")
+        source_path = _relative_path(result.get("filename"), root)
+        line = _safe_line(location.get("row")) if isinstance(location, dict) else None
+        if (
+            not isinstance(code, str)
+            or re.fullmatch(r"(?:[A-Z][A-Z0-9]{0,15}|invalid-syntax)", code) is None
+            or not source_path
+            or line is None
+        ):
+            raise ScannerExecutionError("Ruff returned an invalid finding location or rule")
+        fingerprint = _fingerprint("ruff", "code_quality", code, "", "", source_path, line)
+        findings[fingerprint] = NormalizedFinding(
+            source="ruff",
+            kind="code_quality",
+            fingerprint=fingerprint,
+            external_id=code,
+            package_name="",
+            package_version="",
+            severity="UNKNOWN",
+            title=f"Ruff {code}",
+            affected_range="",
+            fixed_version="",
+            source_path=source_path,
+            line_number=line,
+            evidence={"rule_id": code},
+        )
+    return tuple(findings.values())
+
+
+def run_ruff(
+    root: Path,
+    *,
+    timeout_seconds: int,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+) -> tuple[ProcessResult, tuple[NormalizedFinding, ...]]:
+    """Check Python files using fixed local rules without applying changes."""
+    resolved_root = root.resolve()
+    result = run_process(
+        [
+            "ruff",
+            "check",
+            "--isolated",
+            "--no-cache",
+            "--no-fix",
+            "--no-respect-gitignore",
+            "--select",
+            "E4,E7,E9,F",
+            "--output-format",
+            "json",
+            str(resolved_root),
+        ],
+        cwd=resolved_root,
+        timeout_seconds=timeout_seconds,
+        max_output_bytes=max_output_bytes,
+        allowed_exit_codes=SCANNER_EXIT_CODES,
+    )
+    return result, parse_ruff_output(result.stdout, resolved_root)
+
+
+def parse_semgrep_output(
+    payload: bytes, root: Path, *, expected_paths: set[str] | None = None
+) -> tuple[NormalizedFinding, ...]:
+    """Keep only trusted rule IDs and locations from a complete local scan."""
+    document = _decode_json(payload, scanner="Semgrep")
+    results = document.get("results")
+    errors = document.get("errors")
+    if not isinstance(results, list) or not isinstance(errors, list) or errors:
+        raise ScannerExecutionError("Semgrep returned an incomplete or invalid scan")
+    if expected_paths is not None:
+        paths = document.get("paths")
+        scanned = paths.get("scanned") if isinstance(paths, dict) else None
+        if not isinstance(scanned, list) or any(not isinstance(path, str) for path in scanned):
+            raise ScannerExecutionError("Semgrep returned invalid coverage information")
+        scanned_paths = {_relative_path(path, root) for path in scanned}
+        if "" in scanned_paths or not expected_paths.issubset(scanned_paths):
+            raise ScannerExecutionError("Semgrep skipped a supported target")
+    findings: dict[str, NormalizedFinding] = {}
+    for result in results:
+        if not isinstance(result, dict):
+            raise ScannerExecutionError("Semgrep returned an invalid finding")
+        code = result.get("check_id")
+        start = result.get("start")
+        line = _safe_line(start.get("line")) if isinstance(start, dict) else None
+        source_path = _relative_path(result.get("path"), root)
+        if (
+            not isinstance(code, str)
+            or code not in SEMGREP_RULES
+            or not source_path
+            or line is None
+        ):
+            raise ScannerExecutionError("Semgrep returned an invalid finding location or rule")
+        fingerprint = _fingerprint("semgrep", "code_security", code, "", "", source_path, line)
+        findings[fingerprint] = NormalizedFinding(
+            source="semgrep",
+            kind="code_security",
+            fingerprint=fingerprint,
+            external_id=code,
+            package_name="",
+            package_version="",
+            severity="MEDIUM",
+            title=f"Semgrep {code}",
+            affected_range="",
+            fixed_version="",
+            source_path=source_path,
+            line_number=line,
+            evidence={"rule_id": code},
+        )
+    return tuple(findings.values())
+
+
+def _semgrep_environment(directory: str) -> dict[str, str]:
+    return {
+        "HOME": directory,
+        "USERPROFILE": directory,
+        "XDG_CACHE_HOME": directory,
+        "XDG_CONFIG_HOME": directory,
+        "SEMGREP_SETTINGS_FILE": str(Path(directory) / "settings.yml"),
+        "SEMGREP_SEND_METRICS": "off",
+        "SEMGREP_ENABLE_VERSION_CHECK": "false",
+        "OTEL_SDK_DISABLED": "true",
+    }
+
+
+def run_semgrep(
+    root: Path,
+    *,
+    timeout_seconds: int,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+) -> tuple[ProcessResult, tuple[NormalizedFinding, ...]]:
+    """Run only bundled rules, without credentials, metrics or remote rules."""
+    if sys.platform != "linux":
+        raise ScannerExecutionError("Semgrep is supported only on Linux")
+    resolved_root = root.resolve()
+    rules = Path(__file__).resolve().parent / "rules" / "semgrep.yaml"
+    if not rules.is_file():
+        raise ScannerExecutionError("Bundled Semgrep rules are unavailable")
+    expected_paths: set[str] = set()
+
+    def traversal_error(error: OSError) -> None:
+        raise error
+
+    try:
+        for directory, subdirectories, filenames in os.walk(
+            resolved_root, followlinks=False, onerror=traversal_error
+        ):
+            for name in subdirectories:
+                if (Path(directory) / name).is_symlink():
+                    raise ScannerExecutionError("Semgrep target contains a symbolic link")
+            for name in filenames:
+                path = Path(directory) / name
+                if path.suffix.casefold() in SEMGREP_SUFFIXES:
+                    if path.is_symlink():
+                        raise ScannerExecutionError("Semgrep target is a symbolic link")
+                    expected_paths.add(path.relative_to(resolved_root).as_posix())
+    except OSError:
+        raise ScannerExecutionError("Semgrep target discovery failed") from None
+    with tempfile.TemporaryDirectory(prefix="ciclosec-semgrep-") as directory:
+        result = run_process(
+            [
+                "semgrep",
+                "scan",
+                "--config",
+                str(rules),
+                "--json",
+                "--metrics=off",
+                "--disable-version-check",
+                "--no-rewrite-rule-ids",
+                "--jobs=1",
+                "--max-target-bytes",
+                "5242880",
+                "--no-git-ignore",
+                "--disable-nosem",
+                "--no-secrets-validation",
+                str(resolved_root),
+            ],
+            cwd=resolved_root,
+            timeout_seconds=timeout_seconds,
+            max_output_bytes=max_output_bytes,
+            environment=_semgrep_environment(directory),
+        )
+    return result, parse_semgrep_output(result.stdout, resolved_root, expected_paths=expected_paths)
+
+
+def semgrep_version(root: Path, *, timeout_seconds: int) -> str:
+    with tempfile.TemporaryDirectory(prefix="ciclosec-semgrep-") as directory:
+        return scanner_version(
+            "semgrep",
+            root,
+            timeout_seconds=timeout_seconds,
+            environment=_semgrep_environment(directory),
+        )
+
+
+def parse_gitleaks_output(payload: bytes, root: Path) -> tuple[NormalizedFinding, ...]:
+    """Keep only the trusted generic rule and location, never matched text."""
+    try:
+        results = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ScannerExecutionError("Gitleaks returned invalid JSON") from None
+    if not isinstance(results, list):
+        raise ScannerExecutionError("Gitleaks returned an invalid result list")
+    findings: dict[str, NormalizedFinding] = {}
+    for item in results:
+        if not isinstance(item, dict):
+            raise ScannerExecutionError("Gitleaks returned an invalid finding")
+        code = item.get("RuleID")
+        line = _safe_line(item.get("StartLine"))
+        source_path = _relative_path(item.get("File"), root)
+        if code != "generic-api-key" or line is None or not source_path:
+            raise ScannerExecutionError("Gitleaks returned an invalid finding location or rule")
+        fingerprint = _fingerprint("gitleaks", "secret", code, "", "", source_path, line)
+        findings[fingerprint] = NormalizedFinding(
+            source="gitleaks",
+            kind="secret",
+            fingerprint=fingerprint,
+            external_id=code,
+            package_name="",
+            package_version="",
+            severity="UNKNOWN",
+            title="Potential generic secret",
+            affected_range="",
+            fixed_version="",
+            source_path=source_path,
+            line_number=line,
+            evidence={"rule_id": code},
+        )
+    return tuple(findings.values())
+
+
+def run_gitleaks(
+    root: Path,
+    *,
+    timeout_seconds: int,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+) -> tuple[ProcessResult, tuple[NormalizedFinding, ...]]:
+    """Scan a snapshot with the bundled generic rule, without source configuration."""
+    resolved_root = root.resolve()
+    try:
+        with tempfile.TemporaryDirectory(prefix="ciclosec-gitleaks-") as directory:
+            config = Path(directory) / "config.toml"
+            config.write_text("[extend]\nuseDefault = true\n", encoding="utf-8")
+            result = run_process(
+                [
+                    "gitleaks",
+                    "dir",
+                    "--config",
+                    str(config),
+                    "--gitleaks-ignore-path",
+                    directory,
+                    "--ignore-gitleaks-allow",
+                    "--enable-rule",
+                    "generic-api-key",
+                    "--redact",
+                    "--no-banner",
+                    "--report-format",
+                    "json",
+                    "--report-path",
+                    "-",
+                    "--exit-code",
+                    "1",
+                    str(resolved_root),
+                ],
+                cwd=resolved_root,
+                timeout_seconds=timeout_seconds,
+                max_output_bytes=max_output_bytes,
+                allowed_exit_codes=SCANNER_EXIT_CODES,
+                environment={"HOME": directory, "USERPROFILE": directory},
+            )
+    except OSError:
+        raise ScannerExecutionError("Gitleaks temporary configuration unavailable") from None
+    if b"WRN skipping " in result.stderr:
+        raise ScannerExecutionError("Gitleaks skipped a target during the scan")
+    return result, parse_gitleaks_output(result.stdout, resolved_root)
+
+
+def parse_hadolint_output(
+    payload: bytes, root: Path, targets: set[str]
+) -> tuple[NormalizedFinding, ...]:
+    """Keep only rule IDs and locations from the requested Dockerfiles."""
+    try:
+        results = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ScannerExecutionError("Hadolint returned invalid JSON") from None
+    if not isinstance(results, list):
+        raise ScannerExecutionError("Hadolint returned an invalid result list")
+    findings: dict[str, NormalizedFinding] = {}
+    for item in results:
+        if not isinstance(item, dict):
+            raise ScannerExecutionError("Hadolint returned an invalid finding")
+        code = item.get("code")
+        line = _safe_line(item.get("line"))
+        source_path = _relative_path(item.get("file"), root)
+        if (
+            not isinstance(code, str)
+            or re.fullmatch(r"(?:DL|SC)[0-9]{4,5}", code) is None
+            or line is None
+            or source_path not in targets
+        ):
+            raise ScannerExecutionError("Hadolint returned an invalid finding location or rule")
+        fingerprint = _fingerprint("hadolint", "code_quality", code, "", "", source_path, line)
+        findings[fingerprint] = NormalizedFinding(
+            source="hadolint",
+            kind="code_quality",
+            fingerprint=fingerprint,
+            external_id=code,
+            package_name="",
+            package_version="",
+            severity="UNKNOWN",
+            title=f"Hadolint {code}",
+            affected_range="",
+            fixed_version="",
+            source_path=source_path,
+            line_number=line,
+            evidence={"rule_id": code},
+        )
+    return tuple(findings.values())
+
+
+def run_hadolint(
+    root: Path,
+    *,
+    timeout_seconds: int,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+) -> tuple[ProcessResult, tuple[NormalizedFinding, ...]]:
+    """Lint bounded Dockerfile targets without repository configuration or builds."""
+    resolved_root = root.resolve()
+    targets: list[Path] = []
+
+    def traversal_error(error: OSError) -> None:
+        raise error
+
+    try:
+        for directory, _, filenames in os.walk(
+            resolved_root, followlinks=False, onerror=traversal_error
+        ):
+            for name in filenames:
+                lower = name.casefold()
+                if (
+                    lower == "dockerfile"
+                    or lower.startswith("dockerfile.")
+                    or lower.endswith(".dockerfile")
+                ):
+                    path = Path(directory) / name
+                    if path.is_symlink():
+                        raise ScannerExecutionError("Hadolint target is a symbolic link")
+                    targets.append(path)
+                    if len(targets) > 500:
+                        raise ScannerExecutionError("Hadolint target limit exceeded")
+        if not targets:
+            result = run_process(
+                ["hadolint", "--version"],
+                cwd=resolved_root,
+                timeout_seconds=timeout_seconds,
+                max_output_bytes=max_output_bytes,
+            )
+            return result, ()
+        with tempfile.TemporaryDirectory(prefix="ciclosec-hadolint-") as directory:
+            config = Path(directory) / "config.yaml"
+            config.write_text("{}\n", encoding="utf-8")
+            result = run_process(
+                [
+                    "hadolint",
+                    "--config",
+                    str(config),
+                    "--format",
+                    "json",
+                    "--disable-ignore-pragma",
+                    "--",
+                    *(str(path) for path in sorted(targets)),
+                ],
+                cwd=resolved_root,
+                timeout_seconds=timeout_seconds,
+                max_output_bytes=max_output_bytes,
+                allowed_exit_codes=SCANNER_EXIT_CODES,
+                environment={"HOME": directory, "USERPROFILE": directory},
+            )
+    except OSError:
+        raise ScannerExecutionError("Hadolint target discovery or configuration failed") from None
+    target_paths = {path.relative_to(resolved_root).as_posix() for path in targets}
+    return result, parse_hadolint_output(result.stdout, resolved_root, target_paths)
+
+
 def _normalize_image_id(value: object) -> str:
     image_id = _text(value, limit=128)
     match = IMAGE_ID_PATTERN.fullmatch(image_id)
@@ -483,13 +921,11 @@ def run_osv_scanner(
 ) -> tuple[ProcessResult, tuple[NormalizedFinding, ...]]:
     """Run OSV-Scanner in read-only source scan mode."""
     resolved_root = root.resolve()
-    arguments = ["osv-scanner"]
+    arguments = ["osv-scanner", "scan", "source"]
     if offline:
         arguments.append("--offline")
     arguments.extend(
         [
-            "scan",
-            "source",
             "--recursive",
             "--format",
             "json",
@@ -630,6 +1066,7 @@ def scanner_version(
     *,
     timeout_seconds: int,
     max_output_bytes: int = 4096,
+    environment: Mapping[str, str] | None = None,
 ) -> str:
     """Read one scanner version line without inheriting application secrets."""
     result = run_process(
@@ -637,6 +1074,7 @@ def scanner_version(
         cwd=root.resolve(),
         timeout_seconds=min(timeout_seconds, 30),
         max_output_bytes=max_output_bytes,
+        environment=environment,
     )
     try:
         output = result.stdout.decode("utf-8")

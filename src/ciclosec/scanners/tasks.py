@@ -93,6 +93,31 @@ def scan_container_image_task(self: Any, scan_run_id: int) -> dict[str, object]:
     return _run_scan(self, scan_run_id, scan_registered_container_image)
 
 
+@shared_task(
+    bind=True,
+    name="ciclosec.scanners.tasks.scan_web_target_task",
+    acks_late=True,
+    max_retries=None,
+)  # type: ignore[untyped-decorator]
+def scan_web_target_task(self: Any, scan_run_id: int) -> dict[str, object]:
+    """Scan only the registered, currently verified web target."""
+    from ciclosec.scanners.web_scans import scan_registered_web_target
+
+    return _run_scan(self, scan_run_id, scan_registered_web_target)
+
+
+@shared_task(
+    bind=True,
+    name="ciclosec.scanners.tasks.scan_ip_target_task",
+    acks_late=True,
+    max_retries=None,
+)  # type: ignore[untyped-decorator]
+def scan_ip_target_task(self: Any, scan_run_id: int) -> dict[str, object]:
+    from ciclosec.scanners.ip_scans import scan_registered_ip_target
+
+    return _run_scan(self, scan_run_id, scan_registered_ip_target)
+
+
 @shared_task(name="ciclosec.scanners.tasks.process_scan_schedules_task")  # type: ignore[untyped-decorator]
 def process_scan_schedules_task() -> None:
     """Reconcile explicitly enabled scan schedules."""

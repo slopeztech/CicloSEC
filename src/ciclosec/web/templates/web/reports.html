@@ -3,11 +3,58 @@
 {% block content %}
   {% include "web/partials/page_heading.html" with eyebrow="Resultados" title="Informes" description="Genera un informe para un escaneo o para un activo y período." only %}
   <section class="panel">
-    <p>Indica un escaneo o un activo, no ambos. Las fechas incluyen zona horaria y el límite final es exclusivo.</p>
-    <p class="field-help">El informe omite rutas, nombres, evidencia y texto sin validar; un escaneo parcial o fallido no implica cobertura completa. Máximo: 500 escaneos, 5000 hallazgos y 1 MB por informe.</p>
-    <form method="get" action="{% url 'report-render' %}">
+    <h2>Generar informe</h2>
+    <p>Selecciona un escaneo o un activo, no ambos. Las fechas solo se aplican a informes de activo; el límite final es exclusivo.</p>
+    <p class="field-help">Las fechas sin zona se interpretan en la zona configurada del servidor: {{ report_timezone }}. Las horas ambiguas o inexistentes por cambios de horario se rechazan.</p>
+    <p class="field-help">Los informes incluyen por defecto observaciones TCP, incluidos servicios, productos y versiones, que pueden ser sensibles. Compártelos solo con destinatarios autorizados. Un puerto abierto no es una vulnerabilidad. Los paquetes y la evidencia de correlación normalizada se omiten salvo solicitud explícita; las rutas y la evidencia cruda se omiten siempre. Un escaneo parcial o fallido no implica cobertura completa. Máximo: 500 escaneos, 5000 hallazgos, 5000 observaciones TCP y 1 MB por informe.</p>
+    <form method="get" action="{% url 'report-render' %}" class="report-form">
       {% include "web/partials/form_fields.html" with form=form only %}
       <button class="button button--primary" type="submit">Generar informe</button>
     </form>
+  </section>
+  <section class="panel" aria-labelledby="report-history-title">
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">Actividad de informes</p>
+        <h2 id="report-history-title">Informes generados</h2>
+      </div>
+    </div>
+    <p class="field-help">Se conservan metadatos hasta su eliminación manual, no archivos. Regenerar crea un informe nuevo con los datos actuales. Cada usuario ve los suyos; los superusuarios ven todos. Se incluye la auditoría MCP anterior disponible; los informes anteriores de API y panel no se pueden recuperar.</p>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>Fecha</th><th>Usuario</th><th>Origen</th><th>Alcance</th><th>Formato</th><th>Acciones</th></tr></thead>
+        <tbody>
+          {% for row in report_rows %}
+            {% with entry=row.entry %}
+            <tr>
+              <td>{{ entry.created_at|date:"SHORT_DATETIME_FORMAT" }}</td>
+              <td>{{ entry.actor.get_username }}</td>
+              <td>{{ entry.get_channel_display }}</td>
+              <td>
+                {% if entry.scan_id_value %}Escaneo #{{ entry.scan_id_value }}{% else %}Activo #{{ entry.asset_id_value }}{% endif %}
+                {% if entry.start %}<div class="field-help">Desde {{ entry.start|date:"SHORT_DATETIME_FORMAT" }}</div>{% endif %}
+                {% if entry.end %}<div class="field-help">Hasta {{ entry.end|date:"SHORT_DATETIME_FORMAT" }} (exclusivo)</div>{% endif %}
+                {% if entry.affected_status %}<div class="field-help">Afectación: {{ entry.affected_status }}</div>{% endif %}
+              </td>
+              <td>{{ entry.format|upper }}{% if entry.include_packages %} · paquetes{% endif %}{% if entry.include_evidence %} · evidencia{% endif %}</td>
+              <td><div class="report-history-actions">
+                <a class="button button--secondary" href="{% url 'report-render' %}?{{ row.regenerate_query }}">Regenerar</a>
+                <form method="post" action="{% url 'report-delete' entry.pk %}">{% csrf_token %}<button class="button button--quiet" type="submit">Eliminar</button></form>
+              </div></td>
+            </tr>
+            {% endwith %}
+          {% empty %}
+            <tr><td colspan="6">Todavía no hay informes en el historial.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if report_history.paginator.num_pages > 1 %}
+      <nav class="pagination" aria-label="Páginas del historial de informes">
+        {% if report_history.has_previous %}<a href="?page={{ report_history.previous_page_number }}">Anterior</a>{% endif %}
+        <span>Página {{ report_history.number }} de {{ report_history.paginator.num_pages }}</span>
+        {% if report_history.has_next %}<a href="?page={{ report_history.next_page_number }}">Siguiente</a>{% endif %}
+      </nav>
+    {% endif %}
   </section>
 {% endblock %}

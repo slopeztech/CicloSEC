@@ -64,8 +64,24 @@ uv run python manage.py createsuperuser
 Start the web app:
 
 ```powershell
-uv run python manage.py runserver 127.0.0.1:8000
+uv run uvicorn ciclosec.project.asgi:application --host 127.0.0.1 --port 8000 --loop ciclosec.project.event_loop:new_event_loop
 ```
+
+The dashboard uses authenticated server-sent events backed by PostgreSQL
+transaction notifications. Apply migrations before starting; updates committed
+by the web process or a worker refresh the visible page without navigation.
+The connection is renewed every 60 seconds to recheck the session and reconcile
+time-dependent information. Form edits and focused controls defer replacement.
+Navigation counters refresh independently even while a form is being edited.
+They show global registered assets and historical findings, running scan records
+(not queued jobs), and report-history entries visible to the current user;
+superusers see all report entries. Dashboard URL filters do not affect them.
+Running records can be stale after an interrupted process. A failed counter
+refresh is shown in the sidebar and retried on the next event or fallback cycle.
+If the stream, PostgreSQL, ASGI or the 32-stream per-process limit is unavailable,
+the browser displays a warning and refreshes fragments every 10 seconds instead.
+SQLite and `runserver` use this fallback. Generated report files are not updated
+after download. Do not expose this development server to untrusted networks.
 
 Run the Celery worker in another terminal. On Windows, use the `solo` pool:
 
@@ -144,6 +160,11 @@ and audited; none of these fields contains a credential value.
 |---|---|---|---|
 | `scanning.execution.allow_on_demand` | B; false | Web/API/MCP on request | Allows manual scan requests. |
 | `scanning.execution.allow_repository_scanners_with_network` | B; false | Admission and worker checks before sensitive operations | Authorizes network-capable repository scanners; does not interrupt an operation already started. |
+| `scanning.execution.enable_ruff` | B; false | Worker at scan preparation | Opts in to local Python linting; does not stop an invocation already started. |
+| `scanning.execution.enable_semgrep` | B; false | Worker at scan preparation | Opts in to local SAST with bundled rules; does not stop an invocation already started. |
+| `scanning.execution.enable_gitleaks` | B; false | Worker at scan preparation | Opts in to the Gitleaks generic-secret rule; matches require review. |
+| `scanning.execution.enable_hadolint` | B; false | Worker at scan preparation | Opts in to local Dockerfile linting; no images are built. |
+| `scanning.execution.enable_checkov` | B; true | Worker at scan preparation | Enables isolated IaC scanning when Docker is authorized. |
 | `scanning.execution.repository_scanner_use_local_databases` | B; false | Worker at scan preparation; local doctor | Uses configured local databases, but does not prohibit all network access. |
 | `scanning.execution.timeout_seconds` | N; 900, maximum 86400 | Worker at scan preparation | Limits scanner execution; already running processes retain their selected timeout. |
 | `scanning.execution.max_concurrent_scans` | N; 2, maximum 64 | Worker at claim | Limits concurrent scans, without stopping running scans. |
@@ -277,7 +298,10 @@ and local-image safety checks remain enforced by the scan API.
 
 The home page shows up to five high- or critical-risk findings without a
 closed, accepted-risk, or false-positive decision. These are historical
-findings, not a guarantee of current exposure; the dashboard filters apply.
+findings, not a guarantee of current exposure; URL filters still apply even
+though the filter form is no longer shown. The running-activity panel shows
+counts and up to five recorded running scans and provider syncs, not queued
+jobs. Persisted running states can be stale after an interrupted process.
 Recent CVEs are taken from locally synchronized intelligence and shown both
 overall and when linked to a finding, including links through merged
 vulnerability groups. Publication dates must be known, and source freshness
@@ -305,6 +329,181 @@ OSV-Scanner, Trivy, and GitHub Dependabot. Each source is marked available or
 unavailable; successful sources include a finding count, including zero. This
 does not attest to local database freshness or network isolation.
 
+### Scanner integration contract and extension boundaries
+
+Finding scanners use `execute_finding_scanner` with an adapter that invokes
+`run_process` and returns a `ProcessResult` and normalized findings. The
+adapter owns executable detection, explicit arguments, timeout, output limits,
+safe environment, parsing and redaction; the wrapper does not replace these
+controls. It classifies `ScannerExecutionError` as unavailable and propagates
+unexpected exceptions. Authorization must be checked before invoking each
+operation, including version detection. A timeout does not cancel an already
+running scan on user request.
+
+Completed repository and image scans expose `metadata.scanner_executions` for
+the OSV-Scanner and/or Trivy finding invocation. Each entry has `status`,
+`finding_count` (null when unavailable), `duration_ms` (monotonic invocation
+duration, excluding version detection), `version` (null if unavailable) and a
+fixed diagnostic code on failure. Raw output and exception text are not kept
+in these entries. The existing repository `source_results` and `tool_versions`
+remain compatible. An image scan additionally exposes its Trivy finding
+source in `source_results`. These entries are not produced when a scan fails
+before reaching result persistence; SBOM generation and Dependabot are not
+timed by this contract. A successful empty result is not proof of complete
+coverage or up-to-date scanner databases.
+
+Existing admission accepts only repository and local-image assets. Before
+adding another kind, define its source model and immutable source snapshot,
+input and destination validation, explicit authorization and revocation,
+bounded execution, redacted normalized findings, API/MCP/UI representation,
+audit and tests. Update the serializer and shared admission checks, scheduler,
+worker dispatch and worker-side validation together: several current dispatch
+branches assume every non-image asset is a repository and must not be reused
+for an additional kind without an explicit fail-closed branch. Do not accept
+an arbitrary URL or IP until destination, DNS, redirect and scope policies
+are implemented. No new network scan is enabled by this foundation.
+
+Repository and image scans support cancellation only while queued. IP and web
+scans also support cooperative cancellation while running: the worker confirms
+the terminal status after stopping. Web probes finish their current bounded
+operation, and Spectral is stopped and cleaned up before confirming cancellation.
+An unconfirmed Spectral cleanup produces a failure instead of cancellation.
+
+### Optional Python lint with Ruff
+
+Enable `scanning.execution.enable_ruff` in the administrator settings or the
+local YAML to include Ruff in future repository scans. It is disabled by
+default; enabling it does not change scans already being prepared. The Ruff
+binary is a locked runtime dependency and must be present in the worker.
+Ruff uses `--isolated`, `--no-cache`, `--no-fix` and the fixed `E4,E7,E9,F`
+rule selection; repository Ruff configuration and gitignore files are not
+used. Ruff's own default exclusions still apply. It reads local Python files
+without applying fixes or sending source code to a service. The existing
+repository checkout and other scanners may still use the network.
+
+Findings have source `ruff` and kind `code_quality`; they are not CVEs and do
+not receive a vulnerability risk score. Only the rule identifier, relative
+path and line are retained, not Ruff's message, source snippets or fixes.
+Duplicate rule/path/line entries are collapsed. A repository with no Python
+files yields zero findings; zero does not establish complete coverage.
+Unavailable Ruff or a version-query failure makes the scan partial and records
+a fixed diagnostic. See `source_results` and `scanner_executions` for status,
+count, duration and version.
+
+### Optional Semgrep SAST
+
+`scanning.execution.enable_semgrep` is disabled by default. When enabled on
+Linux, the worker runs the bundled rules for Python subprocess calls with
+`shell=True`, JavaScript/TypeScript `eval`, and Go `exec.Command("sh", "-c",
+...)`. These are review signals, not proof of exploitability. This small rule
+set is not comprehensive and may miss indirect calls or other languages.
+Results use source `semgrep` and kind `code_security`; they are not CVE
+findings and currently receive no vulnerability risk score.
+
+The Docker image installs a separately locked Semgrep environment because its
+MCP dependency conflicts with CicloSec's. Semgrep uses local bundled rules,
+one worker, no autofix, no dependency builds, disabled metrics and version
+checks, and an isolated temporary home without application credentials.
+It does not fetch remote rules. These flags are not an operating-system
+network sandbox; the other repository scanners and checkout may use the
+network. The scan records only rule, relative path, line and fixed severity,
+not source snippets, Semgrep messages or raw errors. Any reported Semgrep
+errors make the source unavailable and the scan partial. Git ignore files are
+not used. The worker checks that all supported filename extensions were scanned;
+if Semgrep excludes one, including via its own ignore file or the 5 MiB file
+limit, the source is unavailable rather than reporting complete coverage.
+
+Native Windows execution is blocked: the tested Semgrep version attempted to
+traverse outside the requested target. Use the Linux Docker worker for this
+feature; a Windows worker reports the source unavailable instead of scanning.
+
+### Optional generic-secret detection with Gitleaks
+
+`scanning.execution.enable_gitleaks` is disabled by default. The Docker worker
+contains Gitleaks 8.30.1. Native workers need a compatible `gitleaks` binary
+on their PATH. CicloSec uses only its `generic-api-key` rule, an isolated
+configuration and ignore file, redacted output, no symlink following and no
+Git history. Repository-provided Gitleaks configuration and allow comments do
+not disable this check. The process timeout and output limits apply.
+
+The rule may detect false positives and overlap Trivy on the same line; each
+source is kept separately. A finding retains only its fixed rule, relative
+path and line, not the matched value or source line. A zero result does not
+prove that no secrets are present. An unavailable tool or failed scan makes
+the source unavailable and the overall scan partial. The Gitleaks command is
+local, but this is not an operating-system network sandbox and other
+repository scan operations may still access the network.
+
+### Optional Dockerfile lint with Hadolint
+
+`scanning.execution.enable_hadolint` is disabled by default. The Docker worker
+contains Hadolint 2.15.1; native workers need a compatible binary on PATH. It
+selects files named `Dockerfile`, `Dockerfile.*` or `*.Dockerfile`, with a
+limit of 500 per snapshot. It uses an isolated configuration and disables
+inline ignore pragmas. A Dockerfile symbolic link makes the source unavailable;
+symbolic-link directories are not followed. No image is built and no source
+file is modified.
+
+Findings have source `hadolint` and kind `code_quality`, and retain only rule,
+relative path and line. A match is a review signal rather than proof of a
+vulnerability. A repository with no matching files produces zero findings
+if Hadolint is available; failures and an exceeded limit make the scan partial.
+
+### Optional offline IaC scanning with Checkov
+
+`scanning.execution.enable_checkov` is enabled by default. This Linux-only
+integration additionally requires `docker.enabled`, `docker.allow_local_daemon`
+and an authorized repository scan. Build the image on the Docker daemon used by
+the worker before enabling it:
+
+```shell
+docker build -t ciclosec-checkov:3.4.14-offline-v1 tools/checkov
+```
+
+The worker verifies the local image profile and resolves its immutable image ID
+before execution. The profile label is not a signature; build only from the
+trusted Dockerfile. The upstream image is pinned by digest and the two updated
+Python dependencies are pinned and hash-checked. During scanning the snapshot
+is copied to a temporary Docker volume, never mounted from the host. A helper
+container prepares the copy; Checkov sees it read-only, with networking
+disabled, no Linux capabilities, an unprivileged user, read-only root and
+process, memory and time limits. Containers and their anonymous volume are
+removed after use; daemon failures may prevent immediate cleanup and are
+logged. The Docker daemon and its local storage must be trusted and protected.
+
+Checkov analyzes Terraform, CloudFormation and Kubernetes files in the local
+snapshot; it does not download external modules or render Helm/Kustomize
+projects. Its source is marked
+available when it produces a valid result, but the overall scan remains
+partial because external-module coverage cannot be verified. Parsing errors,
+suppressed checks, unsupported target permissions, symlinks, missing image,
+failed cleanup or execution errors make the source unavailable. Root
+`.checkov.yaml` and `.checkov.yml` files are removed from the temporary copy,
+not the repository, so repository configuration cannot suppress checks.
+Results contain only rule, relative path and line; they have source `checkov`
+and kind `code_security`.
+
+The image is not vulnerability-free: a Trivy scan on 2026-12-05 found no
+critical and 64 high findings without a reported fix after remediation.
+Isolation reduces exposure but does not eliminate those risks; reassess the
+image and its advisories before enabling it and when rebuilding it.
+
+### Offline OpenAPI linting
+
+For web services with an explicitly uploaded OpenAPI document, build the
+Spectral image on the worker's trusted Docker daemon:
+
+```shell
+docker build -t ciclosec-spectral:6.15.0-offline-v1 tools/spectral
+```
+
+The worker needs `docker.enabled` and `docker.allow_local_daemon`; this does
+not grant daemon access where it was not already configured. Spectral runs in
+an isolated, network-disabled container with bounded resources, and uses a
+small fixed ruleset. Documents can contain sensitive data and are stored in the
+database, not returned by the API. See [the adapter guide](../tools/spectral/README.md)
+and [API documentation](API.md) for limitations, upload and removal.
+
 Repository snapshots and Dependabot alerts are read from GitHub. Configure a
 fine-grained token locally through the environment variable named by
 `github.token_env` (default: `CICLOSEC_GITHUB_TOKEN`) or a repository's
@@ -323,8 +522,10 @@ Repository scans do not provide a fully offline workflow: retrieving a
 registered repository and querying Dependabot still require GitHub access. To
 avoid scanner-side network requests, set
 `scanning.execution.repository_scanner_use_local_databases: true`. OSV-Scanner
-then uses its `--offline` mode, which requires a previously populated local
-database. Trivy skips vulnerability/Java database updates, package-identification
+then uses `osv-scanner scan source --offline`, which requires a previously
+populated local database. OSV-Scanner 2.7.1 expects the option after `scan source`;
+placing it before the subcommands can interpret `scan` as a directory. Trivy
+skips vulnerability/Java database updates, package-identification
 requests, version checks, and telemetry. A missing local database can make a
 source unavailable or fail required SBOM generation. CicloSec always marks a
 completed scan partial because it does not verify database freshness. The mode
@@ -418,7 +619,23 @@ The EPSS provider downloads the public feed without transmitting the locally
 known CVE identifiers, then matches scores for those identifiers locally. It
 processes at most 100 batches of 50 identifiers per run and resumes the
 remainder through Celery. Missing scores are retained and feed completeness
-is unverified. Coverage is limited to known CVEs, not the global CVE catalog.
+is unverified. Successful batches still count as provider updates; this is
+separate from global coverage. Coverage is limited to known CVEs, not the global
+CVE catalog. The intelligence page links each provider to its version or
+source date, record totals, coverage, and recent synchronization history.
+
+OSV accepts records up to 8 MiB, imports at most 200 modified records per batch and schedules a bounded chain
+of up to ten batches per task delivery during bootstrap. If the checkpoint is
+still incomplete after a chain, another bounded chain is scheduled after a
+one-minute cooldown. A successful partial batch updates freshness while the
+cursor continues to report incomplete historical coverage.
+
+When an OSV record aliases multiple distinct CVEs (or repeats an equivalence
+that was previously reversed), CicloSec stores the advisory against its primary
+identifier without merging those vulnerabilities. It marks the run partial,
+keeps coverage incomplete, records the affected OSV IDs in the run history, and
+continues advancing the checkpoint so one ambiguous record cannot block the
+rest of the feed. The provider detail page retains a review warning.
 
 After provider synchronization, CicloSec reevaluates persisted findings and
 their linked SBOM occurrences without invoking asset scanners. Package-level

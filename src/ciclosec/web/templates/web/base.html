@@ -26,14 +26,20 @@
           </div>
         </header>
         <main class="page-content" id="main-content" tabindex="-1">
+          {% if active_nav != "dashboard" %}
+            <p id="page-live-status" class="field-help" role="status">Conectando actualización en directo…</p>
+          {% endif %}
+          <div id="page-live-content">
           {% for message in messages %}
             <div class="notice notice--{{ message.tags }}" role="status">{{ message }}</div>
           {% endfor %}
           {% block content %}{% endblock %}
+          </div>
           <footer class="page-footer">CicloSec · Análisis local de activos autorizados</footer>
         </main>
       </div>
     </div>
+    <script src="{% static 'web/live-updates.js' %}" defer></script>
     {% block scripts %}{% endblock %}
   </body>
 </html>

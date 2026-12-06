@@ -142,7 +142,7 @@ def test_reevaluation_is_scheduled_only_after_a_finished_sync(
     assert scheduled == ([True] if expected_scheduled else [])
 
 
-def test_osv_partial_batch_does_not_schedule_automatic_continuation(
+def test_osv_partial_batch_restarts_bounded_chain_after_cooldown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
@@ -151,13 +151,20 @@ def test_osv_partial_batch_does_not_schedule_automatic_continuation(
         lambda: SyncOutcome("osv", "partial", 200, continue_bootstrap=True),
     )
     scheduled: list[bool] = []
-    monkeypatch.setattr(tasks.sync_osv_task, "apply_async", lambda **kwargs: scheduled.append(True))
-    monkeypatch.setattr(tasks.reevaluate_findings_task, "delay", lambda: scheduled.append(True))
+    monkeypatch.setattr(
+        tasks.sync_osv_task, "apply_async", lambda **kwargs: scheduled.append(kwargs)
+    )
+    monkeypatch.setattr(tasks.reevaluate_findings_task, "delay", lambda: pytest.fail("too early"))
 
-    result = tasks.sync_osv_task.run()
+    result = tasks.sync_osv_task.run(batches_remaining=1)
 
     assert result["continue_bootstrap"]
-    assert scheduled == [True]
+    assert scheduled == [
+        {
+            "kwargs": {"batches_remaining": tasks.OSV_BATCHES_PER_CHAIN},
+            "countdown": tasks.OSV_CHAIN_COOLDOWN_SECONDS,
+        }
+    ]
 
 
 def test_osv_continuation_is_explicitly_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -176,4 +183,36 @@ def test_osv_continuation_is_explicitly_bounded(monkeypatch: pytest.MonkeyPatch)
 
     assert scheduled == [{"kwargs": {"batches_remaining": 1}, "countdown": 2}]
     with pytest.raises(ValueError, match="between 1 and 10"):
-        tasks.sync_osv_task.run(batches_remaining=11)
+        tasks.sync_osv_task.run(batches_remaining=tasks.OSV_BATCHES_PER_CHAIN + 1)
+
+
+@pytest.mark.parametrize("provider", ["debian", "ubuntu", "redhat", "alpine"])
+def test_distribution_task_continues_its_own_provider(
+    monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    task = getattr(tasks, f"sync_{provider}_osv_task")
+    seen = []
+    scheduled = []
+    monkeypatch.setattr(
+        tasks,
+        "sync_distribution_osv",
+        lambda value: (
+            seen.append(value) or SyncOutcome(value, "partial", 1, continue_bootstrap=True)
+        ),
+    )
+    monkeypatch.setattr(task, "apply_async", lambda **kwargs: scheduled.append(kwargs))
+    result = task.run(batches_remaining=2)
+    assert result["provider"] == provider + "_osv"
+    assert seen == [provider + "_osv"]
+    assert scheduled == [{"kwargs": {"batches_remaining": 1}, "countdown": 2}]
+
+
+@pytest.mark.parametrize("provider", ["debian_osv", "ubuntu_osv", "redhat_osv", "alpine_osv"])
+def test_distribution_scheduling_is_opt_in(provider: str) -> None:
+    from ciclosec.common.config import CicloSecConfig, IntelligenceProviderConfig
+    from ciclosec.project.celery import build_beat_schedule
+
+    config = CicloSecConfig()
+    assert f"sync-{provider}" not in build_beat_schedule(config)
+    config.intelligence.providers[provider] = IntelligenceProviderConfig(enabled=True)
+    assert build_beat_schedule(config)[f"sync-{provider}"]["task"].endswith(f"sync_{provider}_task")

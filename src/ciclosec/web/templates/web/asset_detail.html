@@ -20,6 +20,16 @@
           <div><dt>Repositorio</dt><dd>{{ asset.repository.owner }}/{{ asset.repository.repository_name }}@{{ asset.repository.ref }}</dd></div>
         {% elif asset.kind == 'container_image' and asset.container_image %}
           <div><dt>Imagen</dt><dd>{{ asset.container_image.image_reference }}</dd></div>
+        {% elif ip_target %}
+          <div><dt>IP</dt><dd>{{ ip_target.address }}</dd></div>
+          <div><dt>Puertos TCP seleccionados</dt><dd>{{ ip_target.ports|length }}</dd></div>
+          <div><dt>Límites</dt><dd>{{ ip_target.timeout_seconds }} s por escaneo · {{ ip_target.interval_seconds }} s entre escaneos · {{ ip_target.port_delay_seconds }} s entre puertos</dd></div>
+        {% elif web_target %}
+          <div><dt>Dominio</dt><dd>{{ web_target.host }}</dd></div>
+          {% if asset.kind == 'web_service' %}
+            <div><dt>Origen</dt><dd>{{ web_target.scheme }}://{{ web_target.host }}:{{ web_target.port }}</dd></div>
+            <div><dt>Alcance de rutas</dt><dd>{{ web_target.path_scope }}</dd></div>
+          {% endif %}
         {% else %}
           <div><dt>Fuente</dt><dd>No configurada</dd></div>
         {% endif %}
@@ -37,14 +47,97 @@
             <button class="button button--primary" type="submit">Solicitar escaneo</button>
           </form>
         {% else %}
-          <span class="field-help">{% if not manual_scans_enabled %}Escaneos bajo demanda deshabilitados.{% elif not asset.enabled %}Activo deshabilitado.{% elif active_scan %}Ya hay un escaneo activo: <a href="{% url 'web-scan-detail' active_scan.pk %}">escaneo #{{ active_scan.pk }}</a>.{% elif not scanner_network_authorized %}Autorización de red para escáneres de repositorios deshabilitada en la configuración de esta interfaz.{% else %}La fuente no está configurada o autorizada para escaneo.{% endif %}</span>
+          <span class="field-help">{% if not manual_scans_enabled %}Escaneos bajo demanda deshabilitados.{% elif not asset.enabled %}Activo deshabilitado.{% elif active_scan %}Ya hay un escaneo activo: <a href="{% url 'web-scan-detail' active_scan.pk %}">escaneo #{{ active_scan.pk }}</a>.{% elif not scanner_network_authorized %}Autorización de red para escáneres de repositorios deshabilitada en la configuración de esta interfaz.{% elif web_target and not web_target.is_verified %}Verifica primero la propiedad del destino.{% else %}La fuente no está configurada o autorizada para escaneo.{% endif %}</span>
         {% endif %}{% endif %}
       </div>
     </section>
+    {% if ip_target %}
+    <section class="panel">
+      <h2>Autorización administrativa IP</h2>
+      <p>Estado: {% if ip_target.is_authorized %}<strong>Autorizada</strong> hasta {{ ip_target.authorized_until|date:"DATETIME_FORMAT" }}{% else %}<strong>No autorizada o caducada</strong>{% endif %}.</p>
+      <p class="field-help">La declaración no prueba la propiedad. Debes tener permiso para todos los puertos seleccionados de esta IP. Cambiar el alcance invalida la autorización; caduca a los 30 días.</p>
+      <details><summary>Revisar puertos TCP autorizados</summary><p>{{ ip_target.ports|join:", " }}</p></details>
+      <p class="field-help">Nmap conecta a cada puerto y puede enviar varias sondas de identificación de servicios. El límite de tasa no restringe todas esas sondas; no se ejecutan scripts ni explotaciones.</p>
+      {% if user.is_superuser %}
+      <form method="post" action="{% url 'ip-authorization' asset.pk %}">
+        {% csrf_token %}<input type="hidden" name="operation" value="authorize"><input type="hidden" name="source_revision" value="{{ ip_target.source_revision }}">
+        <label>Referencia de autorización (sin secretos) <input name="reference" maxlength="128" required></label>
+        <label><input type="checkbox" name="confirm" value="true" required> Confirmo el permiso para esta IP y todos los puertos seleccionados.</label>
+        <button class="button button--primary" type="submit">Autorizar o renovar 30 días</button>
+      </form>
+      {% if ip_target.authorized_until %}
+      <form method="post" action="{% url 'ip-authorization' asset.pk %}">
+        {% csrf_token %}<input type="hidden" name="operation" value="revoke"><input type="hidden" name="source_revision" value="{{ ip_target.source_revision }}">
+        <label><input type="checkbox" name="confirm" value="true" required> Confirmo la revocación.</label>
+        <button class="button button--quiet" type="submit">Revocar autorización</button>
+      </form>
+      {% endif %}
+      {% endif %}
+      <h3>Historial de autorización</h3>
+      <ul class="activity-list">{% for event in ip_authorization_events %}<li>{{ event.created_at|date:"DATETIME_FORMAT" }} · {{ event.outcome }} · {{ event.address }} · revisión {{ event.source_revision }} · {{ event.reference|default:"—" }} <a href="{% url 'iptarget-history-event' ip_target.pk event.pk %}">Ver alcance auditado</a></li>{% empty %}<li>No hay eventos.</li>{% endfor %}</ul>
+    </section>
+    {% elif web_target %}
+    <section class="panel">
+      <h2>Verificación de propiedad</h2>
+      <p>Estado: {% if web_target.is_verified %}<strong>Verificado</strong> hasta {{ web_target.verified_until|date:"DATETIME_FORMAT" }}{% elif web_target.verified_until %}<strong>Caducado</strong>{% else %}<strong>No verificado</strong>{% endif %}.</p>
+      <p class="field-help">La verificación dura 30 días y queda invalidada al cambiar el destino o el alcance. Solicitar un escaneo autoriza únicamente comprobaciones acotadas del origen registrado.</p>
+      {% if user.is_staff or user.is_superuser %}
+        <form method="post" action="{% url 'web-target-verification' asset.pk 'challenge' %}">
+          {% csrf_token %}
+          <label for="verification-method">Método</label>
+          <select id="verification-method" name="method"><option value="dns">DNS TXT</option><option value="https">Archivo HTTPS</option></select>
+          <input type="hidden" name="confirm" value="true">
+          <button class="button button--secondary" type="submit">Crear desafío</button>
+        </form>
+        {% if web_target.challenge %}
+          <p>Desafío válido hasta {{ web_target.challenge_expires_at|date:"DATETIME_FORMAT" }}.</p>
+          {% if web_target.challenge_method == 'dns' %}
+            <p>Publica un registro TXT en <code>_ciclosec-verification.{{ web_target.host }}</code> con el valor exacto:</p>
+          {% else %}
+            <p>Publica un archivo HTTPS sin redirecciones en <code>https://{{ web_target.host }}/.well-known/ciclosec-verification.txt</code> con el valor exacto:</p>
+          {% endif %}
+          <p><code>{{ web_target.challenge }}</code></p>
+          <form method="post" action="{% url 'web-target-verification' asset.pk 'verify' %}">
+            {% csrf_token %}<input type="hidden" name="confirm" value="true">
+            <button class="button button--primary" type="submit">Comprobar propiedad</button>
+          </form>
+        {% endif %}
+      {% endif %}
+      <h3>Historial de verificación</h3>
+      <a class="text-link" href="{% url 'webtarget-export' web_target.pk %}">Exportar alcance e historial (JSON)</a>
+      <ul class="activity-list">
+        {% for event in verification_events %}
+          <li>{{ event.created_at|date:"DATETIME_FORMAT" }} · {{ event.get_outcome_display }} · {{ event.get_method_display|default:"—" }} · {{ event.host }}</li>
+        {% empty %}<li>No hay comprobaciones registradas.</li>{% endfor %}
+      </ul>
+    </section>
+    {% if asset.kind == 'web_service' and user.is_staff or asset.kind == 'web_service' and user.is_superuser %}
+    <section class="panel">
+      <h2>Documento OpenAPI</h2>
+      <p class="field-help">El archivo se almacena en la base de datos y puede contener información sensible. Spectral lo analiza sin red; no se admiten referencias externas.</p>
+      {% if openapi_document %}
+        <p>SHA-256: <code>{{ openapi_document.sha256 }}</code> · Subido: {{ openapi_document.uploaded_at|date:"DATETIME_FORMAT" }}.
+        {% if openapi_document.target_revision != web_target.source_revision %}<strong>El alcance cambió: vuelve a subir el documento para analizarlo.</strong>{% endif %}</p>
+      {% else %}<p>No hay documento adjunto; se omitirá Spectral.</p>{% endif %}
+      <form method="post" enctype="multipart/form-data" action="{% url 'web-target-openapi' asset.pk %}">
+        {% csrf_token %}<input type="hidden" name="confirm" value="true"><input type="hidden" name="source_revision" value="{{ web_target.source_revision }}">
+        <label for="openapi-file">Archivo OpenAPI (JSON o YAML, máximo 1 MiB)</label>
+        <input id="openapi-file" type="file" name="file" accept=".json,.yaml,.yml" required>
+        <button class="button button--secondary" type="submit">Subir o reemplazar</button>
+      </form>
+      {% if openapi_document %}
+      <form method="post" action="{% url 'web-target-openapi' asset.pk %}">
+        {% csrf_token %}<input type="hidden" name="confirm" value="true"><input type="hidden" name="operation" value="delete"><input type="hidden" name="source_revision" value="{{ web_target.source_revision }}">
+        <button class="button button--quiet" type="submit">Eliminar documento</button>
+      </form>
+      {% endif %}
+    </section>
+    {% endif %}
+    {% endif %}
     <section class="panel">
       <h2>Programación de escaneos</h2>
       <p>Estado: {% if scan_schedule.status == 'enabled' %}Habilitada{% elif scan_schedule.status == 'paused' %}Pausada{% else %}Deshabilitada{% endif %}.</p>
-      <p class="field-help">Intervalo: {{ schedule_interval }} desde la finalización. Requiere Beat y un worker activos. Los resultados parciales o fallidos y los cambios de fuente pausan la programación.</p>
+      <p class="field-help">Intervalo: {{ schedule_interval }} desde la finalización. Requiere Beat y un worker activos. Los resultados fallidos o parciales y los cambios de fuente pausan la programación, salvo cuando la única limitación parcial sea el alcance local de Checkov.</p>
       {% if scan_schedule.status == 'paused' %}
         <p class="field-help">{% if scan_schedule.reason == 'scan_failed_or_partial' %}Un escaneo fue fallido o parcial; revisa el historial.{% elif scan_schedule.reason == 'scan_cancelled' %}El último escaneo programado se canceló.{% elif scan_schedule.reason == 'repository_network_disabled' %}Autorización de red para escáneres de repositorios deshabilitada en el proceso de programación.{% elif scan_schedule.reason == 'source_changed' %}La fuente cambió y requiere nueva autorización.{% elif scan_schedule.reason == 'invalid_source' %}El activo o su fuente no están habilitados o configurados para escaneo.{% else %}La programación tiene un estado inconsistente y requiere revisión.{% endif %}</p>
       {% endif %}
@@ -52,11 +145,13 @@
       {% if user.is_staff or user.is_superuser %}
         {% if scan_schedule.status != 'enabled' and not scanner_network_authorized %}
           <p class="field-help">Autorización de red para escáneres de repositorios deshabilitada en la configuración de esta interfaz.</p>
+        {% elif scan_schedule.status != 'enabled' and ip_target and not user.is_superuser %}
+          <p class="field-help">Solo un administrador puede autorizar la programación IP.</p>
         {% elif scan_schedule.status != 'enabled' and scan_schedule.source %}
           <form method="post" action="{% url 'change-scan-schedule' asset.pk %}">
             {% csrf_token %}<input type="hidden" name="enabled" value="true">
             <input type="hidden" name="source_fingerprint" value="{{ scan_schedule.source_fingerprint }}">
-            <p class="field-help">Fuente a autorizar: {% if scan_schedule.source.kind == 'repository' %}{{ scan_schedule.source.provider }} · {{ scan_schedule.source.owner }}/{{ scan_schedule.source.repository }}@{{ scan_schedule.source.ref }} · credencial: {{ scan_schedule.source.credential_env|default:"predeterminada" }}{% else %}{{ scan_schedule.source.reference }}{% endif %}</p>
+            <p class="field-help">Fuente a autorizar: {% if scan_schedule.source.kind == 'repository' %}{{ scan_schedule.source.provider }} · {{ scan_schedule.source.owner }}/{{ scan_schedule.source.repository }}@{{ scan_schedule.source.ref }} · credencial configurada{% elif ip_target %}{{ ip_target.address }} · puertos {{ ip_target.ports|join:", " }}{% elif web_target %}{{ web_target.host }} {% if asset.kind == 'web_service' %}· {{ web_target.scheme }}:{{ web_target.port }}{{ web_target.path_scope }}{% endif %}{% else %}{{ scan_schedule.source.reference }}{% endif %}</p>
             <label><input type="checkbox" name="confirm" value="true" required> Autorizo esta fuente y un primer escaneo inmediato.</label>
             <button class="button button--secondary" type="submit">{% if scan_schedule.status == 'paused' %}Reanudar programación{% else %}Habilitar programación{% endif %}</button>
           </form>

@@ -6,16 +6,15 @@
     <section class="panel">
       <h2>Actualizar proveedores</h2>
       <p class="field-help">La actualización consulta fuentes externas y puede tardar. Enviar una solicitud no confirma que haya terminado.</p>
-      <form method="post" action="{% url 'intelligence-update' %}">
+      <form class="provider-update-form" method="post" action="{% url 'intelligence-update' %}">
         {% csrf_token %}
-        <label for="intelligence-provider">Proveedor</label>
-        <select id="intelligence-provider" name="provider">
-          <option value="">Todos los proveedores</option>
-          {% for provider, label in provider_choices %}
-            <option value="{{ provider }}">{{ label }}</option>
-          {% endfor %}
-        </select>
-        <label><input type="checkbox" name="confirm" value="true" required> Confirmo la consulta a los proveedores externos seleccionados.</label>
+        <div class="form-field"><label for="intelligence-provider">Proveedor</label>
+          <select id="intelligence-provider" name="provider">
+            <option value="">Todos los proveedores</option>
+            {% for provider, label in provider_choices %}<option value="{{ provider }}">{{ label }}</option>{% endfor %}
+          </select>
+        </div>
+        <label class="confirmation"><input type="checkbox" name="confirm" value="true" required> Confirmo la consulta a los proveedores externos seleccionados.</label>
         <button class="button button--primary" type="submit">Solicitar actualización</button>
       </form>
       {% if manual_sync %}
@@ -37,7 +36,7 @@
     <div class="table-wrap"><table class="data-table">
       <thead><tr><th>Proveedor</th><th>Estado</th><th>Último intento</th><th>Último éxito</th><th>Fecha de la fuente</th><th>Cobertura efectiva</th></tr></thead>
       <tbody>{% for source in sources %}<tr>
-        <td class="asset-name">{{ source.label }}</td>
+        <td class="asset-name"><a class="table-link" href="{% url 'intelligence-provider' source.freshness.provider %}">{{ source.label }}</a></td>
         <td><span class="status status--{{ source.freshness.status }}">
           {% if source.freshness.status == 'current' %}Actualizada{% elif source.freshness.status == 'stale' %}Desactualizada{% elif source.freshness.status == 'unavailable' %}No disponible{% else %}Desconocida{% endif %}
         </span></td>

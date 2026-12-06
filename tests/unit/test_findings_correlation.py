@@ -120,6 +120,32 @@ def test_scanner_version_without_sbom_occurrence_is_not_confirmed(
 
 
 @pytest.mark.parametrize(
+    "provider", ["osv", "debian_osv", "ubuntu_osv", "redhat_osv", "alpine_osv"]
+)
+def test_distribution_advisories_do_not_confirm_without_release_matching(
+    correlation_case: tuple[Finding, Vulnerability], provider: str
+) -> None:
+    finding, vulnerability = correlation_case
+    occurrence = finding.component_occurrence
+    assert occurrence is not None
+    occurrence.component.ecosystem = "deb"
+    occurrence.component.save(update_fields=["ecosystem"])
+    AdvisoryRecord.objects.create(
+        vulnerability=vulnerability,
+        provider=provider,
+        external_id="distribution-example",
+        raw_record={
+            "affected": [
+                {"package": {"ecosystem": "Ubuntu", "name": "Flask"}, "versions": ["2.2.0"]}
+            ]
+        },
+    )
+    reevaluate_findings(scan_run_id=finding.scan_run_id)
+    finding.refresh_from_db()
+    assert finding.affected_status == Finding.AffectedStatus.POTENTIAL
+
+
+@pytest.mark.parametrize(
     ("purl", "advisory_ecosystem", "package_name"),
     [
         ("pkg:npm/example@1.2.3", "npm", "example"),

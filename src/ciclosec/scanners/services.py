@@ -6,6 +6,7 @@ import hashlib
 import logging
 import tempfile
 from collections.abc import Iterable
+from functools import partial
 from pathlib import Path
 
 from django.conf import settings
@@ -26,16 +27,24 @@ from ciclosec.intelligence.models import Vulnerability, VulnerabilityAlias
 from ciclosec.inventory.models import ComponentOccurrence
 from ciclosec.inventory.sbom import SBOMValidationError, ingest_sbom, parse_sbom
 from ciclosec.scanners.adapters import (
+    FindingScanResult,
     NormalizedFinding,
+    execute_finding_scanner,
     inspect_local_scanner_databases,
     resolve_local_docker_image,
+    run_gitleaks,
+    run_hadolint,
     run_osv_scanner,
+    run_ruff,
+    run_semgrep,
     run_trivy_findings,
     run_trivy_image_findings,
     run_trivy_image_sbom,
     run_trivy_sbom,
     scanner_version,
+    semgrep_version,
 )
+from ciclosec.scanners.checkov import CHECKOV_SCOPE_WARNING, CHECKOV_VERSION, run_checkov
 from ciclosec.scanners.github import checkout_github_repository, list_dependabot_alerts
 from ciclosec.scanners.process import ScannerExecutionError
 from ciclosec.scans.models import ScanRun
@@ -93,7 +102,7 @@ def persist_findings(
     created = 0
     with transaction.atomic():
         for item in findings:
-            if item.kind == Finding.Kind.SECRET:
+            if item.kind != Finding.Kind.VULNERABILITY:
                 occurrence = None
                 vulnerability = None
             else:
@@ -223,7 +232,7 @@ def _record_failure(scan_run: ScanRun, message: str, code: ScanRun.Diagnostic) -
     scan_run.save(update_fields=["status", "finished_at", "error_summary", "metadata"])
 
 
-def _start_scan(scan_run_id: int, *, kind: str, scanner_name: str) -> ScanRun:
+def _start_scan(scan_run_id: int, *, kind: str | tuple[str, ...], scanner_name: str) -> ScanRun:
     with transaction.atomic():
         scan_run = ScanRun.objects.select_for_update().get(pk=scan_run_id)
         if scan_run.status != ScanRun.Status.QUEUED:
@@ -238,7 +247,7 @@ def _start_scan(scan_run_id: int, *, kind: str, scanner_name: str) -> ScanRun:
                 "Asset is disabled; scan was not started",
                 ScanRun.Diagnostic.ASSET_DISABLED,
             )
-        elif asset.kind != kind:
+        elif asset.kind not in ((kind,) if isinstance(kind, str) else kind):
             _record_failure(
                 scan_run,
                 "Asset type does not match the requested scan",
@@ -359,6 +368,7 @@ def _scan_repository_checkout(
     warnings: list[str] = []
     normalized_findings: list[NormalizedFinding] = []
     source_results: dict[str, dict[str, int | str | None]] = {}
+    scanner_results: dict[str, FindingScanResult] = {}
     local_database_status: dict[str, dict[str, object]] = {}
     if use_local_databases:
         local_database_status = inspect_local_scanner_databases(
@@ -412,32 +422,28 @@ def _scan_repository_checkout(
     ):
         if not _repository_scanners_authorized(scan_run):
             return scan_run
-        try:
-            if use_local_databases:
-                cache_directory = (
-                    config.repository_scanner_osv_db_cache_directory
-                    if source_key == "osv_scanner"
-                    else config.repository_scanner_trivy_cache_directory
-                )
-                _result, findings = runner(
-                    root,
-                    timeout_seconds=timeout_seconds,
-                    offline=True,
-                    cache_directory=cache_directory,
-                )
-            else:
-                _result, findings = runner(root, timeout_seconds=timeout_seconds)
-            normalized_findings.extend(findings)
-            source_results[source_key] = {
-                "status": "available",
-                "finding_count": len(findings),
-            }
-        except ScannerExecutionError:
+        if use_local_databases:
+            cache_directory = (
+                config.repository_scanner_osv_db_cache_directory
+                if source_key == "osv_scanner"
+                else config.repository_scanner_trivy_cache_directory
+            )
+            run_source = partial(
+                runner,
+                root,
+                timeout_seconds=timeout_seconds,
+                offline=True,
+                cache_directory=cache_directory,
+            )
+        else:
+            run_source = partial(runner, root, timeout_seconds=timeout_seconds)
+        result = execute_finding_scanner(run_source)
+        scanner_results[source_key] = result
+        source_results[source_key] = result.source_result()
+        if result.findings is not None:
+            normalized_findings.extend(result.findings)
+        else:
             warnings.append(f"{scanner_name} scan unavailable.")
-            source_results[source_key] = {
-                "status": "unavailable",
-                "finding_count": None,
-            }
             _add_diagnostic(
                 scan_run,
                 ScanRun.Diagnostic.OSV_UNAVAILABLE
@@ -445,24 +451,121 @@ def _scan_repository_checkout(
                 else ScanRun.Diagnostic.TRIVY_UNAVAILABLE,
             )
 
+    if config.enable_ruff:
+        if not _repository_scanners_authorized(scan_run):
+            return scan_run
+        ruff_result = execute_finding_scanner(
+            partial(run_ruff, root, timeout_seconds=timeout_seconds)
+        )
+        scanner_results["ruff"] = ruff_result
+        source_results["ruff"] = ruff_result.source_result()
+        if ruff_result.findings is not None:
+            normalized_findings.extend(ruff_result.findings)
+        else:
+            warnings.append("Ruff scan unavailable.")
+            _add_diagnostic(scan_run, ScanRun.Diagnostic.RUFF_UNAVAILABLE)
+
+    if config.enable_semgrep:
+        if not _repository_scanners_authorized(scan_run):
+            return scan_run
+        semgrep_result = execute_finding_scanner(
+            partial(run_semgrep, root, timeout_seconds=timeout_seconds)
+        )
+        scanner_results["semgrep"] = semgrep_result
+        source_results["semgrep"] = semgrep_result.source_result()
+        if semgrep_result.findings is not None:
+            normalized_findings.extend(semgrep_result.findings)
+        else:
+            warnings.append("Semgrep scan unavailable.")
+            _add_diagnostic(scan_run, ScanRun.Diagnostic.SEMGREP_UNAVAILABLE)
+
+    if config.enable_gitleaks:
+        if not _repository_scanners_authorized(scan_run):
+            return scan_run
+        gitleaks_result = execute_finding_scanner(
+            partial(run_gitleaks, root, timeout_seconds=timeout_seconds)
+        )
+        scanner_results["gitleaks"] = gitleaks_result
+        source_results["gitleaks"] = gitleaks_result.source_result()
+        if gitleaks_result.findings is not None:
+            normalized_findings.extend(gitleaks_result.findings)
+        else:
+            warnings.append("Gitleaks scan unavailable.")
+            _add_diagnostic(scan_run, ScanRun.Diagnostic.GITLEAKS_UNAVAILABLE)
+
+    if config.enable_hadolint:
+        if not _repository_scanners_authorized(scan_run):
+            return scan_run
+        hadolint_result = execute_finding_scanner(
+            partial(run_hadolint, root, timeout_seconds=timeout_seconds)
+        )
+        scanner_results["hadolint"] = hadolint_result
+        source_results["hadolint"] = hadolint_result.source_result()
+        if hadolint_result.findings is not None:
+            normalized_findings.extend(hadolint_result.findings)
+        else:
+            warnings.append("Hadolint scan unavailable.")
+            _add_diagnostic(scan_run, ScanRun.Diagnostic.HADOLINT_UNAVAILABLE)
+
+    if config.enable_checkov:
+        if not _repository_scanners_authorized(scan_run):
+            return scan_run
+        docker_config = get_effective_config().docker
+        if docker_config.enabled and docker_config.allow_local_daemon:
+            checkov_result = execute_finding_scanner(
+                partial(run_checkov, root, timeout_seconds=timeout_seconds)
+            )
+        else:
+            checkov_result = FindingScanResult(findings=None, duration_ms=0)
+        scanner_results["checkov"] = checkov_result
+        source_results["checkov"] = checkov_result.source_result()
+        source_results["checkov"]["scope"] = "local_snapshot"
+        if checkov_result.findings is not None:
+            normalized_findings.extend(checkov_result.findings)
+            warnings.append(CHECKOV_SCOPE_WARNING)
+            _add_diagnostic(scan_run, ScanRun.Diagnostic.CHECKOV_PARTIAL_SCOPE)
+        else:
+            if not (docker_config.enabled and docker_config.allow_local_daemon):
+                warnings.append("Checkov scan unavailable: local Docker daemon is not authorized.")
+            else:
+                warnings.append("Checkov scan unavailable.")
+            _add_diagnostic(scan_run, ScanRun.Diagnostic.CHECKOV_UNAVAILABLE)
+
     tool_versions: dict[str, str] = {}
-    for executable in ("trivy", "osv-scanner"):
+    if config.enable_checkov and scanner_results["checkov"].findings is not None:
+        tool_versions["checkov"] = f"checkov {CHECKOV_VERSION}"
+    executables: tuple[str, ...] = ("trivy", "osv-scanner")
+    if config.enable_ruff:
+        executables += ("ruff",)
+    if config.enable_semgrep:
+        executables += ("semgrep",)
+    if config.enable_gitleaks:
+        executables += ("gitleaks",)
+    if config.enable_hadolint:
+        executables += ("hadolint",)
+    for executable in executables:
         if not _repository_scanners_authorized(scan_run):
             return scan_run
         try:
-            tool_versions[executable] = scanner_version(
-                executable,
-                root,
-                timeout_seconds=timeout_seconds,
-            )
+            if executable == "semgrep":
+                tool_versions[executable] = semgrep_version(root, timeout_seconds=timeout_seconds)
+            else:
+                tool_versions[executable] = scanner_version(
+                    executable,
+                    root,
+                    timeout_seconds=timeout_seconds,
+                )
         except ScannerExecutionError:
             warnings.append(f"{executable} version unavailable.")
-            _add_diagnostic(
-                scan_run,
-                ScanRun.Diagnostic.TRIVY_VERSION_UNAVAILABLE
-                if executable == "trivy"
-                else ScanRun.Diagnostic.OSV_VERSION_UNAVAILABLE,
-            )
+            diagnostics = {
+                "trivy": ScanRun.Diagnostic.TRIVY_VERSION_UNAVAILABLE,
+                "osv-scanner": ScanRun.Diagnostic.OSV_VERSION_UNAVAILABLE,
+                "ruff": ScanRun.Diagnostic.RUFF_VERSION_UNAVAILABLE,
+                "semgrep": ScanRun.Diagnostic.SEMGREP_VERSION_UNAVAILABLE,
+                "gitleaks": ScanRun.Diagnostic.GITLEAKS_VERSION_UNAVAILABLE,
+                "hadolint": ScanRun.Diagnostic.HADOLINT_VERSION_UNAVAILABLE,
+            }
+            _add_diagnostic(scan_run, diagnostics[executable])
 
     if repository is None:
         warnings.append("Dependabot alerts unavailable: repository configuration is missing")
@@ -544,10 +647,56 @@ def _scan_repository_checkout(
         "secret_findings_redacted": True,
         "tool_versions": tool_versions,
         "source_results": source_results,
+        "scanner_executions": {
+            key: scanner_results[key].execution_metadata(
+                version=tool_versions.get(executable),
+                diagnostic=diagnostic,
+            )
+            for key, executable, diagnostic in (
+                ("osv_scanner", "osv-scanner", ScanRun.Diagnostic.OSV_UNAVAILABLE),
+                ("trivy", "trivy", ScanRun.Diagnostic.TRIVY_UNAVAILABLE),
+            )
+        },
         "scanner_database_mode": "local_cache" if use_local_databases else "online",
         "scanner_database_freshness": "unverified" if use_local_databases else "not_recorded",
         "local_database_status": local_database_status,
     }
+    if config.enable_ruff:
+        scan_run.metadata["scanner_executions"]["ruff"] = scanner_results[
+            "ruff"
+        ].execution_metadata(
+            version=tool_versions.get("ruff"),
+            diagnostic=ScanRun.Diagnostic.RUFF_UNAVAILABLE,
+        )
+    if config.enable_semgrep:
+        scan_run.metadata["scanner_executions"]["semgrep"] = scanner_results[
+            "semgrep"
+        ].execution_metadata(
+            version=tool_versions.get("semgrep"),
+            diagnostic=ScanRun.Diagnostic.SEMGREP_UNAVAILABLE,
+        )
+    if config.enable_gitleaks:
+        scan_run.metadata["scanner_executions"]["gitleaks"] = scanner_results[
+            "gitleaks"
+        ].execution_metadata(
+            version=tool_versions.get("gitleaks"),
+            diagnostic=ScanRun.Diagnostic.GITLEAKS_UNAVAILABLE,
+        )
+    if config.enable_hadolint:
+        scan_run.metadata["scanner_executions"]["hadolint"] = scanner_results[
+            "hadolint"
+        ].execution_metadata(
+            version=tool_versions.get("hadolint"),
+            diagnostic=ScanRun.Diagnostic.HADOLINT_UNAVAILABLE,
+        )
+    if config.enable_checkov:
+        scan_run.metadata["scanner_executions"]["checkov"] = scanner_results[
+            "checkov"
+        ].execution_metadata(
+            version=tool_versions.get("checkov"),
+            diagnostic=ScanRun.Diagnostic.CHECKOV_UNAVAILABLE,
+        )
+        scan_run.metadata["scanner_executions"]["checkov"]["scope"] = "local_snapshot"
 
     try:
         with transaction.atomic():
@@ -735,21 +884,25 @@ def scan_registered_container_image(scan_run_id: int) -> ScanRun:
         )
 
         warnings: list[str] = []
-        normalized_findings: tuple[NormalizedFinding, ...] = ()
         if not _image_scanning_authorized(scan_run):
             return scan_run
-        try:
-            _result, normalized_findings = run_trivy_image_findings(
+        image_result = execute_finding_scanner(
+            lambda: run_trivy_image_findings(
                 image_id,
                 scan_root,
                 cache_dir,
                 timeout_seconds=timeout_seconds,
             )
-        except ScannerExecutionError:
+        )
+        normalized_findings = image_result.findings
+        if normalized_findings is None:
+            normalized_findings = ()
             warnings.append("Trivy image findings unavailable.")
             _add_diagnostic(scan_run, ScanRun.Diagnostic.IMAGE_FINDINGS_UNAVAILABLE)
 
         tool_versions: dict[str, str] = {}
+        if not _image_scanning_authorized(scan_run):
+            return scan_run
         try:
             tool_versions["trivy"] = scanner_version(
                 "trivy",
@@ -784,6 +937,13 @@ def scan_registered_container_image(scan_run_id: int) -> ScanRun:
         "finding_count": len(normalized_findings),
         "secret_findings_redacted": True,
         "tool_versions": tool_versions,
+        "source_results": {"trivy": image_result.source_result()},
+        "scanner_executions": {
+            "trivy": image_result.execution_metadata(
+                version=tool_versions.get("trivy"),
+                diagnostic=ScanRun.Diagnostic.IMAGE_FINDINGS_UNAVAILABLE,
+            )
+        },
     }
 
     try:

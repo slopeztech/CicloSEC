@@ -12,11 +12,10 @@
   {% if summary %}
     <div class="dashboard-live-status">
       <p id="dashboard-live-sync" class="field-help" aria-live="off">
-        Actualización automática activa; se comprueba cada 10 segundos.
+        Conectando actualización en directo…
       </p>
       <p id="dashboard-live-feedback" class="notice notice--info" role="status" aria-live="polite" hidden></p>
     </div>
-    {% include "web/partials/filters_panel.html" %}
     {% include "web/partials/dashboard_live_content.html" %}
   {% endif %}
 {% endblock %}

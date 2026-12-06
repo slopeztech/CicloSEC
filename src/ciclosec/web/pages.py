@@ -3,6 +3,7 @@
 import logging
 from typing import Any
 
+from django import forms as django_forms
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -10,20 +11,29 @@ from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import BooleanField, Case, F, Q, Value, When
-from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 from rest_framework.exceptions import PermissionDenied as DRFPermissionDenied
 
-from ciclosec.assets.api.views import AssetViewSet
-from ciclosec.assets.models import Asset, ContainerImage, Repository
+from ciclosec.assets.api.views import AssetViewSet, IPTargetViewSet, WebTargetViewSet
+from ciclosec.assets.ip_targets import update_ip_target
+from ciclosec.assets.models import (
+    Asset,
+    ContainerImage,
+    IPAuthorizationEvent,
+    IPTarget,
+    Repository,
+    WebTarget,
+)
 from ciclosec.assets.services import (
     record_asset_write,
     scan_source_status_for_asset,
     update_container_image_source,
     update_repository_source,
 )
+from ciclosec.assets.web_targets import update_web_target
 from ciclosec.common.config import ConfigurationError
 from ciclosec.common.models import ConfigurationState
 from ciclosec.common.permissions import OPERATOR_REVOKED, lock_active_operator
@@ -43,14 +53,19 @@ from ciclosec.intelligence.manual_sync_service import (
     get_manual_sync_status,
     request_manual_sync,
 )
-from ciclosec.intelligence.models import AdvisoryRecord, ManualSyncAuditEntry, SyncRun
+from ciclosec.intelligence.models import (
+    AdvisoryRecord,
+    IntelligenceSource,
+    ManualSyncAuditEntry,
+    SyncRun,
+)
 from ciclosec.intelligence.services import get_source_freshness
 from ciclosec.inventory.services import list_asset_components
 from ciclosec.project.celery import schedule_entries
 from ciclosec.scans.api.serializers import ScanRunSerializer
 from ciclosec.scans.api.views import ScanRunViewSet
 from ciclosec.scans.models import ScanRun
-from ciclosec.scans.scheduling import describe_schedule
+from ciclosec.scans.scheduling import describe_schedule, schedule_interval_key
 from ciclosec.scans.services import (
     get_scan_queue_status,
     scan_diagnostic_messages,
@@ -66,8 +81,10 @@ from ciclosec.web.forms import (
     FindingDecisionForm,
     FindingFilterForm,
     HistoryFilterForm,
+    IPTargetForm,
     RepositoryForm,
     SBOMFilterForm,
+    WebTargetForm,
 )
 
 PAGE_SIZE = 25
@@ -147,6 +164,13 @@ def configuration(request: HttpRequest) -> HttpResponse:
         target.append(
             {
                 "key": key,
+                "group": {
+                    "scanning": "Escaneos",
+                    "docker": "Imágenes locales",
+                    "intelligence": "Inteligencia",
+                    "notifications": "Notificaciones",
+                    "mcp": "MCP",
+                }.get(key.split(".")[0], "Otras opciones"),
                 "form": ConfigurationOptionForm(
                     key=key, revision=revision, value=current, prefix=key.replace(".", "-")
                 ),
@@ -190,6 +214,8 @@ def assets(request: HttpRequest) -> HttpResponse:
     queryset = Asset.objects.order_by("name", "id")
     if form.is_valid() and form.cleaned_data["q"]:
         queryset = queryset.filter(name__icontains=form.cleaned_data["q"])
+    if form.is_valid() and form.cleaned_data["kind"]:
+        queryset = queryset.filter(kind=form.cleaned_data["kind"])
     page = _page(request, queryset)
     return render(
         request,
@@ -221,12 +247,32 @@ def asset_detail(request: HttpRequest, pk: int) -> HttpResponse:
         .order_by("created_at", "id")
         .first()
     )
+    web_target = WebTarget.objects.filter(asset=asset).first()
+    ip_target = IPTarget.objects.filter(asset=asset).first()
+    openapi_document = (
+        getattr(web_target, "openapi", None)
+        if web_target and (request.user.is_staff or request.user.is_superuser)
+        else None
+    )
     return render(
         request,
         "web/asset_detail.html",
         {
             "active_nav": "assets",
             "asset": asset,
+            "web_target": web_target,
+            "ip_target": ip_target,
+            "ip_authorization_events": (
+                IPAuthorizationEvent.objects.filter(asset_id_snapshot=asset.pk).order_by(
+                    "-created_at", "-id"
+                )[:20]
+                if ip_target
+                else []
+            ),
+            "openapi_document": openapi_document,
+            "verification_events": (
+                asset.verification_events.all()[:20] if web_target is not None else []
+            ),
             "scans": scans,
             "manual_scans_enabled": manual_scans_enabled,
             "scanner_network_authorized": scanner_network_authorized,
@@ -242,7 +288,7 @@ def asset_detail(request: HttpRequest, pk: int) -> HttpResponse:
             ),
             "scan_schedule": describe_schedule(asset),
             "schedule_interval": config.scanning.schedules.get(
-                "repositories" if asset.kind == Asset.Kind.REPOSITORY else "container_images", "24h"
+                schedule_interval_key(asset.kind), "24h"
             ),
         },
     )
@@ -292,20 +338,34 @@ def asset_edit(request: HttpRequest, pk: int | None = None) -> HttpResponse:
     kind = asset.kind if asset else request.GET.get("kind", Asset.Kind.REPOSITORY)
     if kind not in Asset.Kind.values:
         return HttpResponse("Tipo de activo no válido.", status=400)
-    source: Repository | ContainerImage | None = None
+    source: Repository | ContainerImage | WebTarget | IPTarget | None = None
     if asset:
-        source = (
-            Repository.objects.filter(asset=asset).first()
-            if kind == Asset.Kind.REPOSITORY
-            else ContainerImage.objects.filter(asset=asset).first()
-        )
+        if kind == Asset.Kind.REPOSITORY:
+            source = Repository.objects.filter(asset=asset).first()
+        elif kind == Asset.Kind.CONTAINER_IMAGE:
+            source = ContainerImage.objects.filter(asset=asset).first()
+        elif kind == Asset.Kind.IP_ADDRESS:
+            source = IPTarget.objects.filter(asset=asset).first()
+        else:
+            source = WebTarget.objects.filter(asset=asset).first()
     data = request.POST if request.method == "POST" else None
     asset_form = AssetForm(data, instance=asset)
-    form_class = RepositoryForm if kind == Asset.Kind.REPOSITORY else ContainerImageForm
-    source_form = form_class(data, instance=source)
+    source_form: django_forms.ModelForm[Any]
+    if kind == Asset.Kind.REPOSITORY:
+        source_form = RepositoryForm(data, instance=source)
+    elif kind == Asset.Kind.CONTAINER_IMAGE:
+        source_form = ContainerImageForm(data, instance=source)
+    elif kind == Asset.Kind.IP_ADDRESS:
+        source_form = IPTargetForm(data, instance=source if isinstance(source, IPTarget) else None)
+    else:
+        source_form = WebTargetForm(
+            data, instance=source if isinstance(source, WebTarget) else None, kind=kind
+        )
     asset_valid = asset_form.is_valid()
     source_valid = source_form.is_valid()
     if request.method == "POST" and asset_valid and source_valid:
+        if request.user.pk is None:
+            raise PermissionDenied
         try:
             with transaction.atomic():
                 lock_active_operator(request.user)
@@ -331,6 +391,34 @@ def asset_edit(request: HttpRequest, pk: int | None = None) -> HttpResponse:
                                 repository_name=saved_source.repository_name,
                                 ref=saved_source.ref,
                                 credential_env=saved_source.credential_env,
+                            )
+                        elif isinstance(saved_source, WebTarget) and saved_source.pk:
+                            update_web_target(
+                                saved_source,
+                                actor_id=request.user.pk,
+                                values={
+                                    "host": saved_source.host,
+                                    "scheme": saved_source.scheme,
+                                    "port": saved_source.port,
+                                    "path_scope": saved_source.path_scope,
+                                },
+                            )
+                        elif isinstance(saved_source, IPTarget) and saved_source.pk:
+                            update_ip_target(
+                                saved_source,
+                                actor_id=request.user.pk,
+                                expected_revision=saved_source.source_revision,
+                                values={
+                                    key: getattr(saved_source, key)
+                                    for key in (
+                                        "address",
+                                        "ports",
+                                        "max_ports",
+                                        "timeout_seconds",
+                                        "interval_seconds",
+                                        "port_delay_seconds",
+                                    )
+                                },
                             )
                         else:
                             saved_source.save()
@@ -368,6 +456,53 @@ def asset_edit(request: HttpRequest, pk: int | None = None) -> HttpResponse:
             "source_form": source_form,
         },
     )
+
+
+@never_cache
+@login_required
+@require_POST
+def web_target_verification(request: HttpRequest, pk: int, operation: str) -> HttpResponse:
+    _require_operator(request)
+    target = get_object_or_404(WebTarget, asset_id=pk)
+    if operation not in ("challenge", "verify"):
+        raise Http404
+    response = WebTargetViewSet.as_view({"post": operation})(request, pk=str(target.pk))
+    if response.status_code == 200:
+        if operation == "challenge":
+            messages.success(request, "Desafío creado. Publícalo y solicita la comprobación.")
+        else:
+            messages.success(request, "Propiedad verificada durante 30 días.")
+    elif response.status_code == 422:
+        messages.error(request, "No se encontró el valor exacto del desafío.")
+    elif response.status_code == 503:
+        messages.error(request, "No se pudo completar la comprobación de forma segura.")
+    elif response.status_code == 409:
+        messages.error(request, "El desafío caducó o la fuente cambió; genera uno nuevo.")
+    elif response.status_code == 400:
+        messages.error(request, "Selecciona un método y confirma la operación.")
+    else:
+        return response
+    return redirect("web-asset-detail", pk=pk)
+
+
+@never_cache
+@login_required
+@require_POST
+def web_target_openapi(request: HttpRequest, pk: int) -> HttpResponse:
+    _require_operator(request)
+    target = get_object_or_404(WebTarget, asset_id=pk)
+    response = WebTargetViewSet.as_view({"post": "openapi"})(
+        request, pk=str(target.pk), audit_channel="dashboard"
+    )
+    if response.status_code == 200:
+        messages.success(request, "Documento OpenAPI actualizado.")
+    elif response.status_code == 400:
+        messages.error(request, "Documento inválido, demasiado grande o con referencias externas.")
+    elif response.status_code == 409:
+        messages.error(request, "El alcance cambió. Revísalo antes de actualizar el documento.")
+    else:
+        return response
+    return redirect("web-asset-detail", pk=pk)
 
 
 @never_cache
@@ -633,14 +768,38 @@ def history(request: HttpRequest) -> HttpResponse:
 
 @never_cache
 @login_required
+@require_POST
+def ip_target_authorization(request: HttpRequest, pk: int) -> HttpResponse:
+    if not request.user.is_active or not request.user.is_superuser:
+        raise PermissionDenied
+    target = get_object_or_404(IPTarget, asset_id=pk)
+    response = IPTargetViewSet.as_view({"post": "authorization"})(request, pk=str(target.pk))
+    if response.status_code == 200:
+        messages.success(request, "Autorización IP actualizada y auditada.")
+    elif response.status_code == 400:
+        messages.error(request, "Revisa la confirmación, el alcance y la referencia.")
+    else:
+        return response
+    return redirect("web-asset-detail", pk=pk)
+
+
+@never_cache
+@login_required
 def scan_detail(request: HttpRequest, pk: int) -> HttpResponse:
     scan = get_object_or_404(ScanRun.objects.select_related("asset"), pk=pk)
+    port_page = (
+        _page(request, scan.ports.order_by("port"))
+        if scan.scanner_name == "tcp-inventory"
+        else None
+    )
     return render(
         request,
         "web/scan_detail.html",
         {
             "active_nav": "history",
             "scan": scan,
+            "port_page": port_page,
+            "port_pagination": _page_links(request, port_page) if port_page else None,
             "diagnostic_messages": scan_diagnostic_messages(scan),
             "dispatch_uncertain": (
                 scan.status == ScanRun.Status.QUEUED
@@ -659,13 +818,20 @@ def scan_detail(request: HttpRequest, pk: int) -> HttpResponse:
 @require_POST
 def cancel_queued_scan(request: HttpRequest, pk: int) -> HttpResponse:
     _require_operator(request)
-    response = ScanRunViewSet.as_view({"post": "cancel_queued"})(
+    scan = get_object_or_404(ScanRun, pk=pk)
+    action = {
+        "tcp-inventory": "cancel_ip",
+        "web-posture": "cancel_web",
+    }.get(scan.scanner_name, "cancel_queued")
+    response = ScanRunViewSet.as_view({"post": action})(
         request, pk=str(pk), audit_channel="dashboard"
     )
     if response.status_code == 403 and response.data.get("code") == OPERATOR_REVOKED:
         return HttpResponse("La cuenta ya no tiene permisos de operador.", status=403)
     if response.status_code == 200:
         messages.success(request, "Escaneo en cola cancelado. No se ha iniciado otro escaneo.")
+    elif response.status_code == 202:
+        messages.success(request, "Cancelación solicitada; espera a que el proceso se detenga.")
     elif response.status_code == 400:
         messages.error(request, "Confirma que deseas cancelar el escaneo en cola.")
     elif response.status_code == 409:
@@ -694,6 +860,73 @@ def intelligence(request: HttpRequest) -> HttpResponse:
             "runs": runs,
             "can_sync": can_sync,
             "manual_sync": get_manual_sync_status(actor=request.user) if can_sync else None,
+        },
+    )
+
+
+@never_cache
+@login_required
+def intelligence_provider(request: HttpRequest, provider: str) -> HttpResponse:
+    labels = dict(AdvisoryRecord.Provider.choices)
+    if provider not in labels:
+        raise Http404
+
+    source = IntelligenceSource.objects.filter(provider=provider).first()
+    cursor = (
+        source.confirmed_cursor
+        if source is not None and isinstance(source.confirmed_cursor, dict)
+        else {}
+    )
+    version = cursor.get("catalog_version") or cursor.get("model_version")
+    if not isinstance(version, str) or not version:
+        version = None
+
+    records = AdvisoryRecord.objects.filter(provider=provider)
+    runs = SyncRun.objects.filter(provider=provider).order_by("-started_at", "-id")
+    distribution_sources = {
+        "debian_osv": (
+            "Debian",
+            "https://security-tracker.debian.org/tracker/",
+            "CC BY 4.0",
+            "https://github.com/google/osv.dev/blob/master/vulnfeeds/DATA_LICENSE.md",
+        ),
+        "ubuntu_osv": (
+            "Ubuntu",
+            "https://github.com/canonical/ubuntu-security-notices",
+            "CC BY-SA 4.0",
+            "https://github.com/canonical/ubuntu-security-notices/blob/main/LICENSE",
+        ),
+        "redhat_osv": (
+            "Red Hat",
+            "https://access.redhat.com/security/data",
+            "CC BY 4.0",
+            "https://creativecommons.org/licenses/by/4.0/",
+        ),
+        "alpine_osv": (
+            "Alpine",
+            "https://secdb.alpinelinux.org/",
+            "CC BY-SA 4.0",
+            "https://secdb.alpinelinux.org/license.txt",
+        ),
+    }
+    return render(
+        request,
+        "web/intelligence_provider.html",
+        {
+            "active_nav": "intelligence",
+            "provider": provider,
+            "provider_label": labels[provider],
+            "freshness": get_source_freshness(provider),
+            "version": version,
+            "distribution_source": distribution_sources.get(provider),
+            "osv_review_required": (
+                provider == AdvisoryRecord.Provider.OSV or provider in distribution_sources
+            )
+            and cursor.get("review_required") is True,
+            "record_count": records.count(),
+            "active_record_count": records.filter(is_active=True).count(),
+            "run_count": runs.count(),
+            "runs": runs[:50],
         },
     )
 

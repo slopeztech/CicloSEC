@@ -123,6 +123,10 @@ class AdvisoryRecord(models.Model):
         GITHUB = "github_advisories", "GitHub Security Advisories"
         CISA_KEV = "cisa_kev", "CISA KEV"
         EPSS = "epss", "FIRST EPSS"
+        DEBIAN_OSV = "debian_osv", "Debian (vía OSV)"
+        UBUNTU_OSV = "ubuntu_osv", "Ubuntu (vía OSV)"
+        REDHAT_OSV = "redhat_osv", "Red Hat (vía OSV)"
+        ALPINE_OSV = "alpine_osv", "Alpine (vía OSV)"
 
     vulnerability = models.ForeignKey(
         Vulnerability,

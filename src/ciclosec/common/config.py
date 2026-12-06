@@ -51,6 +51,11 @@ class ScanExecutionConfig(StrictModel):
     max_queued_scans: int = Field(default=50, gt=0)
     allow_on_demand: bool = False
     allow_repository_scanners_with_network: bool = False
+    enable_ruff: bool = False
+    enable_semgrep: bool = False
+    enable_gitleaks: bool = False
+    enable_hadolint: bool = False
+    enable_checkov: bool = True
     repository_scanner_use_local_databases: bool = False
     repository_scanner_osv_db_cache_directory: str | None = None
     repository_scanner_trivy_cache_directory: str | None = None
@@ -63,6 +68,8 @@ class ScanningConfig(StrictModel):
             "intelligence_full_reconciliation": "7d",
             "repositories": "24h",
             "container_images": "24h",
+            "web_targets": "24h",
+            "ip_targets": "24h",
         }
     )
     execution: ScanExecutionConfig = Field(default_factory=ScanExecutionConfig)
@@ -118,7 +125,17 @@ class IntelligenceProviderConfig(StrictModel):
 class IntelligenceConfig(StrictModel):
     stale_after: Duration = "24h"
     providers: dict[
-        Literal["nvd", "osv", "github_advisories", "cisa_kev", "epss"],
+        Literal[
+            "nvd",
+            "osv",
+            "github_advisories",
+            "cisa_kev",
+            "epss",
+            "debian_osv",
+            "ubuntu_osv",
+            "redhat_osv",
+            "alpine_osv",
+        ],
         IntelligenceProviderConfig,
     ] = Field(default_factory=dict)
 
@@ -139,6 +156,13 @@ class McpConfig(StrictModel):
     allow_report_generation: bool = False
     allow_intelligence_sync: bool = False
     allow_finding_decisions: bool = False
+    allow_configuration: bool = False
+    allow_account_management: bool = False
+    allow_scan_cancellation: bool = False
+    allow_asset_management: bool = False
+    allow_target_authorization: bool = False
+    allow_scan_scheduling: bool = False
+    allow_openapi_management: bool = False
 
 
 class CicloSecConfig(StrictModel):

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any, Literal, TypedDict
 
 import redis.exceptions
@@ -16,11 +18,16 @@ from django.db import connection, transaction
 from django.db.models import CharField, Count, F, Func, Q, Value
 from django.db.models.lookups import Exact
 from django.db.transaction import TransactionManagementError
+from django.utils import timezone
 from kombu.exceptions import OperationalError
 
-from ciclosec.assets.models import Asset, ContainerImage
+from ciclosec.assets.ip_targets import ip_scan_snapshot, validate_ip_scope
+from ciclosec.assets.models import Asset, ContainerImage, IPScanRateLimit, IPTarget, WebTarget
+from ciclosec.assets.web_targets import web_scan_snapshot
 from ciclosec.common.config import GitHubCredentialNotAuthorized
+from ciclosec.common.permissions import lock_active_operator
 from ciclosec.common.settings_service import get_effective_config, lock_mcp_permission
+from ciclosec.scanners.process import ScannerExecutionError
 from ciclosec.scans.models import ScanConcurrencyGate, ScanRun
 
 logger = logging.getLogger(__name__)
@@ -34,19 +41,24 @@ SCAN_AUDIT_MESSAGES = {
     CHANGE: {
         "API": "Cancelled queued scan via API",
         "dashboard": "Cancelled queued scan via dashboard",
+        "MCP": "Cancelled queued scan via MCP",
     },
 }
 SCHEDULE_AUDIT_MESSAGES = {
     "enable": {
         "API": "Enabled scan schedule via API",
         "dashboard": "Enabled scan schedule via dashboard",
+        "MCP": "Enabled scan schedule via MCP",
     },
     "disable": {
         "API": "Disabled scan schedule via API",
         "dashboard": "Disabled scan schedule via dashboard",
+        "MCP": "Disabled scan schedule via MCP",
     },
 }
-_SCAN_AUDIT_ACTIONS = {"request": ADDITION, "cancel": CHANGE}
+_SCAN_AUDIT_ACTIONS = {
+    "request": ADDITION, "cancel": CHANGE, "cancel_ip": CHANGE, "cancel_web": CHANGE,
+}
 
 
 def _record_scan_audit(
@@ -70,13 +82,17 @@ def record_scan_action(
     *,
     scan: ScanRun,
     actor_id: int | None,
-    operation: Literal["request", "cancel"],
+    operation: Literal["request", "cancel", "cancel_ip", "cancel_web"],
     channel: Literal["API", "dashboard", "MCP"],
 ) -> None:
     """Record a scan action in the caller's transaction without scan details."""
     action = _SCAN_AUDIT_ACTIONS[operation]
     _record_scan_audit(
-        obj=scan, actor_id=actor_id, action=action, message=SCAN_AUDIT_MESSAGES[action][channel]
+        obj=scan, actor_id=actor_id, action=action,
+        message=(
+            f"Requested {operation.removeprefix('cancel_').upper()} scan cancellation via {channel}"
+            if operation in ("cancel_ip", "cancel_web") else SCAN_AUDIT_MESSAGES[action][channel]
+        ),
     )
 
 
@@ -85,7 +101,7 @@ def record_schedule_change(
     asset: Asset,
     actor_id: int | None,
     operation: Literal["enable", "disable"],
-    channel: Literal["API", "dashboard"],
+    channel: Literal["API", "dashboard", "MCP"],
 ) -> None:
     """Record a schedule change without persisting its source snapshot."""
     _record_scan_audit(
@@ -102,6 +118,57 @@ class ActiveScanError(Exception):
         super().__init__("An active scan already exists for this asset.")
 
 
+class ScanCancellationConflict(ValueError):
+    """The selected scan cannot be cancelled by this operation."""
+
+
+def cancel_scan(
+    *,
+    scan_id: int,
+    actor: Any,
+    operation: Literal["cancel", "cancel_ip", "cancel_web"],
+    channel: Literal["API", "dashboard", "MCP"],
+    confirm: bool,
+) -> tuple[ScanRun, int]:
+    """Request cancellation, rechecking the operator and MCP grant under lock."""
+    if confirm is not True:
+        raise ValueError("Explicit confirmation is required.")
+    with transaction.atomic():
+        if channel == "MCP":
+            lock_mcp_permission("allow_scan_cancellation")
+            if not get_effective_config().mcp.enabled:
+                raise PermissionDenied("MCP is disabled.")
+        lock_active_operator(actor)
+        if channel == "MCP" and not get_user_model().objects.filter(
+            pk=actor.pk, is_active=True, is_staff=True
+        ).exists():
+            raise PermissionDenied("MCP operator authorization was revoked.")
+        scan = ScanRun.objects.select_for_update().get(pk=scan_id)
+        if operation == "cancel":
+            if scan.status != ScanRun.Status.QUEUED or scan.started_at is not None:
+                raise ScanCancellationConflict("Only scans that have not started can be cancelled.")
+        else:
+            scanner = "tcp-inventory" if operation == "cancel_ip" else "web-posture"
+            if scan.scanner_name != scanner or scan.status not in (
+                ScanRun.Status.QUEUED, ScanRun.Status.RUNNING,
+            ):
+                raise ScanCancellationConflict("No active scan of this type to cancel.")
+        if not isinstance(scan.metadata, dict):
+            raise ValueError(f"Scan {scan.pk} has invalid metadata")
+        if operation != "cancel" and scan.metadata.get("cancel_requested_by_user_id") is not None:
+            return scan, 202
+        if operation == "cancel":
+            scan.metadata = {**scan.metadata, "cancelled_by_user_id": actor.pk}
+        else:
+            scan.metadata = {**scan.metadata, "cancel_requested_by_user_id": actor.pk}
+        if scan.status == ScanRun.Status.QUEUED:
+            scan.status = ScanRun.Status.CANCELLED
+            scan.finished_at = timezone.now()
+        scan.save(update_fields=["status", "finished_at", "metadata"])
+        record_scan_action(scan=scan, actor_id=actor.pk, operation=operation, channel=channel)
+        return scan, 202 if scan.status == ScanRun.Status.RUNNING else 200
+
+
 class ScanQueueFullError(Exception):
     pass
 
@@ -110,9 +177,20 @@ class ScanAssetInvalid(ValueError):
     """The registered asset is not eligible for a manual scan."""
 
 
+class IPScanRateLimitError(ScanAssetInvalid):
+    """The registered address is temporarily subject to its scan frequency limit."""
+
+
 class RepositoryScannerNetworkNotAuthorized(Exception):
     def __init__(self) -> None:
         super().__init__("Repository scanners with possible network access are not authorized.")
+
+
+def scan_cancellation_requested(scan_id: int) -> bool:
+    metadata = ScanRun.objects.values_list("metadata", flat=True).get(pk=scan_id)
+    if not isinstance(metadata, dict):
+        raise ScannerExecutionError("Scan metadata is invalid")
+    return metadata.get("cancel_requested_by_user_id") is not None
 
 
 _DIAGNOSTIC_MESSAGES: dict[str, str] = {
@@ -145,6 +223,20 @@ _DIAGNOSTIC_MESSAGES: dict[str, str] = {
     ),
     ScanRun.Diagnostic.OSV_UNAVAILABLE: "No se pudieron obtener resultados de OSV-Scanner.",
     ScanRun.Diagnostic.TRIVY_UNAVAILABLE: "No se pudieron obtener hallazgos de Trivy.",
+    ScanRun.Diagnostic.RUFF_UNAVAILABLE: "No se pudieron obtener resultados de Ruff.",
+    ScanRun.Diagnostic.RUFF_VERSION_UNAVAILABLE: "No se pudo obtener la versión de Ruff.",
+    ScanRun.Diagnostic.SEMGREP_UNAVAILABLE: "No se pudieron obtener resultados de Semgrep.",
+    ScanRun.Diagnostic.SEMGREP_VERSION_UNAVAILABLE: "No se pudo obtener la versión de Semgrep.",
+    ScanRun.Diagnostic.GITLEAKS_UNAVAILABLE: "No se pudieron obtener resultados de Gitleaks.",
+    ScanRun.Diagnostic.GITLEAKS_VERSION_UNAVAILABLE: "No se pudo obtener la versión de Gitleaks.",
+    ScanRun.Diagnostic.HADOLINT_UNAVAILABLE: "No se pudieron obtener resultados de Hadolint.",
+    ScanRun.Diagnostic.HADOLINT_VERSION_UNAVAILABLE: "No se pudo obtener la versión de Hadolint.",
+    ScanRun.Diagnostic.CHECKOV_UNAVAILABLE: (
+        "No se pudieron obtener resultados completos de Checkov."
+    ),
+    ScanRun.Diagnostic.CHECKOV_PARTIAL_SCOPE: (
+        "Checkov analiza solo la copia local; no se garantiza la cobertura de módulos externos."
+    ),
     ScanRun.Diagnostic.OSV_VERSION_UNAVAILABLE: "No se pudo comprobar la versión de OSV-Scanner.",
     ScanRun.Diagnostic.TRIVY_VERSION_UNAVAILABLE: "No se pudo comprobar la versión de Trivy.",
     ScanRun.Diagnostic.DEPENDABOT_UNAVAILABLE: (
@@ -173,6 +265,21 @@ _DIAGNOSTIC_MESSAGES: dict[str, str] = {
     ),
     ScanRun.Diagnostic.IMAGE_SOURCE_CHANGED: (
         "La fuente de imagen cambió durante el escaneo; el digest anterior no se asignó a ella."
+    ),
+    ScanRun.Diagnostic.WEB_AUTHORIZATION_INVALID: (
+        "La verificación, el alcance o el documento autorizado cambiaron o caducaron."
+    ),
+    ScanRun.Diagnostic.WEB_PROBE_UNAVAILABLE: (
+        "Una o más comprobaciones web no pudieron completarse."
+    ),
+    ScanRun.Diagnostic.SPECTRAL_UNAVAILABLE: (
+        "No se pudo completar el análisis aislado del documento OpenAPI."
+    ),
+    ScanRun.Diagnostic.IP_AUTHORIZATION_INVALID: (
+        "La autorización IP caducó o cambió el alcance."
+    ),
+    ScanRun.Diagnostic.IP_SCAN_UNAVAILABLE: (
+        "No se pudo completar el inventario de puertos TCP."
     ),
     ScanRun.Diagnostic.CORRELATION_UNAVAILABLE: (
         "No se pudieron correlacionar todos los hallazgos con la inteligencia disponible."
@@ -227,6 +334,25 @@ def validate_scan_asset(asset: Asset) -> Asset:
         }:
             raise ScanAssetInvalid("Container image reference is not allowlisted.")
         return asset
+    if asset.kind in (Asset.Kind.DOMAIN, Asset.Kind.WEB_SERVICE):
+        target = WebTarget.objects.filter(asset=asset).first()
+        if target is None or not target.is_verified:
+            raise ScanAssetInvalid("A current ownership verification is required before scanning.")
+        return asset
+    if asset.kind == Asset.Kind.IP_ADDRESS:
+        ip_target = IPTarget.objects.filter(asset=asset).first()
+        if ip_target is None or not ip_target.is_authorized:
+            raise ScanAssetInvalid("A current IP authorization is required before scanning.")
+        try:
+            validate_ip_scope(
+                address=ip_target.address, ports=ip_target.ports, max_ports=ip_target.max_ports,
+                timeout_seconds=ip_target.timeout_seconds,
+                interval_seconds=ip_target.interval_seconds,
+                port_delay_seconds=ip_target.port_delay_seconds,
+            )
+        except ValueError:
+            raise ScanAssetInvalid("The registered IP scope is invalid.") from None
+        return asset
     raise ScanAssetInvalid("This asset type cannot be scanned.")
 
 
@@ -234,6 +360,11 @@ def create_scan_for_locked_asset(asset: Asset) -> ScanRun:
     """Admit one scan while the caller holds the asset lock in a transaction."""
     if not connection.in_atomic_block:
         raise TransactionManagementError("Scan admission requires a transaction")
+    if asset.kind not in (
+        Asset.Kind.REPOSITORY, Asset.Kind.CONTAINER_IMAGE, Asset.Kind.DOMAIN,
+        Asset.Kind.WEB_SERVICE, Asset.Kind.IP_ADDRESS,
+    ):
+        raise ScanAssetInvalid("This asset type cannot be scanned.")
     active = (
         ScanRun.objects.filter(
             asset=asset, status__in=[ScanRun.Status.QUEUED, ScanRun.Status.RUNNING]
@@ -249,14 +380,41 @@ def create_scan_for_locked_asset(asset: Asset) -> ScanRun:
     lock_scan_capacity_gate()
     if ScanRun.objects.filter(status=ScanRun.Status.QUEUED).count() >= execution.max_queued_scans:
         raise ScanQueueFullError("The scan queue is full.")
+    metadata: dict[str, Any] = {"initial_dispatch_pending": True}
+    if asset.kind in (Asset.Kind.DOMAIN, Asset.Kind.WEB_SERVICE):
+        target = WebTarget.objects.select_for_update().get(asset=asset)
+        if not target.is_verified:
+            raise ScanAssetInvalid("A current ownership verification is required before scanning.")
+        target.asset = asset
+        metadata["web_source"] = web_scan_snapshot(target)
+    if asset.kind == Asset.Kind.IP_ADDRESS:
+        ip_target = IPTarget.objects.select_for_update().get(asset=asset)
+        if not ip_target.is_authorized:
+            raise ScanAssetInvalid("A current IP authorization is required before scanning.")
+        now = timezone.now()
+        IPScanRateLimit.objects.get_or_create(
+            address=ip_target.address, defaults={"next_allowed_at": now}
+        )
+        rate = IPScanRateLimit.objects.select_for_update().get(address=ip_target.address)
+        if rate.next_allowed_at > now or ScanRun.objects.filter(
+            status__in=[ScanRun.Status.QUEUED, ScanRun.Status.RUNNING],
+            metadata__ip_source__address=ip_target.address,
+        ).exists():
+            raise IPScanRateLimitError("The IP scan frequency limit is active.")
+        rate.next_allowed_at = now + timedelta(seconds=ip_target.interval_seconds)
+        rate.save(update_fields=["next_allowed_at"])
+        metadata["ip_source"] = ip_scan_snapshot(ip_target)
+    scanner_names: dict[str, str] = {
+        Asset.Kind.REPOSITORY: "repository-security",
+        Asset.Kind.CONTAINER_IMAGE: "container-image-security",
+        Asset.Kind.DOMAIN: "web-posture",
+        Asset.Kind.WEB_SERVICE: "web-posture",
+        Asset.Kind.IP_ADDRESS: "tcp-inventory",
+    }
     return ScanRun.objects.create(
         asset=asset,
-        scanner_name=(
-            "container-image-security"
-            if asset.kind == Asset.Kind.CONTAINER_IMAGE
-            else "repository-security"
-        ),
-        metadata={"initial_dispatch_pending": True},
+        scanner_name=scanner_names[asset.kind],
+        metadata=metadata,
     )
 
 
@@ -317,13 +475,21 @@ def request_mcp_scan(*, asset_id: int, actor: Any) -> McpScanRequestResult:
 
         def dispatch() -> None:
             nonlocal delivery
-            from ciclosec.scanners.tasks import scan_container_image_task, scan_repository_task
-
-            send = (
-                scan_container_image_task.delay
-                if asset.kind == Asset.Kind.CONTAINER_IMAGE
-                else scan_repository_task.delay
+            from ciclosec.scanners.tasks import (
+                scan_container_image_task,
+                scan_ip_target_task,
+                scan_repository_task,
+                scan_web_target_task,
             )
+
+            senders: dict[str, Callable[[int], Any]] = {
+                Asset.Kind.CONTAINER_IMAGE: scan_container_image_task.delay,
+                Asset.Kind.REPOSITORY: scan_repository_task.delay,
+                Asset.Kind.DOMAIN: scan_web_target_task.delay,
+                Asset.Kind.WEB_SERVICE: scan_web_target_task.delay,
+                Asset.Kind.IP_ADDRESS: scan_ip_target_task.delay,
+            }
+            send = senders[asset.kind]
             delivery = "accepted" if dispatch_scan(scan.pk, send) else "delivery_uncertain"
 
         transaction.on_commit(dispatch)
@@ -420,22 +586,84 @@ def scan_diagnostic_messages(scan: ScanRun) -> list[str]:
     return messages
 
 
+def scan_source_executions(scan: ScanRun) -> list[dict[str, Any]]:
+    """Return bounded scanner coverage without arbitrary metadata or error text."""
+    if not isinstance(scan.metadata, dict):
+        raise ValueError("Invalid scan metadata")
+    sources = scan.metadata.get("source_results", {})
+    executions = scan.metadata.get("scanner_executions", {})
+    if not isinstance(sources, dict) or not isinstance(executions, dict):
+        raise ValueError("Invalid scanner coverage metadata")
+    names = (
+        "sbom", "osv_scanner", "trivy", "github_dependabot", "ruff", "semgrep",
+        "gitleaks", "hadolint", "checkov", "web_posture", "spectral",
+    )
+    results = []
+    for name in names:
+        if name not in sources and name not in executions:
+            continue
+        source = sources.get(name, {})
+        execution = executions.get(name, {})
+        if not isinstance(source, dict) or not isinstance(execution, dict):
+            raise ValueError("Invalid scanner coverage entry")
+        status = execution.get("status", source.get("status"))
+        count = execution.get("finding_count", source.get("finding_count"))
+        duration = execution.get("duration_ms")
+        version = execution.get("version")
+        diagnostic = execution.get("diagnostic")
+        match = re.fullmatch(
+            r"(?:(?:trivy|version:|osv-scanner|ruff|semgrep|gitleaks|hadolint|checkov|"
+            r"spectral)\s+)?v?(\d{1,6}(?:\.\d{1,6}){0,3})",
+            version, re.IGNORECASE,
+        ) if isinstance(version, str) else None
+        results.append({
+            "source": name,
+            "status": status if status in ("available", "partial", "unavailable", "skipped")
+            else "unknown",
+            "finding_count": count if type(count) is int and 0 <= count <= 2_147_483_647 else None,
+            "duration_ms": (
+                duration if type(duration) is int and 0 <= duration <= 2_147_483_647 else None
+            ),
+            "version": match.group(1) if match else None,
+            "diagnostic": diagnostic if diagnostic in ScanRun.Diagnostic.values else None,
+            "scope": "local_snapshot" if (
+                execution.get("scope", source.get("scope")) == "local_snapshot"
+            ) else None,
+        })
+    if set(sources).union(executions) - set(names):
+        results.append({
+            "source": "unknown", "status": "unknown", "finding_count": None,
+            "duration_ms": None, "version": None, "diagnostic": None, "scope": None,
+        })
+    return results
+
+
 def list_scan_history(
     *,
     asset_id: int | None,
     limit: int,
     offset: int,
+    scan_id: int | None = None,
+    status: str | None = None,
 ) -> dict[str, Any]:
     """Return bounded scan history without scanner output or metadata."""
     scans = ScanRun.objects.select_related("asset").order_by("-created_at", "-id")
     if asset_id is not None:
         scans = scans.filter(asset_id=asset_id)
+    if scan_id is not None:
+        scans = scans.filter(pk=scan_id)
+    if status is not None:
+        if status not in ScanRun.Status.values:
+            raise ValueError("Unsupported scan status")
+        scans = scans.filter(status=status)
     total = scans.count()
     items = []
     for scan in scans[offset : offset + limit]:
         warnings = scan.warnings
         if not isinstance(warnings, list):
             raise ValueError(f"Scan {scan.pk} has invalid warning metadata")
+        if not isinstance(scan.metadata, dict):
+            raise ValueError(f"Scan {scan.pk} has invalid execution metadata")
         items.append(
             {
                 "id": scan.pk,
@@ -451,6 +679,13 @@ def list_scan_history(
                 "warning_count": len(warnings),
                 "has_error": bool(scan.error_summary),
                 "diagnostic_messages": scan_diagnostic_messages(scan),
+                "dispatch_uncertain": scan.status == ScanRun.Status.QUEUED and (
+                    scan.metadata.get("dispatch_uncertain") is True
+                    or scan.metadata.get("initial_dispatch_pending") is True
+                ),
+                "cancellation_pending": scan.status in (
+                    ScanRun.Status.QUEUED, ScanRun.Status.RUNNING,
+                ) and scan.metadata.get("cancel_requested_by_user_id") is not None,
             }
         )
     return {"total": total, "limit": limit, "offset": offset, "items": items}

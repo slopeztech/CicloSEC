@@ -1,0 +1,86 @@
+{% extends "web/base.html" %}
+{% block title %}{{ provider_label }} · Inteligencia · CicloSec{% endblock %}
+{% block content %}
+  {% include "web/partials/page_heading.html" with eyebrow="Proveedor de inteligencia" title=provider_label description="Estado, cobertura y actividad reciente de esta fuente." only %}
+  <p><a class="table-link" href="{% url 'intelligence' %}">← Volver a inteligencia</a></p>
+  {% if distribution_source %}
+    <section class="panel">
+      <h2>Procedencia y limitaciones</h2>
+      <p>Espejo del ecosistema {{ distribution_source.0 }} en OSV.dev, no una descarga directa del fabricante. Puede contener registros de otras fuentes. Consulta <a href="https://google.github.io/osv.dev/data/">OSV: fuentes y licencias</a>.</p>
+      <p>Fuente original: <a href="{{ distribution_source.1 }}">{{ distribution_source.0 }}</a>. Datos correspondientes: <a href="{{ distribution_source.3 }}">{{ distribution_source.2 }}</a>; conserva la atribución y cumple las condiciones al redistribuirlos.</p>
+      <p>La importación comienza con los últimos 30 días de cambios. Las retiradas pueden desaparecer del índice del ecosistema: la cobertura global y el estado de todos los registros no están verificados. Los paquetes de distribución no se confirman automáticamente sin identidad y semántica de versión verificables.</p>
+    </section>
+  {% endif %}
+  <section class="provider-detail-grid" aria-label="Resumen del proveedor">
+    <article class="provider-detail-stat">
+      <span>Estado</span>
+      <strong class="status status--{{ freshness.status }}">
+        {% if freshness.status == 'current' %}Actualizada{% elif freshness.status == 'stale' %}Desactualizada{% elif freshness.status == 'unavailable' %}No disponible{% else %}Desconocida{% endif %}
+      </strong>
+    </article>
+    <article class="provider-detail-stat">
+      <span>Último éxito</span>
+      <strong>{{ freshness.last_success_at|date:"DATETIME_FORMAT"|default:"—" }}</strong>
+    </article>
+    <article class="provider-detail-stat">
+      <span>Último intento</span>
+      <strong>{{ freshness.last_attempt_at|date:"DATETIME_FORMAT"|default:"—" }}</strong>
+    </article>
+    <article class="provider-detail-stat">
+      <span>Última actualización de datos</span>
+      <strong>{{ freshness.source_updated_at|date:"DATETIME_FORMAT"|default:"—" }}</strong>
+    </article>
+    <article class="provider-detail-stat">
+      <span>Versión publicada</span>
+      <strong>{{ version|default:"No publicada por la fuente" }}</strong>
+    </article>
+    <article class="provider-detail-stat">
+      <span>Registros activos / conocidos</span>
+      <strong>{{ active_record_count }} / {{ record_count }}</strong>
+    </article>
+    <article class="provider-detail-stat">
+      <span>Ejecuciones registradas</span>
+      <strong>{{ run_count }}</strong>
+    </article>
+    <article class="provider-detail-stat">
+      <span>Cobertura histórica</span>
+      <strong>
+        {% if freshness.coverage_complete == True %}Completa en este alcance{% elif freshness.coverage_complete == False %}Parcial o no global{% else %}Sin verificar{% endif %}
+      </strong>
+      {% if freshness.coverage_basis == "local_aliases" %}<small>Limitada a los CVE locales conocidos.</small>{% endif %}
+    </article>
+  </section>
+  {% if freshness.last_error %}
+    <section class="panel"><h2>Último aviso</h2><p>{{ freshness.last_error }}</p></section>
+  {% endif %}
+  {% if osv_review_required %}
+    <section class="panel" role="status">
+      <h2>Hay equivalencias OSV que requieren revisión</h2>
+      <p>Los avisos se importaron usando su identificador principal, pero sus alias ambiguos no se fusionaron con varios CVE. La cobertura se mantiene parcial para evitar correlaciones incorrectas.</p>
+      <p>Consulta el detalle de las ejecuciones recientes para identificar los registros que necesitan revisión.</p>
+    </section>
+  {% endif %}
+  <section class="panel data-panel">
+    <h2>Historial de actualizaciones</h2>
+    <p class="panel-subtitle">{{ run_count }} ejecuciones registradas; se muestran las 50 más recientes.</p>
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>Estado</th><th>Modo</th><th>Inicio</th><th>Fin</th><th>Recibidos</th><th>Procesados</th><th>Fallidos</th><th>Detalle</th></tr></thead>
+      <tbody>{% for run in runs %}
+        <tr>
+          <td><span class="status status--{{ run.status }}">{{ run.get_status_display }}</span></td>
+          <td>{{ run.get_mode_display }}</td>
+          <td>{{ run.started_at|date:"DATETIME_FORMAT" }}</td>
+          <td>{{ run.completed_at|date:"DATETIME_FORMAT"|default:"En curso" }}</td>
+          <td>{{ run.records_fetched }}</td>
+          <td>{{ run.records_processed }}</td>
+          <td>{{ run.records_failed }}</td>
+          <td>
+            {% if run.error_summary %}<details><summary>Ver aviso</summary><p>{{ run.error_summary }}</p></details>
+            {% elif run.cursor_after.coverage_complete == False %}Cobertura parcial o no global
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+      {% empty %}<tr><td class="empty-state" colspan="8">Todavía no hay actualizaciones registradas.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </section>
+{% endblock %}

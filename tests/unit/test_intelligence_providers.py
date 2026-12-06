@@ -28,6 +28,127 @@ FIXTURES = Path(__file__).parents[1] / "fixtures" / "intelligence"
 pytestmark = pytest.mark.django_db
 
 
+@pytest.mark.parametrize(
+    ("provider", "ecosystem", "identifier"),
+    [
+        ("debian_osv", "Debian", "DEBIAN-CVE-2026-1234"),
+        ("ubuntu_osv", "Ubuntu", "UBUNTU-CVE-2026-1234"),
+        ("redhat_osv", "Red Hat", "RHSA-2026:1234"),
+        ("alpine_osv", "Alpine", "ALPINE-CVE-2026-1234"),
+    ],
+)
+def test_distribution_osv_sync_resume_and_replay(
+    monkeypatch: pytest.MonkeyPatch, provider: str, ecosystem: str, identifier: str
+) -> None:
+    modified = datetime(2026, 11, 20, tzinfo=UTC)
+    rows = [
+        providers.ModifiedRecord(modified, ecosystem, identifier),
+        providers.ModifiedRecord(modified, ecosystem, identifier + "-other"),
+    ]
+    monkeypatch.setattr(providers, "OSV_MAX_RECORDS_PER_RUN", 1)
+    monkeypatch.setattr(
+        providers, "_iter_distribution_modified_records", lambda _eco, _since: iter(rows)
+    )
+    monkeypatch.setattr(
+        providers,
+        "_fetch_osv_record",
+        lambda item: {
+            "id": item.identifier,
+            "modified": modified.isoformat(),
+            "aliases": [],
+            "affected": [{"package": {"ecosystem": ecosystem + ":1", "name": "example"}}],
+        },
+    )
+    first = providers.sync_distribution_osv(provider)
+    assert first.continue_bootstrap
+    source = IntelligenceSource.objects.get(provider=provider)
+    saved = source.confirmed_cursor.copy()
+    assert saved["coverage_complete"] is False
+    second = providers.sync_distribution_osv(provider)
+    assert not second.continue_bootstrap
+    assert not second.coverage_complete
+    assert AdvisoryRecord.objects.filter(provider=provider).count() == 2
+    source.refresh_from_db()
+    source.confirmed_cursor = saved
+    source.save(update_fields=["confirmed_cursor"])
+    providers.sync_distribution_osv(provider)
+    assert AdvisoryRecord.objects.filter(provider=provider).count() == 2
+
+
+def test_distribution_osv_failure_preserves_cursor(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = "alpine_osv"
+    timestamp = datetime(2026, 11, 20, tzinfo=UTC)
+    items = [
+        providers.ModifiedRecord(timestamp, "Alpine", "ALPINE-CVE-2026-1234"),
+        providers.ModifiedRecord(timestamp, "Alpine", "ALPINE-CVE-2026-1235"),
+    ]
+    monkeypatch.setattr(
+        providers, "_iter_distribution_modified_records", lambda _eco, _since: iter(items)
+    )
+    monkeypatch.setattr(providers, "OSV_MAX_RECORDS_PER_RUN", 1)
+    monkeypatch.setattr(
+        providers,
+        "_fetch_osv_record",
+        lambda item: {"id": item.identifier, "modified": timestamp.isoformat()},
+    )
+    assert providers.sync_distribution_osv(provider).continue_bootstrap
+    source = IntelligenceSource.objects.get(provider=provider)
+    checkpoint = source.confirmed_cursor.copy()
+
+    def fail(_item: providers.ModifiedRecord) -> dict[str, object]:
+        raise providers.ProviderSyncError("fetch failed")
+
+    monkeypatch.setattr(providers, "_fetch_osv_record", fail)
+    with pytest.raises(providers.ProviderSyncError):
+        providers.sync_distribution_osv(provider)
+    source.refresh_from_db()
+    assert source.confirmed_cursor == checkpoint
+    assert SyncRun.objects.filter(provider=provider, status=SyncRun.Status.FAILED).exists()
+    assert AdvisoryRecord.objects.filter(provider=provider).count() == 1
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_osv_multiple_cves_never_create_equivalence(existing: bool) -> None:
+    if existing:
+        vulnerability = Vulnerability.objects.create(canonical_id="CVE-2026-1001")
+        VulnerabilityAlias.objects.create(
+            vulnerability=vulnerability, namespace="cve", identifier="CVE-2026-1001"
+        )
+    run = SyncRun.objects.create(provider="ubuntu_osv", mode=SyncRun.Mode.FULL)
+    review = providers._upsert_osv_record(
+        {
+            "id": "USN-2026-1",
+            "modified": "2026-11-20T00:00:00Z",
+            "aliases": ["CVE-2026-1001", "CVE-2026-1002"],
+        },
+        run,
+    )
+    assert review
+    record = AdvisoryRecord.objects.get(provider="ubuntu_osv", external_id="USN-2026-1")
+    assert record.vulnerability.canonical_id == "USN-2026-1"
+    assert not VulnerabilityAlias.objects.filter(identifier="CVE-2026-1002").exists()
+
+
+def test_distribution_index_format_and_fixed_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    body = b"2026-11-20T00:00:00Z,RHSA-2026:1234\n"
+
+    def fetch(url: str, *, max_bytes: int, headers: dict[str, str]) -> providers.HttpResponse:
+        assert url == "https://storage.googleapis.com/osv-vulnerabilities/Red%20Hat/modified_id.csv"
+        assert headers["Range"].startswith("bytes=0-")
+        assert max_bytes == providers.OSV_RANGE_CHUNK_SIZE
+        return providers.HttpResponse(
+            body, 206, {"Content-Range": f"bytes 0-{len(body) - 1}/{len(body)}", "ETag": '"abc"'}
+        )
+
+    monkeypatch.setattr(providers, "_fetch_response", fetch)
+    records = list(
+        providers._iter_distribution_modified_records("Red Hat", datetime(2026, 1, 1, tzinfo=UTC))
+    )
+    assert [record.identifier for record in records] == ["RHSA-2026:1234"]
+    with pytest.raises(providers.ProviderSyncError):
+        providers._parse_modified_row(b"2026-11-20T00:00:00Z,foo/bar", ecosystem="Red Hat")
+
+
 @pytest.fixture(autouse=True)
 def forbid_network(monkeypatch: pytest.MonkeyPatch) -> None:
     def blocked(*args: object, **kwargs: object) -> None:
@@ -620,12 +741,14 @@ def test_epss_sync_resumes_batches_and_stores_latest_scores(
     source.refresh_from_db()
     assert first.status == SyncRun.Status.PARTIAL
     assert first.continue_bootstrap
-    assert source.status == IntelligenceSource.Status.UNAVAILABLE
+    assert source.status == IntelligenceSource.Status.CURRENT
+    assert source.last_success_at is not None
+    assert source.last_error == ""
     assert source.confirmed_cursor["resume_after"] == "CVE-2026-1234"
 
     second = providers.sync_epss()
 
-    assert second.status == SyncRun.Status.PARTIAL
+    assert second.status == SyncRun.Status.SUCCEEDED
     assert not second.continue_bootstrap
     assert not second.coverage_complete
     assert requests == [providers.EPSS_FEED_URL, providers.EPSS_FEED_URL]
@@ -634,19 +757,20 @@ def test_epss_sync_resumes_batches_and_stores_latest_scores(
     assert score.raw_record["epss"] == 0.125
     assert score.raw_record["percentile"] == 0.75
     source.refresh_from_db()
-    assert source.status == IntelligenceSource.Status.UNAVAILABLE
+    assert source.status == IntelligenceSource.Status.CURRENT
     assert source.confirmed_cursor["resume_after"] is None
     assert "last_completed_at" in source.confirmed_cursor
-    assert "unverified" in source.last_error
+    assert source.confirmed_cursor["model_version"] == "v2026.06.15"
+    assert source.last_error == ""
     run = SyncRun.objects.filter(provider=AdvisoryRecord.Provider.EPSS).latest("started_at")
     assert run.records_fetched == run.records_processed == 1
-    assert "unverified" in run.error_summary
+    assert run.error_summary == ""
     assert (
         SyncRun.objects.filter(
             provider=AdvisoryRecord.Provider.EPSS,
             status=SyncRun.Status.PARTIAL,
         ).count()
-        == 2
+        == 1
     )
 
 
@@ -677,7 +801,7 @@ def test_epss_sync_retains_scores_missing_from_feed(
     old_score.refresh_from_db()
     assert old_score.is_active
     assert old_score.raw_record == {"epss": 0.9}
-    assert outcome.status == SyncRun.Status.PARTIAL
+    assert outcome.status == SyncRun.Status.SUCCEEDED
     assert not outcome.coverage_complete
     assert not outcome.continue_bootstrap
     assert outcome.records_processed == 0
@@ -873,13 +997,13 @@ def test_epss_no_local_aliases_never_fetches(monkeypatch: pytest.MonkeyPatch) ->
         providers, "_fetch_response", lambda *args, **kwargs: pytest.fail("unexpected network")
     )
     outcome = providers.sync_epss()
-    assert outcome.status == SyncRun.Status.PARTIAL
+    assert outcome.status == SyncRun.Status.SUCCEEDED
     assert not outcome.coverage_complete
     assert not outcome.continue_bootstrap
 
 
 @pytest.mark.django_db(transaction=True)
-def test_epss_task_finished_partial_does_not_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_epss_task_finished_local_refresh_does_not_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     from ciclosec.intelligence import tasks
 
     vulnerability = Vulnerability.objects.create(canonical_id="CVE-2026-1234")
@@ -902,7 +1026,7 @@ def test_epss_task_finished_partial_does_not_loop(monkeypatch: pytest.MonkeyPatc
 
     result = tasks.sync_epss_task.run()
 
-    assert result["status"] == "partial"
+    assert result["status"] == "succeeded"
     assert not result["coverage_complete"] and not result["continue_bootstrap"]
     assert not continuations
     assert reevaluations == [True]
@@ -988,6 +1112,29 @@ def test_cisa_failure_preserves_cursor_and_marks_prior_data_stale(
     )
 
 
+def test_osv_large_record_import_and_bounded_response(monkeypatch: pytest.MonkeyPatch) -> None:
+    modified = datetime(2026, 11, 20, tzinfo=UTC)
+    item = providers.ModifiedRecord(modified, "PyPI", "PYSEC-2026-1234")
+    record = {
+        "id": item.identifier,
+        "modified": modified.isoformat(),
+        "database_specific": {"data": "x" * 4_571_804},
+    }
+    payload = json.dumps(record).encode()
+    monkeypatch.setattr(providers, "_iter_modified_records", lambda since: iter([item]))
+    monkeypatch.setattr(providers, "urlopen", lambda *args, **kwargs: io.BytesIO(payload))
+
+    outcome = providers.sync_osv()
+
+    assert outcome.status == SyncRun.Status.SUCCEEDED
+    assert AdvisoryRecord.objects.filter(provider="osv", external_id=item.identifier).exists()
+    monkeypatch.setattr(
+        providers, "urlopen", lambda *args, **kwargs: io.BytesIO(b"x" * (8 * 1024 * 1024 + 1))
+    )
+    with pytest.raises(providers.ProviderSyncError, match="size limit"):
+        providers._fetch_osv_record(item)
+
+
 def test_osv_bootstrap_resumes_by_checkpoint_and_handles_withdrawn_records(
     monkeypatch: pytest.MonkeyPatch,
     osv_feed: bytes,
@@ -1053,7 +1200,8 @@ def test_osv_batches_resume_across_equal_timestamps_and_reordered_feed(
     assert first.status == SyncRun.Status.PARTIAL
     assert first.continue_bootstrap
     assert not first.coverage_complete
-    assert source.last_success_at is None
+    assert source.last_success_at is not None
+    assert source.status == IntelligenceSource.Status.CURRENT
     assert source.confirmed_cursor["coverage_complete"] is False
     assert len(source.confirmed_cursor["osv_resume"]["paths"]) == 2
 
@@ -1099,6 +1247,74 @@ def test_osv_failed_batch_rolls_back_and_keeps_checkpoint(
     assert source.confirmed_cursor == checkpoint
     assert AdvisoryRecord.objects.filter(provider=AdvisoryRecord.Provider.OSV).count() == 1
     assert SyncRun.objects.filter(provider="osv", status=SyncRun.Status.FAILED).exists()
+
+
+def test_osv_ambiguous_aliases_are_imported_without_blocking_checkpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = timezone.now()
+    older = now - timedelta(hours=3)
+    cves = [Vulnerability.objects.create(canonical_id=f"CVE-2026-900{index}") for index in (1, 2)]
+    for vulnerability in cves:
+        VulnerabilityAlias.objects.create(
+            vulnerability=vulnerability,
+            namespace=VulnerabilityAlias.Namespace.CVE,
+            identifier=vulnerability.canonical_id,
+        )
+    items = [
+        providers.ModifiedRecord(now, "PyPI", "PYSEC-2026-SUCCESS"),
+        providers.ModifiedRecord(older, "PyPI", "PYSEC-2026-AMBIGUOUS"),
+    ]
+    records: dict[str, dict[str, object]] = {
+        "PYSEC-2026-SUCCESS": {
+            "id": "PYSEC-2026-SUCCESS",
+            "aliases": [],
+            "modified": now.isoformat(),
+            "details": "A safely imported record",
+        },
+        "PYSEC-2026-AMBIGUOUS": {
+            "id": "PYSEC-2026-AMBIGUOUS",
+            "aliases": [cve.canonical_id for cve in cves],
+            "modified": older.isoformat(),
+            "details": "An ambiguous record",
+        },
+    }
+    monkeypatch.setattr(
+        providers,
+        "_iter_modified_records",
+        lambda since: (item for item in items if item.modified_at >= since),
+    )
+    monkeypatch.setattr(providers, "_fetch_osv_record", lambda item: records[item.identifier])
+
+    outcome = providers.sync_osv()
+
+    source = IntelligenceSource.objects.get(provider=AdvisoryRecord.Provider.OSV)
+    source.refresh_from_db()
+    run = SyncRun.objects.get(provider=AdvisoryRecord.Provider.OSV)
+    assert outcome.status == SyncRun.Status.PARTIAL
+    assert not outcome.continue_bootstrap
+    assert not outcome.coverage_complete
+    assert run.records_processed == 2
+    assert run.records_failed == 0
+    assert "PYSEC-2026-AMBIGUOUS" in run.error_summary
+    assert source.confirmed_cursor["bootstrap_complete"] is True
+    assert source.confirmed_cursor["review_required"] is True
+    assert source.confirmed_cursor["coverage_complete"] is False
+    assert AdvisoryRecord.objects.filter(provider=AdvisoryRecord.Provider.OSV).count() == 2
+    ambiguous = AdvisoryRecord.objects.get(external_id="PYSEC-2026-AMBIGUOUS")
+    assert ambiguous.vulnerability.canonical_id == "PYSEC-2026-AMBIGUOUS"
+    assert ambiguous.raw_record["aliases"] == [cve.canonical_id for cve in cves]
+    assert all(cve.merged_into_id is None for cve in cves)
+
+    # The completed bootstrap resumes incrementally without restarting the full window.
+    second = providers.sync_osv()
+    second_run = SyncRun.objects.order_by("-id").first()
+    source.refresh_from_db()
+    assert second.status == SyncRun.Status.SUCCEEDED
+    assert second_run is not None
+    assert second_run.mode == SyncRun.Mode.INCREMENTAL
+    assert source.confirmed_cursor["review_required"] is True
+    assert source.confirmed_cursor["coverage_complete"] is False
 
 
 def test_osv_recovers_updates_arriving_during_a_partial_window(

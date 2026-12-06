@@ -7,17 +7,23 @@ from typing import Any
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from ciclosec.assets.models import Asset, ContainerImage, Repository
+from ciclosec.assets.ip_targets import ip_schedule_snapshot
+from ciclosec.assets.models import Asset, ContainerImage, IPTarget, Repository, WebTarget
+from ciclosec.assets.web_targets import web_schedule_snapshot
 from ciclosec.common.config import duration_seconds
 from ciclosec.common.settings_service import get_effective_config
+from ciclosec.scanners.checkov import CHECKOV_SCOPE_WARNING
 from ciclosec.scans.api.serializers import ScanRunSerializer
 from ciclosec.scans.models import ScanRun, ScanSchedule
 from ciclosec.scans.services import (
     ActiveScanError,
+    IPScanRateLimitError,
     RepositoryScannerNetworkNotAuthorized,
+    ScanAssetInvalid,
     ScanQueueFullError,
     create_scan_for_locked_asset,
     dispatch_scan,
@@ -53,14 +59,55 @@ def source_snapshot(asset: Asset) -> dict[str, Any]:
     try:
         if asset.kind == Asset.Kind.REPOSITORY:
             return repository_snapshot(asset.repository)
-        return image_snapshot(asset.container_image)
-    except (Repository.DoesNotExist, ContainerImage.DoesNotExist) as error:
+        if asset.kind == Asset.Kind.CONTAINER_IMAGE:
+            return image_snapshot(asset.container_image)
+        if asset.kind in (Asset.Kind.DOMAIN, Asset.Kind.WEB_SERVICE):
+            web_target = asset.web_target
+            web_target.asset = asset
+            return web_schedule_snapshot(web_target)
+        if asset.kind == Asset.Kind.IP_ADDRESS:
+            ip_target = asset.ip_target
+            return ip_schedule_snapshot(ip_target)
+        raise ValidationError("Scheduled scanning is not supported for this asset type.")
+    except (
+        Repository.DoesNotExist, ContainerImage.DoesNotExist, WebTarget.DoesNotExist,
+        IPTarget.DoesNotExist,
+    ) as error:
         raise ValidationError("The scan source is no longer configured.") from error
 
 
 def source_fingerprint(source: dict[str, Any]) -> str:
     encoded = json.dumps(source, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _checkov_scope_only(scan: ScanRun) -> bool:
+    if (
+        scan.status != ScanRun.Status.PARTIAL
+        or scan.finished_at is None
+        or scan.warnings != [CHECKOV_SCOPE_WARNING]
+        or not isinstance(scan.metadata, dict)
+        or scan.metadata.get("diagnostic_codes") != [ScanRun.Diagnostic.CHECKOV_PARTIAL_SCOPE]
+    ):
+        return False
+    sources = scan.metadata.get("source_results")
+    executions = scan.metadata.get("scanner_executions")
+    if not isinstance(sources, dict) or not isinstance(executions, dict):
+        return False
+    if not {"sbom", "osv_scanner", "trivy", "github_dependabot", "checkov"} <= sources.keys():
+        return False
+    if not {"osv_scanner", "trivy", "checkov"} <= executions.keys():
+        return False
+    for result in (*sources.values(), *executions.values()):
+        if not isinstance(result, dict) or result.get("status") != "available":
+            return False
+    checkov = sources["checkov"]
+    execution = executions["checkov"]
+    return (
+        checkov.get("scope") == "local_snapshot"
+        and execution.get("scope") == "local_snapshot"
+        and execution.get("diagnostic") is None
+    )
 
 
 def pause_reason(schedule: ScanSchedule) -> str:
@@ -73,17 +120,20 @@ def pause_reason(schedule: ScanSchedule) -> str:
         or last_scan.asset_id != schedule.asset_id
     ):
         return "inconsistent"
-    if ScanRun.objects.filter(
+    problematic = ScanRun.objects.filter(
         asset_id=schedule.asset_id,
         created_at__gte=schedule.activated_at,
         status__in=[ScanRun.Status.FAILED, ScanRun.Status.PARTIAL],
-    ).exists():
+    )
+    if any(not _checkov_scope_only(scan) for scan in problematic.iterator()):
         return "scan_failed_or_partial"
     if last_scan.status == ScanRun.Status.CANCELLED:
         return "scan_cancelled"
     if last_scan.status not in ScanRun.Status.values:
         return "inconsistent"
-    if last_scan.status == ScanRun.Status.SUCCEEDED and last_scan.finished_at is None:
+    if last_scan.status in (ScanRun.Status.SUCCEEDED, ScanRun.Status.PARTIAL) and (
+        last_scan.finished_at is None
+    ):
         return "inconsistent"
     return ""
 
@@ -115,14 +165,32 @@ def describe_schedule(asset: Asset) -> dict[str, Any]:
 
 
 def dispatch_scheduled_scan(scan: ScanRun) -> bool:
-    from ciclosec.scanners.tasks import scan_container_image_task, scan_repository_task
-
-    send = (
-        scan_container_image_task.delay
-        if scan.asset.kind == Asset.Kind.CONTAINER_IMAGE
-        else scan_repository_task.delay
+    from ciclosec.scanners.tasks import (
+        scan_container_image_task,
+        scan_ip_target_task,
+        scan_repository_task,
+        scan_web_target_task,
     )
-    return dispatch_scan(scan.pk, send)
+
+    sends: dict[str, Any] = {
+        Asset.Kind.REPOSITORY: scan_repository_task.delay,
+        Asset.Kind.CONTAINER_IMAGE: scan_container_image_task.delay,
+        Asset.Kind.DOMAIN: scan_web_target_task.delay,
+        Asset.Kind.WEB_SERVICE: scan_web_target_task.delay,
+        Asset.Kind.IP_ADDRESS: scan_ip_target_task.delay,
+    }
+    return dispatch_scan(scan.pk, sends[scan.asset.kind])
+
+
+def schedule_interval_key(kind: str) -> str:
+    keys: dict[str, str] = {
+        Asset.Kind.REPOSITORY: "repositories",
+        Asset.Kind.CONTAINER_IMAGE: "container_images",
+        Asset.Kind.DOMAIN: "web_targets",
+        Asset.Kind.WEB_SERVICE: "web_targets",
+        Asset.Kind.IP_ADDRESS: "ip_targets",
+    }
+    return keys[kind]
 
 
 def process_schedule(asset_id: int) -> None:
@@ -152,8 +220,9 @@ def process_schedule(asset_id: int) -> None:
             return
         latest = (
             ScanRun.objects.filter(
+                Q(status=ScanRun.Status.SUCCEEDED)
+                | Q(status=ScanRun.Status.PARTIAL, created_at__gte=schedule.activated_at),
                 asset=asset,
-                status=ScanRun.Status.SUCCEEDED,
                 finished_at__gte=schedule.activated_at,
             )
             .order_by("-finished_at", "-pk")
@@ -164,13 +233,18 @@ def process_schedule(asset_id: int) -> None:
             schedule.save(update_fields=["paused_reason"])
             logger.error("Scheduled scans for asset %s have inconsistent history", asset.pk)
             return
-        key = "repositories" if asset.kind == Asset.Kind.REPOSITORY else "container_images"
+        key = schedule_interval_key(asset.kind)
         interval = duration_seconds(get_effective_config().scanning.schedules.get(key, "24h"))
         if (timezone.now() - latest.finished_at).total_seconds() < interval:
             return
         try:
             scan = create_scan_for_locked_asset(asset)
-        except (ActiveScanError, ScanQueueFullError):
+        except (ActiveScanError, ScanQueueFullError, IPScanRateLimitError):
+            return
+        except ScanAssetInvalid:
+            schedule.paused_reason = "invalid_source"
+            schedule.save(update_fields=["paused_reason"])
+            logger.warning("Scheduled scans for asset %s paused: invalid source", asset.pk)
             return
         except RepositoryScannerNetworkNotAuthorized:
             schedule.paused_reason = "repository_network_disabled"

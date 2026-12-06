@@ -17,6 +17,8 @@ scanning:
     # Intervals apply only to assets explicitly authorized by an administrator.
     repositories: 24h
     container_images: 24h
+    web_targets: 24h
+    ip_targets: 24h
   execution:
     timeout_seconds: 900
     max_concurrent_scans: 2
@@ -24,6 +26,16 @@ scanning:
     allow_on_demand: false
     # Explicitly authorize repository scanners that may access the network.
     allow_repository_scanners_with_network: false
+    # Opt in to local Python linting with an isolated, fixed rule set.
+    enable_ruff: false
+    # Opt in to local Semgrep SAST using bundled rules and disabled metrics.
+    enable_semgrep: false
+    # Opt in to the local Gitleaks generic-secret rule.
+    enable_gitleaks: false
+    # Opt in to local Dockerfile linting.
+    enable_hadolint: false
+    # Enable isolated, offline Checkov IaC scanning.
+    enable_checkov: true
     # Use preloaded OSV/Trivy databases without scanner-side update/API requests.
     repository_scanner_use_local_databases: false
     repository_scanner_osv_db_cache_directory: null
@@ -56,6 +68,10 @@ intelligence:
     github_advisories: { enabled: true, refresh_interval: 6h }
     cisa_kev: { enabled: true, refresh_interval: 1h, priority: true }
     epss: { enabled: true }
+    debian_osv: { enabled: false, refresh_interval: 24h }
+    ubuntu_osv: { enabled: false, refresh_interval: 24h }
+    redhat_osv: { enabled: false, refresh_interval: 24h }
+    alpine_osv: { enabled: false, refresh_interval: 24h }
 
 notifications:
   enabled: true
@@ -73,3 +89,17 @@ mcp:
   allow_intelligence_sync: false
   # Requires staff credentials and explicit confirmation for human finding decisions.
   allow_finding_decisions: false
+  # Requires an active staff superuser and rechecks authorization under lock.
+  allow_configuration: false
+  # Separately authorizes superuser account and group management through MCP.
+  allow_account_management: false
+  # Allows confirmed cancellation of queued and supported running scans.
+  allow_scan_cancellation: false
+  # Allows confirmed asset/source changes; deletion additionally requires a superuser.
+  allow_asset_management: false
+  # Allows ownership challenges and IP authorization with their existing role checks.
+  allow_target_authorization: false
+  # Enabling a schedule immediately requests its first scan.
+  allow_scan_scheduling: false
+  # OpenAPI uploads use only the trusted host's configured file path.
+  allow_openapi_management: false

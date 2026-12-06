@@ -1,0 +1,14 @@
+<form class="option-card" method="post">
+  {% csrf_token %}
+  <input type="hidden" name="option" value="{{ option.key }}">
+  {% for field in option.form %}
+    {% if field.is_hidden %}{{ field }}{% else %}
+      <div class="form-field{% if field.field.widget.input_type == 'checkbox' %} form-field--check{% endif %}">
+        {{ field.label_tag }} {{ field }}
+        {% if field.help_text %}<p class="field-help">{{ field.help_text }}</p>{% endif %}
+        {% if field.errors %}<div class="field-errors" role="alert">{{ field.errors }}</div>{% endif %}
+      </div>
+    {% endif %}
+  {% endfor %}
+  <button class="button button--primary" type="submit" aria-label="Guardar {{ option.form.value.label }}">Guardar cambio</button>
+</form>

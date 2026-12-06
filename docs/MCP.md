@@ -26,7 +26,7 @@ finding descriptions and human decision reasons can be sensitive; host or
 client processing may transmit them elsewhere. Only connect trusted hosts and
 review the data-sharing policy before exposing real results.
 
-The six general read-only tools below rely on this host boundary, not on a
+The general read-only tools below rely on this host boundary, not on a
 Django role. The manual synchronization status tool additionally requires
 the enabled synchronization feature and an authenticated active staff
 account. The write tools require their respective opt-in, confirmation and an
@@ -38,7 +38,15 @@ it records an audit event and does not require confirmation.
 ## Read-only tools
 
 - `list_assets`: paginated asset identities and operational context; no
-  repository credential settings are returned.
+  repository credential settings are returned. Filter by kind, enabled state
+  or name; `get_asset` reads one asset by ID.
+- `get_asset_source`: read the source associated with an asset, including its
+  source-record ID for management; credential variable names and web
+  challenges are omitted.
+- `get_web_target`: the registered domain or web service scope and current
+  verification status. This read-only tool does not return challenges.
+- `get_web_checks`: validated web posture checks for a registered web scan;
+  arbitrary execution metadata and raw DNS/HTTP responses are not returned.
 - `get_asset_coverage`: recent scan-state counts scoped to enabled assets
   registered in CicloSec, with the configured scan freshness windows.
   `source_changed` counts completed scans whose recorded source differs from
@@ -48,27 +56,132 @@ it records an audit event and does not require confirmation.
   underlying content is unchanged.
 - `list_scan_history`: paginated status/timing summaries and fixed, sanitized
   diagnostic messages, without raw scan errors, warnings, output, or execution
-  metadata. Older or unrecognized diagnostics use a generic message.
+  metadata. Filter by asset or status; `get_scan` reads one scan by ID.
+  Delivery uncertainty and a pending cooperative cancellation are explicitly
+  reported; neither field establishes whether a worker is alive.
+  Older or unrecognized diagnostics use a generic message.
+- `get_scan_coverage`: known scanner source states, finding counts, durations,
+  numeric versions and recognized diagnostics, without arbitrary metadata.
 - `list_sbom_components`: normalized component identities from the latest SBOM
   or a selected scan; includes the SBOM checksum but not its raw document,
   package URL qualifiers, or file paths. `source_status` is `matched`,
   `changed`, or `unknown` relative to the current source, or `null` when
   there is no SBOM. Matching a branch or tag does not verify its content.
 - `list_findings`: redacted findings, correlation evidence, and risk
-  explanations. Correlation evidence marks `scope_incomplete` when part of an
+  explanations, filterable by asset, scan, affected status, source or text;
+  results can be sorted by risk or recency.
+  `get_finding` reads one finding by ID. Correlation evidence marks
+  `scope_incomplete` when part of an
   advisory's package scope could not be interpreted. `asset_source_status` compares the recorded scan source to
   the current configuration (`matched`, `changed`, or `unknown`). Results
   include history, and a matching source does not prove a finding is current.
   A scanner-reported package version is not proof of the installed version.
+  Optional Ruff results use source `ruff` and kind `code_quality`; they are
+  not confirmed vulnerabilities. Their relative paths can be sensitive.
+  Optional Semgrep results use source `semgrep` and kind `code_security`;
+  a match requires review and does not by itself establish exploitability.
+  Optional Gitleaks results use source `gitleaks` and kind `secret`; generic
+  matches may be false positives or overlap Trivy and never include the value.
+  Optional Hadolint results use source `hadolint` and kind `code_quality`.
+  Optional Checkov results use source `checkov` and kind `code_security`;
+  scan metadata describes its local-only scope and partial coverage.
 - `get_intelligence_freshness`: provider freshness states, timestamps and
   bounded coverage metadata (`coverage_basis` is `time_window`, `snapshot`,
   `local_aliases` or `unknown`, with start/end and completeness), without
   provider error text or credentials. EPSS explicitly reports local alias
   coverage as globally unverified.
+- `get_intelligence_provider`: bounded synchronization history, record counts,
+  coverage and review status without raw errors or arbitrary provider cursors.
 
 Paginated tools accept a maximum of 100 records per call. These tools are
 annotated as read-only and use structured input/output schemas. There is no
-shell access, arbitrary filesystem access, or configuration-editing tool.
+shell access or arbitrary filesystem access.
+
+## Capability mapping
+
+| Product capability | API | MCP |
+| --- | --- | --- |
+| Dashboard and queue | `/api/dashboard/`, `/api/scans/queue-status/` | `get_dashboard`, `get_scan_queue` |
+| Assets and sources | `/api/assets/`, `/api/repositories/`, `/api/container-images/`, `/api/web-targets/`, `/api/ip-targets/` | `list_assets`, `get_asset`, `get_asset_source`, `manage_asset` |
+| Web ownership and IP authorization | Web target challenge, verify, history and export; IP target authorization and history | `get_web_target`, `manage_web_ownership`, `list_web_verification_history`, `get_ip_target`, `manage_ip_authorization`, `list_ip_authorization_history`, `get_ip_authorization_event` |
+| OpenAPI document | Web target `openapi` action | `get_openapi_metadata`, `manage_openapi_document` |
+| Scans, scheduling, cancellation and details | `/api/scans/` and asset `scan-schedule` action | `run_scan`, `list_scan_history`, `get_scan`, `get_scan_coverage`, `get_scan_schedule`, `change_scan_schedule`, `cancel_scan`, `get_web_checks`, `list_ip_ports` |
+| Findings and human review | `/api/findings/` and `decision` action | `list_findings`, `get_finding`, `review_finding` |
+| Normalized SBOM | Asset `sbom` action | `list_sbom_components` |
+| Reports and history | `/api/reports/`, `/api/report-history/` | `generate_report`, `list_report_history`, `delete_report_history` |
+| Intelligence | Dashboard summary, `/api/intelligence/providers/{provider}/` and `/api/intelligence/sync/` | `get_intelligence_freshness`, `get_intelligence_provider`, `get_manual_intelligence_sync_status`, `request_intelligence_sync` |
+| Configuration | `/api/configuration/` | `get_configuration`, `change_configuration` |
+| Accounts, groups, permissions and audit | `/api/admin/` routes | `list_accounts`, `get_account`, `create_account`, `update_account`, `change_account_password`, `list_groups`, `get_group`, `save_group`, `delete_group`, `list_permissions`, `list_audit` |
+
+This maps product operations, not identical payloads or authentication models.
+MCP deliberately withholds raw scanner metadata, OpenAPI documents, SBOM
+documents, credential variable names and ordinary web challenges. Source
+management, report generation and administrative operations retain their
+individual opt-ins, role requirements and confirmation rules below.
+
+## Optional account and audit administration
+
+Enable `mcp.allow_account_management` and authenticate an active staff
+superuser using `CICLOSEC_MCP_ADMIN_USERNAME` and `CICLOSEC_MCP_ADMIN_PASSWORD`.
+`list_accounts`, `list_groups`, `list_permissions` and `list_audit` are paginated.
+`get_account` and `get_group` read individual records with the same authorization.
+Audit action messages and previous configuration values are deliberately omitted.
+`create_account`, `update_account`, `change_account_password`, `save_group` and
+`delete_group` require confirmation. Account deletion is not supported, as in
+the Django admin. The last active superuser with a usable password is protected.
+
+For account creation or password changes, the trusted host supplies
+`CICLOSEC_MCP_ACCOUNT_PASSWORD` to the server process. The password is never
+accepted in a tool argument or returned in a response. Restart the MCP process
+with a new value when changing this host environment variable; do not reuse the
+operator credential. Set `usable_password: false` to disable a password when
+allowed. Configuration and role authorization are rechecked under lock.
+
+## Optional asset, authorization and scheduling tools
+
+- `mcp.allow_asset_management` enables confirmed `manage_asset` create/update/
+  delete operations for assets and repository, container, web and IP sources.
+  Deletion requires a staff superuser. Source IDs are source-record IDs, not
+  necessarily asset IDs. Credential variable names and challenge values are
+  omitted from these responses.
+- `mcp.allow_target_authorization` enables `manage_web_ownership` and
+  `manage_ip_authorization`. Web challenge creation returns the value intended
+  for publication in DNS or HTTPS; only share it with a trusted host. Verification
+  makes bounded network requests. IP authorization requires a staff superuser,
+  an explicitly reviewed revision, and a non-sensitive authorization reference.
+  `get_ip_target` returns the complete configured port scope for review.
+- `list_web_verification_history`, `list_ip_authorization_history` and
+  `get_ip_authorization_event` provide recorded history and IP scopes without
+  exposing web challenge tokens.
+- `mcp.allow_openapi_management` enables `get_openapi_metadata` and confirmed
+  `manage_openapi_document`. Uploads read only the path configured in the
+  trusted server environment as `CICLOSEC_MCP_OPENAPI_PATH`; the document is
+  size-limited, validated, and never returned by MCP. Changes require the
+  current web target revision.
+- `get_scan_schedule` returns a reviewed source and fingerprint, omitting the
+  credential variable name. `mcp.allow_scan_scheduling` enables confirmed
+  `change_scan_schedule`. Enabling immediately requests the first scan, and
+  uncertain delivery is reported as an error with the scan ID for inspection.
+- `mcp.allow_scan_cancellation` enables confirmed `cancel_scan` for queued,
+  web or IP scans. A pending cooperative cancellation is not proof that the
+  worker has stopped.
+- `get_dashboard` and `get_scan_queue` return bounded dashboard data and
+  recorded queue capacity; queue counts do not prove worker health.
+- `list_report_history` and `delete_report_history` require the report
+  generation permission and staff credentials. They observe the same
+  owner/superuser scope as the web interface; deletion requires confirmation.
+
+All these options default to false and are rechecked together with the role
+inside the transaction that changes the corresponding resource.
+
+## Optional configuration administration
+
+`get_configuration` and `change_configuration` require `mcp.enabled`,
+`mcp.allow_configuration`, and credentials for an active staff superuser.
+Only editable options are returned; credential settings are excluded.
+Changes require a revision and `confirm: true` and use the same locking,
+validation and audit as the dashboard. The MCP permission and superuser role
+are rechecked under lock. This option is disabled by default.
 
 `list_sbom_components` is not a full SBOM export. Cross-format SBOM conversion
 is rejected internally when it could lose source metadata, scope, or
@@ -83,7 +196,7 @@ uv run --no-sync pytest tests/integration/test_mcp_protocol.py -q
 ```
 
 The tests use the official MCP Python SDK client. They verify initialization
-and tool discovery against a child server over `stdio`, then call the six
+and tool discovery against a child server over `stdio`, then call the
 read-only tools through the SDK protocol transport with deterministic service
 fixtures. They also exercise the scan request and history through stdio with
 simulated dispatch, check pagination and input bounds, and verify default
@@ -113,11 +226,30 @@ the protocol response can be larger due to base64 and the additional DTO. No
 host path or persistent resource is created. The tool has no advertised MCP
 output schema because it returns a structured DTO alongside an embedded resource.
 
-Each successful request stores only actor, time, IDs, filter scope and format in
+To include scanner-recorded vulnerability package names and versions in the
+embedded HTML, PDF, Markdown or XLSX, explicitly pass `"include_packages": true`.
+These details can be sensitive and are shared with the MCP host; package
+details remain absent from the structured DTO. The option is rejected for JSON,
+CSV and SARIF. TCP service observations are included by default in both the
+structured DTO and the embedded report and may reveal sensitive service
+information; web check results are also included. The DTO is now version 1.3;
+see the API documentation for the schema additions and limits. Other
+scanner text, paths and raw evidence remain excluded. Passing
+`"include_evidence": true` includes only normalized correlation indicators
+in the structured DTO and embedded report, never secret-finding evidence.
+Advisory links are generated
+offline; following them contacts the external advisory site.
+
+Each successful request stores only actor, time, IDs, filter scope, format and
+whether package details and normalized evidence were requested in
 the read-only **Report audit entries** section of Django admin; it does not
 store report contents. The audit is database-backed, not tamper-proof, and does
 not cover other channels or direct database access. A trusted MCP host can access
 the returned content; CicloSec does not transmit reports to third parties.
+The dashboard also stores a separate, manually deletable metadata history for
+successful reports from all channels; deleting its entry does not delete the MCP
+audit. If history storage fails, the MCP audit and history both roll back and
+the report is not released.
 
 ## Optional scan requests
 
@@ -131,7 +263,8 @@ per-asset authorization boundary.
 
 Call `run_scan` with `{"asset_id": 123, "confirm": true}`. The ID must be
 a positive integer and the confirmation a boolean. The source must already be
-registered, enabled and authorized using the same rules as UI/API. Repository
+registered, enabled and authorized using the same rules as UI/API. Web targets
+require current proof and are rechecked before network operations. Repository
 scanners require the separate network authorization; local images require the
 Docker settings and an exact allowlist match. The tool does not accept a URL,
 path, command or image as an execution target, and does not run scanners in
@@ -169,7 +302,8 @@ The MCP host has access to every capability enabled on its server process.
 
 Call the tool with `{"confirm": true}` to explicitly request contact with the
 external providers. Optionally pass `provider` (`nvd`, `osv`,
-`github_advisories`, `cisa_kev` or `epss`) to request only that provider; omitting
+`github_advisories`, `cisa_kev`, `epss`, `debian_osv`, `ubuntu_osv`, `redhat_osv`
+or `alpine_osv`) to request only that provider; omitting
 it preserves the existing all-provider behavior. It returns an individual state
 for each requested provider, not a guarantee that synchronization finished or
 that historical coverage is complete. `get_manual_intelligence_sync_status` reports the latest manual
@@ -179,6 +313,13 @@ that the broker rejected the task. This write tool is marked as having external
 effects; `review_finding` also writes, but does not contact providers.
 Synchronizing CicloSec intelligence does not update the Trivy or OSV-Scanner
 executables or their separate scanner databases.
+The four distribution providers are OSV ecosystem mirrors, not direct vendor
+downloads. Their initial window covers 30 days of changes, and coverage remains
+unverified because withdrawn records can leave ecosystem indices. They do not
+send local package inventories and cannot confirm distribution applicability.
+Their periodic schedules are disabled by default; see
+[the provider evaluation](SECURITY_SCAN_EXPANSION_PLAN.md#fase-5--proveedores-de-inteligencia-adicionales)
+for provenance, licensing and limitations.
 The reservation transaction locks and rechecks the synchronization setting
 and then the account's active and staff flags, including for superusers.
 Disabling the setting or revoking the account before the corresponding lock prevents
@@ -209,3 +350,10 @@ a later revocation does not undo a committed
 decision. Authentication occurs before the lock, not again during it.
 Neither interface reruns scanners or overwrites scanner findings. Direct
 database access is outside these guarantees.
+# Inventario IP
+
+`get_ip_target` consulta el estado y límites de una IP registrada;
+`list_ip_ports` devuelve observaciones TCP paginadas. Un puerto abierto no es
+un hallazgo. La gestión y autorización requieren las opciones MCP indicadas
+arriba; el escaneo bajo demanda conserva las comprobaciones de autorización,
+frecuencia y alcance de la API.

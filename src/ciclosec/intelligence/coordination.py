@@ -21,7 +21,17 @@ from ciclosec.intelligence.providers import ProviderSyncError
 
 logger = logging.getLogger(__name__)
 
-PROVIDER_LOCKS = {"nvd": 1, "osv": 2, "github_advisories": 3, "cisa_kev": 4, "epss": 5}
+PROVIDER_LOCKS = {
+    "nvd": 1,
+    "osv": 2,
+    "debian_osv": 2,
+    "ubuntu_osv": 2,
+    "redhat_osv": 2,
+    "alpine_osv": 2,
+    "github_advisories": 3,
+    "cisa_kev": 4,
+    "epss": 5,
+}
 LOCK_NAMESPACE = 1129530179
 PUBLICATION_ERRORS = (KombuError, RedisError, OSError)
 PROVIDER_LOCK_HELD: ContextVar[bool] = ContextVar("intelligence_provider_lock_held", default=False)

@@ -23,6 +23,10 @@ PROVIDER_TASKS: dict[str, Any] = {
     AdvisoryRecord.Provider.GITHUB: tasks.sync_github_advisories_task,
     AdvisoryRecord.Provider.CISA_KEV: tasks.sync_cisa_kev_task,
     AdvisoryRecord.Provider.EPSS: tasks.sync_epss_task,
+    AdvisoryRecord.Provider.DEBIAN_OSV: tasks.sync_debian_osv_task,
+    AdvisoryRecord.Provider.UBUNTU_OSV: tasks.sync_ubuntu_osv_task,
+    AdvisoryRecord.Provider.REDHAT_OSV: tasks.sync_redhat_osv_task,
+    AdvisoryRecord.Provider.ALPINE_OSV: tasks.sync_alpine_osv_task,
 }
 logger = logging.getLogger(__name__)
 ACTIVE_STATUSES = [

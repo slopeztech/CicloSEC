@@ -82,7 +82,7 @@ uv run python manage.py createsuperuser
 Inicia la web y el worker en terminales separadas:
 
 ```powershell
-uv run python manage.py runserver 127.0.0.1:8000
+uv run uvicorn ciclosec.project.asgi:application --host 127.0.0.1 --port 8000 --loop ciclosec.project.event_loop:new_event_loop
 ```
 
 ```powershell
@@ -326,7 +326,7 @@ comprueba acceso, existencia ni autorización para un escaneo.
    autenticada.
 
    ```powershell
-   uv run python manage.py runserver 127.0.0.1:8000
+   uv run uvicorn ciclosec.project.asgi:application --host 127.0.0.1 --port 8000 --loop ciclosec.project.event_loop:new_event_loop
    ```
 
 3. En **Activos → Registrar activo**, elige **Repositorio GitHub** y completa
@@ -460,7 +460,7 @@ del usuario que lo canceló. Esta acción está disponible para operadores y
 superadministradores activos. Consulta la [matriz de acceso](API.md#matriz-de-acceso-vigente)
 para los demás canales y operaciones.
 
-La cancelación no borra el mensaje de Redis ni detiene un escaneo en curso.
+La cancelación en cola no borra el mensaje de Redis ni detiene un escaneo en curso.
 Los workers actualizados descartarán cualquier entrega posterior de ese
 trabajo. Si ya empezó o su estado es inconsistente, la cancelación se
 rechaza; no cambies manualmente la base de datos. Para solicitar otro escaneo
@@ -597,7 +597,9 @@ de mantenimiento anterior.
 
 La programación está deshabilitada hasta que un operador o superadministrador
 activo la autorice para un activo. En su detalle, confirma la fuente y pulsa **Habilitar
-programación**. Se solicita un primer escaneo de inmediato; se rechaza la
+programación**. En IP, únicamente un superadministrador puede habilitarla; la
+autorización administrativa de la IP y sus puertos debe estar vigente.
+Se solicita un primer escaneo de inmediato; se rechaza la
 habilitación si el activo ya tiene uno en cola o en ejecución, si la cola
 está llena o si la fuente no es válida. Para la API, consulta primero
 `GET /api/assets/<id>/scan-schedule/` y revisa `source`; envía después
@@ -612,15 +614,23 @@ Esta autorización es independiente de `allow_on_demand`: aunque los
 escaneos manuales estén deshabilitados, un administrador puede autorizar
 programación. Las fuentes y credenciales siguen necesitando la configuración
 y permisos existentes. Beat consulta la programación cada minuto; los
-intervalos `scanning.schedules.repositories` y `container_images` son
-globales por tipo y se cuentan desde el último escaneo completado con éxito.
+intervalos `scanning.schedules.repositories`, `container_images`, `web_targets`
+y `ip_targets` son
+globales por tipo y se cuentan desde el último escaneo completado con éxito
+o con la única limitación parcial del alcance local de Checkov.
 Si se omite una clave se usa `24h`. Se comparten los límites de cola y
 concurrencia de los escaneos manuales. Un trabajo activo o una cola llena
 aplaza la siguiente ejecución; tras una caída no se acumulan ejecuciones
 atrasadas, y se admite como máximo una mientras el activo esté ocupado.
+Para IP también se respeta el intervalo mínimo por dirección; si aún no ha
+transcurrido, se espera sin pausar. Si caduca la verificación web o autorización
+IP, se pausa y se requiere reautorización explícita de la programación.
 
 Un resultado fallido o parcial, incluso de un escaneo manual, pausa la
-programación hasta que un administrador la reanude expresamente. Cancelar
+programación hasta que un administrador la reanude expresamente. Como única
+excepción, la cobertura parcial de Checkov por módulos externos no pausa la
+programación si todas las fuentes están disponibles y no hay otros avisos o
+diagnósticos. El escaneo sigue figurando como parcial. Cancelar
 el último escaneo programado también la pausa. Los cambios de fuente
 realizados mediante la aplicación requieren nueva autorización, incluso si
 se revierten. Los workers actualizados comparan la fuente autorizada antes
@@ -850,7 +860,7 @@ y su [documentación de telemetría](https://github.com/aquasecurity/trivy/blob/
 
 El worker exige autorización global explícita para escanear repositorios.
 `scanning.execution.repository_scanner_use_local_databases` configura OSV-Scanner
-en modo `--offline` y Trivy sin actualizaciones de base, consultas Maven,
+en modo `scan source --offline` y Trivy sin actualizaciones de base, consultas Maven,
 comprobación de versiones ni telemetría. Hace falta haber preparado las bases
 locales de antemano. CicloSec no valida su antigüedad y marca estos escaneos
 como parciales. El checkout del repositorio y Dependabot aún acceden a GitHub;
@@ -1231,7 +1241,8 @@ El repositorio **no incluye todavía un despliegue de aplicación listo para
 producción**:
 
 - `Dockerfile` y el perfil Compose `app` son solo para desarrollo local:
-  ejecutan `runserver`, no incluyen proxy TLS ni un servidor WSGI de producción.
+  usan Uvicorn para el servicio ASGI local y no incluyen proxy TLS ni una
+  configuración de servidor preparada para producción.
 - El perfil `scheduler` ejecuta Beat localmente; no es una configuración de
   producción con límites, cierre ordenado ni supervisión.
 - Django fija `ALLOWED_HOSTS` en `localhost` y `127.0.0.1`; no hay configuración
@@ -1243,13 +1254,13 @@ producción**:
   de producción.
 
 `application.environment: production` desactiva `DEBUG`, pero **no resuelve
-estos bloqueos**. `runserver` es solo para desarrollo. No expongas el servidor
+estos bloqueos**. La configuración local es solo para desarrollo. No expongas el servidor
 de desarrollo, PostgreSQL, Redis o el daemon Docker a Internet.
 
 ### 2.2 Pasos requeridos antes de un despliegue
 
 1. **Preparar la aplicación para producción.** Crear una imagen endurecida
-   distinta de la imagen local y fijar un servidor WSGI. Mantener versiones
+   distinta de la imagen local y configurar un servidor ASGI. Mantener versiones
    controladas de Trivy/OSV-Scanner. Separar servicios `web`, `worker` y una
    única instancia `beat`, con
    healthchecks, límites de recursos, cierre ordenado y logs operativos

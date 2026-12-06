@@ -3,6 +3,7 @@
 import asyncio
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 from django.conf import settings
@@ -22,22 +23,69 @@ def test_registered_tools_separate_queries_from_intelligence_write() -> None:
 
     assert set(tools_by_name) == {
         "list_assets",
+        "get_asset",
+        "get_asset_source",
+        "get_web_target",
+        "get_ip_target",
+        "list_ip_ports",
+        "get_web_checks",
+        "get_configuration",
+        "change_configuration",
         "get_asset_coverage",
         "list_scan_history",
+        "get_scan",
+        "get_scan_coverage",
         "list_sbom_components",
         "list_findings",
+        "get_finding",
         "get_intelligence_freshness",
         "get_manual_intelligence_sync_status",
         "request_intelligence_sync",
         "review_finding",
         "run_scan",
         "generate_report",
+        "list_accounts",
+        "get_account",
+        "list_groups",
+        "get_group",
+        "list_permissions",
+        "list_audit",
+        "get_intelligence_provider",
+        "create_account",
+        "update_account",
+        "change_account_password",
+        "save_group",
+        "delete_group",
+        "cancel_scan",
+        "list_report_history",
+        "delete_report_history",
+        "manage_asset",
+        "manage_web_ownership",
+        "manage_ip_authorization",
+        "get_scan_schedule",
+        "change_scan_schedule",
+        "get_openapi_metadata",
+        "manage_openapi_document",
+        "list_web_verification_history",
+        "list_ip_authorization_history",
+        "get_ip_authorization_event",
+        "get_dashboard",
+        "get_scan_queue",
     }
     for tool in tools:
         assert tool.annotations is not None
         assert tool.annotations.read_only_hint is (
             tool.name not in {
-                "request_intelligence_sync", "review_finding", "run_scan", "generate_report"
+                "request_intelligence_sync", "review_finding", "run_scan", "generate_report",
+                "change_configuration",
+                "create_account", "update_account", "change_account_password",
+                "save_group", "delete_group",
+                "cancel_scan",
+                "delete_report_history",
+                "manage_asset",
+                "manage_web_ownership", "manage_ip_authorization",
+                "change_scan_schedule",
+                "manage_openapi_document",
             }
         )
         if tool.name != "generate_report":
@@ -46,6 +94,341 @@ def test_registered_tools_separate_queries_from_intelligence_write() -> None:
             assert tool.output_schema is None
     assert tools_by_name["request_intelligence_sync"].annotations.open_world_hint is True
     assert tools_by_name["run_scan"].annotations.open_world_hint is True
+
+
+@pytest.mark.django_db
+def test_mcp_get_asset_source_exposes_ids_but_not_credentials_or_challenges() -> None:
+    from ciclosec.assets.models import Asset, ContainerImage, IPTarget, Repository, WebTarget
+
+    repo_asset = Asset.objects.create(name="repo", kind=Asset.Kind.REPOSITORY)
+    repo = Repository.objects.create(
+        asset=repo_asset, owner="owner", repository_name="repo", credential_env="PRIVATE_TOKEN"
+    )
+    image_asset = Asset.objects.create(name="image", kind=Asset.Kind.CONTAINER_IMAGE)
+    image = ContainerImage.objects.create(asset=image_asset, image_reference="fixture:local")
+    web_asset = Asset.objects.create(name="web", kind=Asset.Kind.DOMAIN)
+    web = WebTarget.objects.create(asset=web_asset, host="example.org", challenge="private-token")
+    ip_asset = Asset.objects.create(name="ip", kind=Asset.Kind.IP_ADDRESS)
+    ip = IPTarget.objects.create(asset=ip_asset, address="8.8.8.8", ports=[443], max_ports=2)
+
+    for asset, resource, source in (
+        (repo_asset, "repository", repo),
+        (image_asset, "container_image", image),
+        (web_asset, "web_target", web),
+        (ip_asset, "ip_target", ip),
+    ):
+        result = mcp_server.get_asset_source(asset.pk, resource)
+        assert result.data["id"] == source.pk
+        assert result.data["asset"] == asset.pk
+        assert "PRIVATE_TOKEN" not in result.model_dump_json()
+        assert "private-token" not in result.model_dump_json()
+    with pytest.raises(ToolError, match="not found"):
+        mcp_server.get_asset_source(repo_asset.pk, "web_target")
+
+
+@pytest.mark.django_db
+def test_mcp_single_record_queries_and_filters() -> None:
+    from ciclosec.assets.models import Asset
+    from ciclosec.findings.models import Finding, RiskAssessment
+    from ciclosec.scans.models import ScanRun
+
+    asset = Asset.objects.create(name="selected backend", kind=Asset.Kind.REPOSITORY)
+    Asset.objects.create(name="disabled backend", kind=Asset.Kind.DOMAIN, enabled=False)
+    scan = ScanRun.objects.create(
+        asset=asset, scanner_name="test", status=ScanRun.Status.FAILED,
+        error_summary="private-error",
+    )
+    ScanRun.objects.create(asset=asset, scanner_name="test", status=ScanRun.Status.SUCCEEDED)
+    finding = Finding.objects.create(
+        asset=asset, scan_run=scan, source=Finding.Source.RUFF,
+        kind=Finding.Kind.CODE_QUALITY, fingerprint="a" * 64, external_id="TEST-001",
+        evidence={"scanner_output": "private-evidence"},
+    )
+    other_scan = ScanRun.objects.get(asset=asset, status=ScanRun.Status.SUCCEEDED)
+    other = Finding.objects.create(
+        asset=asset, scan_run=other_scan, source=Finding.Source.RUFF,
+        kind=Finding.Kind.CODE_QUALITY, fingerprint="b" * 64, external_id="TEST-002",
+    )
+    RiskAssessment.objects.create(
+        finding=finding, score=80, level=RiskAssessment.Level.HIGH,
+        policy_version="test", factors={}, explanation="High priority",
+    )
+    assert mcp_server.get_asset(asset.pk).id == asset.pk
+    assert mcp_server.list_assets(kind="repository", enabled=True, search="selected").total == 1
+    assert mcp_server.get_scan(scan.pk).id == scan.pk
+    assert "private-error" not in mcp_server.get_scan(scan.pk).model_dump_json()
+    assert mcp_server.list_scan_history(status="failed").total == 1
+    assert mcp_server.get_finding(finding.pk).id == finding.pk
+    assert "private-evidence" not in mcp_server.get_finding(finding.pk).model_dump_json()
+    assert mcp_server.list_findings(source="ruff", search="TEST-001").total == 1
+    assert mcp_server.list_findings(source="trivy", search="TEST-001").total == 0
+    assert mcp_server.list_findings(scan_id=scan.pk, search="selected backend").total == 1
+    assert [item.id for item in mcp_server.list_findings(sort="risk").items] == [
+        finding.pk, other.pk,
+    ]
+    from django.test import Client
+
+    user = get_user_model().objects.create_user(username="finding-reader")
+    client = Client()
+    client.force_login(user)
+    filtered = client.get("/api/findings/", {
+        "scan": scan.pk, "search": "selected backend", "limit": 50,
+    }).json()
+    assert [item["id"] for item in filtered["items"]] == [finding.pk]
+    ordered = client.get("/api/findings/", {"sort": "risk", "limit": 50}).json()
+    assert [item["id"] for item in ordered["items"]] == [finding.pk, other.pk]
+    with pytest.raises(ToolError, match="not found"):
+        mcp_server.get_finding(finding.pk + 100)
+    with pytest.raises(ValueError, match="Unsupported"):
+        mcp_server.list_scan_history(status="invalid")
+
+
+@pytest.mark.django_db
+def test_mcp_scan_reports_uncertain_delivery_and_pending_cancellation() -> None:
+    from ciclosec.assets.models import Asset
+    from ciclosec.scans.models import ScanRun
+
+    asset = Asset.objects.create(name="web", kind=Asset.Kind.DOMAIN)
+    queued = ScanRun.objects.create(
+        asset=asset, scanner_name="web-posture", status=ScanRun.Status.QUEUED,
+        metadata={"initial_dispatch_pending": True},
+    )
+    running = ScanRun.objects.create(
+        asset=asset, scanner_name="web-posture", status=ScanRun.Status.RUNNING,
+        metadata={"cancel_requested_by_user_id": 1},
+    )
+    assert mcp_server.get_scan(queued.pk).dispatch_uncertain
+    assert not mcp_server.get_scan(queued.pk).cancellation_pending
+    assert mcp_server.get_scan(running.pk).cancellation_pending
+    running.status = ScanRun.Status.CANCELLED
+    running.save(update_fields=["status"])
+    assert not mcp_server.get_scan(running.pk).cancellation_pending
+
+
+@pytest.mark.django_db
+def test_mcp_account_management_requires_opt_in_and_never_returns_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = get_user_model().objects.create_superuser(
+        username="account-mcp", password="old-strong-password"
+    )
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_USERNAME", admin.username)
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_PASSWORD", "old-strong-password")
+    monkeypatch.setenv("CICLOSEC_MCP_ACCOUNT_PASSWORD", "new-strong-password-123")
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "enabled", True)
+    with pytest.raises(ToolError, match="not authorized"):
+        mcp_server.list_accounts()
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_account_management", True)
+    with pytest.raises(ToolError, match="confirmation"):
+        mcp_server.create_account("new-mcp-user", confirm=False)
+    result = mcp_server.create_account("new-mcp-user", confirm=True)
+    assert "new-strong-password-123" not in result.model_dump_json()
+    assert get_user_model().objects.get(pk=result.id).check_password("new-strong-password-123")
+    group = mcp_server.save_group({"name": "mcp-reviewers", "permissions": []}, confirm=True)
+    assert mcp_server.get_account(result.id).username == "new-mcp-user"
+    assert mcp_server.get_group(group.id).name == "mcp-reviewers"
+    updated = mcp_server.update_account(result.id, {"groups": [group.id]}, confirm=True)
+    assert updated.groups == [group.id]
+    assert mcp_server.delete_group(group.id, confirm=True) == {"deleted": True}
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_account_management", False)
+    with pytest.raises(ToolError, match="not authorized"):
+        mcp_server.update_account(result.id, {"is_active": False}, confirm=True)
+
+
+@pytest.mark.django_db
+def test_mcp_account_authorization_is_rechecked_after_authentication(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = get_user_model().objects.create_superuser(
+        username="revoked-account-mcp", password="old-strong-password"
+    )
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "enabled", True)
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_account_management", True)
+
+    def authenticate_then_revoke() -> object:
+        settings.CICLOSEC_CONFIG.mcp.allow_account_management = False
+        return user
+
+    monkeypatch.setattr(mcp_server, "_account_operator", authenticate_then_revoke)
+    with pytest.raises(ToolError, match="not authorized"):
+        mcp_server.save_group({"name": "should-not-exist"}, confirm=True)
+    assert not mcp_server.Group.objects.exists()
+
+
+@pytest.mark.django_db
+def test_mcp_cancel_scan_requires_permission_and_preserves_cooperative_semantics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ciclosec.assets.models import Asset
+    from ciclosec.scans.models import ScanRun
+
+    user = get_user_model().objects.create_user(
+        username="cancel-mcp", password="old-strong-password", is_staff=True
+    )
+    asset = Asset.objects.create(name="web", kind=Asset.Kind.DOMAIN)
+    scan = ScanRun.objects.create(
+        asset=asset, scanner_name="web-posture", status=ScanRun.Status.RUNNING
+    )
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_USERNAME", user.username)
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_PASSWORD", "old-strong-password")
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "enabled", True)
+    with pytest.raises(ToolError, match="not authorized"):
+        mcp_server.cancel_scan(scan.pk, "web", True)
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_scan_cancellation", True)
+    with pytest.raises(ToolError, match="confirmation"):
+        mcp_server.cancel_scan(scan.pk, "web", False)
+    result = mcp_server.cancel_scan(scan.pk, "web", True)
+    assert result.cancellation_pending and result.status == ScanRun.Status.RUNNING
+    scan.refresh_from_db()
+    assert scan.metadata["cancel_requested_by_user_id"] == user.pk
+
+
+@pytest.mark.django_db
+def test_mcp_asset_management_uses_confirmation_roles_and_source_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ciclosec.assets.models import Asset
+
+    user = get_user_model().objects.create_user(
+        username="asset-mcp", password="old-strong-password", is_staff=True
+    )
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_USERNAME", user.username)
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_PASSWORD", "old-strong-password")
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "enabled", True)
+    with pytest.raises(ToolError, match="not authorized"):
+        mcp_server.manage_asset("asset", "create", {"name": "repo", "kind": "repository"}, True)
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_asset_management", True)
+    with pytest.raises(ToolError, match="confirmation"):
+        mcp_server.manage_asset("asset", "create", {"name": "repo", "kind": "repository"}, False)
+    result = mcp_server.manage_asset(
+        "asset", "create", {"name": "repo", "kind": "repository"}, True
+    )
+    asset_id = result["id"]
+    assert isinstance(asset_id, int)
+    with pytest.raises(ToolError, match="Invalid asset"):
+        mcp_server.manage_asset(
+            "asset", "update", {"kind": "ip_address"}, True, resource_id=asset_id
+        )
+    with pytest.raises(ToolError, match="not authorized"):
+        mcp_server.manage_asset("asset", "delete", {}, True, resource_id=asset_id)
+    assert Asset.objects.filter(pk=asset_id).exists()
+    user.is_superuser = True
+    user.save(update_fields=["is_superuser"])
+    assert mcp_server.manage_asset("asset", "delete", {}, True, resource_id=asset_id) == {
+        "id": asset_id, "deleted": True
+    }
+
+
+@pytest.mark.django_db
+def test_mcp_target_authorization_rechecks_roles_and_reviewed_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ciclosec.assets.models import Asset, IPAuthorizationEvent, IPTarget, WebTarget
+
+    user = get_user_model().objects.create_user(
+        username="scope-mcp", password="old-strong-password", is_staff=True
+    )
+    web_asset = Asset.objects.create(name="web", kind=Asset.Kind.DOMAIN)
+    WebTarget.objects.create(asset=web_asset, host="example.org")
+    ip_asset = Asset.objects.create(name="ip", kind=Asset.Kind.IP_ADDRESS)
+    IPTarget.objects.create(asset=ip_asset, address="8.8.8.8", ports=[443], max_ports=2)
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_USERNAME", user.username)
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_PASSWORD", "old-strong-password")
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "enabled", True)
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_target_authorization", True)
+    monkeypatch.setattr(mcp_server.web_targets, "verify_dns_txt", lambda *_: True)
+    challenge = mcp_server.manage_web_ownership(web_asset.pk, "challenge", True, method="dns")
+    assert challenge.challenge
+    assert mcp_server.manage_web_ownership(web_asset.pk, "verify", True).result == "verified"
+    assert mcp_server.get_ip_target(ip_asset.pk).ports == [443]
+    with pytest.raises(ToolError, match="superuser"):
+        mcp_server.manage_ip_authorization(ip_asset.pk, "authorize", 0, True, "ticket-123")
+    user.is_superuser = True
+    user.save(update_fields=["is_superuser"])
+    with pytest.raises(ToolError, match="scope changed"):
+        mcp_server.manage_ip_authorization(ip_asset.pk, "authorize", 99, True, "ticket-123")
+    result = mcp_server.manage_ip_authorization(ip_asset.pk, "authorize", 0, True, "ticket-123")
+    assert result.authorized and result.ports == [443]
+    assert IPAuthorizationEvent.objects.filter(asset=ip_asset, outcome="authorized").exists()
+    assert mcp_server.list_web_verification_history(web_asset.pk).total == 2
+    event = mcp_server.list_ip_authorization_history(ip_asset.pk).items[0]
+    assert event.reference == "ticket-123"
+    detail = mcp_server.get_ip_authorization_event(ip_asset.pk, event.id)
+    assert detail.scope is not None and detail.scope.ports == [443]
+
+
+@pytest.mark.django_db
+def test_mcp_dashboard_and_queue_are_bounded_summaries() -> None:
+    dashboard = mcp_server.get_dashboard()
+    queue = mcp_server.get_scan_queue()
+    assert dashboard.assets.limit == 20
+    assert dashboard.scans.limit == 10
+    assert queue.queued_count == 0
+
+
+@pytest.mark.django_db
+def test_mcp_openapi_document_is_loaded_only_from_host_and_not_returned(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from ciclosec.assets.models import Asset, OpenAPIDocument, WebTarget
+
+    user = get_user_model().objects.create_user(
+        username="openapi-mcp", password="old-strong-password", is_staff=True
+    )
+    asset = Asset.objects.create(name="web", kind=Asset.Kind.WEB_SERVICE)
+    WebTarget.objects.create(asset=asset, host="example.org", scheme="https", port=443)
+    document = tmp_path / "source.json"
+    document.write_text('{"openapi":"3.0.0","info":{"title":"private-document"}}')
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_USERNAME", user.username)
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_PASSWORD", "old-strong-password")
+    monkeypatch.setenv("CICLOSEC_MCP_OPENAPI_PATH", str(document))
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "enabled", True)
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_openapi_management", True)
+    assert mcp_server.manage_openapi_document(asset.pk, "upload", 0, True) == {"present": True}
+    metadata = mcp_server.get_openapi_metadata(asset.pk)
+    assert metadata.present and metadata.current_scope
+    assert "private-document" not in metadata.model_dump_json()
+    with pytest.raises(ToolError, match="HTTP 409"):
+        mcp_server.manage_openapi_document(asset.pk, "delete", 99, True)
+    assert OpenAPIDocument.objects.filter(target__asset=asset).exists()
+    assert mcp_server.manage_openapi_document(asset.pk, "delete", 0, True) == {"present": False}
+    assert not OpenAPIDocument.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_mcp_schedule_enabling_dispatches_after_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ciclosec.assets.api import views as asset_views
+    from ciclosec.assets.models import Asset, Repository
+    from ciclosec.scans.models import ScanRun
+
+    user = get_user_model().objects.create_user(
+        username="schedule-mcp", password="old-strong-password", is_staff=True
+    )
+    asset = Asset.objects.create(name="repo", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=asset, owner="owner", repository_name="repo")
+    sent: list[int] = []
+    monkeypatch.setattr(
+        asset_views, "dispatch_scheduled_scan", lambda scan: sent.append(scan.pk) or True
+    )
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_USERNAME", user.username)
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_PASSWORD", "old-strong-password")
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "enabled", True)
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_scan_scheduling", True)
+    summary = mcp_server.get_scan_schedule(asset.pk)
+    assert summary.source_fingerprint and "credential_env" not in summary.source
+    result = mcp_server.change_scan_schedule(asset.pk, True, True, summary.source_fingerprint)
+    assert result.scan_id is not None
+    assert sent == [result.scan_id]
+    assert ScanRun.objects.filter(pk=result.scan_id, asset=asset).exists()
+    assert mcp_server.change_scan_schedule(asset.pk, False, True).status == "disabled"
+    other = Asset.objects.create(name="repo-two", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(asset=other, owner="owner", repository_name="repo-two")
+    monkeypatch.setattr(asset_views, "dispatch_scheduled_scan", lambda scan: False)
+    fingerprint = mcp_server.get_scan_schedule(other.pk).source_fingerprint
+    with pytest.raises(ToolError, match=r"delivery is uncertain.*Scan ID: \d+"):
+        mcp_server.change_scan_schedule(other.pk, True, True, fingerprint)
 
 
 def test_main_requires_mcp_to_be_enabled(monkeypatch: pytest.MonkeyPatch) -> None:

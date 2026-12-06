@@ -43,12 +43,25 @@
             {% if result.status == "available" %}
               disponible{% if result.finding_count != None %} · {{ result.finding_count }} hallazgos{% endif %}
               {% if source == "osv_scanner" or source == "trivy" %}{% if scan.metadata.scanner_database_freshness == "unverified" %} · base local, fecha sin verificar{% endif %}{% endif %}
+            {% elif result.status == "skipped" %}
+              omitido
+            {% elif result.status == "partial" %}
+              parcial{% if result.finding_count != None %} · {{ result.finding_count }} hallazgos{% endif %}
             {% else %}
               no disponible
             {% endif %}
           </li>
         {% endfor %}
       </ul>
+    {% endif %}
+    {% if scan.metadata.web_checks %}
+      <h3>Comprobaciones web</h3>
+      <ul class="field-help">
+        {% for name, check in scan.metadata.web_checks.items %}
+          <li>{{ name }}: {% if check.status == 'available' %}disponible · {{ check.value }}{% elif check.status == 'skipped' %}omitida por alcance o tipo de activo{% else %}no disponible{% endif %}</li>
+        {% endfor %}
+      </ul>
+      <p class="field-help">No se siguen redirecciones ni se guardan cuerpos, cookies o cabeceras sin redactar. TLS muestra solo el protocolo negociado.</p>
     {% endif %}
     {% if scan.metadata.repository_source_changed %}
       <p class="field-help">La fuente cambió durante el escaneo; los resultados corresponden al repositorio indicado arriba.</p>
@@ -59,9 +72,18 @@
     {% if scan.status == 'running' %}
       <p class="field-help">El estado en curso no confirma que el worker siga activo. Comprueba el worker y sus procesos antes de actuar; no modifiques la base de datos ni reintentes a ciegas. La recuperación de trabajos iniciados requiere mantenimiento.</p>
     {% endif %}
-    {% if scan.status == 'cancelled' and scan.metadata.cancelled_by_user_id %}
+    {% if scan.status == 'cancelled' and not scan.started_at %}
       <p class="field-help">El escaneo se canceló antes de iniciarse. Los mensajes pendientes se descartarán cuando los reciban los workers actualizados.</p>
     {% endif %}
+    {% if scan.scanner_name == 'tcp-inventory' %}
+      <h3>Inventario de puertos TCP</h3>
+      <p class="field-help">Un puerto abierto no es una vulnerabilidad. «table» es una estimación por número de puerto; «probed» indica identificación activa.</p>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Puerto</th><th>Estado</th><th>Servicio</th><th>Producto</th><th>Versión</th><th>Detección</th></tr></thead><tbody>
+      {% for observation in port_page %}<tr><td>{{ observation.port }}</td><td>{{ observation.state }}</td><td>{{ observation.service|default:"—" }}</td><td>{{ observation.product|default:"—" }}</td><td>{{ observation.version|default:"—" }}</td><td>{{ observation.detection|default:"—" }}</td></tr>{% empty %}<tr><td colspan="6">Sin observaciones.</td></tr>{% endfor %}
+      </tbody></table></div>
+      {% if port_pagination %}{% include "web/partials/pagination.html" with pagination=port_pagination label="Paginación de puertos" only %}{% endif %}
+    {% endif %}
+    {% if scan.status == 'running' and scan.metadata.cancel_requested_by_user_id %}<p class="field-help">Cancelación solicitada. El estado cambia a cancelado únicamente cuando el proceso se haya detenido.</p>{% endif %}
     {% if user.is_staff or user.is_superuser %}{% if scan.status == 'queued' and not scan.started_at %}
       <form method="post" action="{% url 'cancel-queued-scan' scan.pk %}">
         {% csrf_token %}
@@ -69,6 +91,14 @@
         <label><input type="checkbox" name="confirm" value="true" required> Confirmo que deseo cancelar este escaneo en cola.</label>
         <button class="button button--secondary" type="submit">Cancelar escaneo en cola</button>
       </form>
+    {% endif %}{% endif %}
+    {% if user.is_staff or user.is_superuser %}{% if scan.status == 'running' and scan.scanner_name == 'tcp-inventory' or scan.status == 'running' and scan.scanner_name == 'web-posture' %}
+      {% if not scan.metadata.cancel_requested_by_user_id %}
+      <form method="post" action="{% url 'cancel-queued-scan' scan.pk %}">{% csrf_token %}
+        <label><input type="checkbox" name="confirm" value="true" required> Confirmo que deseo detener el escaneo.</label>
+        <button class="button button--secondary" type="submit">Detener escaneo</button>
+      </form>
+      {% endif %}
     {% endif %}{% endif %}
     {% if scan.status == 'partial' or scan.status == 'failed' %}
       <p class="field-help">La ejecución no tiene cobertura completa.</p>

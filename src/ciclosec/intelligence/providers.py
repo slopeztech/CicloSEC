@@ -26,6 +26,7 @@ from django.utils import timezone
 
 from ciclosec.intelligence.merging import (
     MergeConflict,
+    OSVEquivalenceReviewRequired,
     group_ids,
     lock_alias_roots,
     merge_osv_equivalents,
@@ -48,7 +49,7 @@ GITHUB_ADVISORIES_URL = "https://api.github.com/advisories"
 NVD_CVE_API_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 EPSS_FEED_URL = "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz"
 MAX_CISA_BYTES = 32 * 1024 * 1024
-MAX_OSV_RECORD_BYTES = 4 * 1024 * 1024
+MAX_OSV_RECORD_BYTES = 8 * 1024 * 1024
 MAX_OSV_ROWS = 5_000_000
 MAX_GITHUB_ADVISORY_BYTES = 8 * 1024 * 1024
 GITHUB_ADVISORY_PAGE_SIZE = 100
@@ -72,6 +73,12 @@ OSV_INITIAL_LOOKBACK = timedelta(days=30)
 OSV_INCREMENTAL_OVERLAP = timedelta(hours=1)
 OSV_MAX_RECORDS_PER_RUN = 200
 OSV_MAX_BOUNDARY_PATHS = 100_000
+DISTRIBUTION_OSV_ECOSYSTEMS: dict[str, str] = {
+    AdvisoryRecord.Provider.DEBIAN_OSV: "Debian",
+    AdvisoryRecord.Provider.UBUNTU_OSV: "Ubuntu",
+    AdvisoryRecord.Provider.REDHAT_OSV: "Red Hat",
+    AdvisoryRecord.Provider.ALPINE_OSV: "Alpine",
+}
 HTTP_ATTEMPTS = 4
 HTTP_TIMEOUT_SECONDS = 30
 EPSS_DOWNLOAD_TIMEOUT_SECONDS = 120
@@ -81,6 +88,10 @@ GHSA_PATTERN = re.compile(r"^GHSA-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}$"
 
 class ProviderSyncError(RuntimeError):
     """A provider response or record cannot be safely synchronized."""
+
+
+class OSVRecordReviewRequired(ProviderSyncError):
+    """An OSV record has ambiguous aliases and must not merge vulnerability groups."""
 
 
 @dataclass(frozen=True)
@@ -111,6 +122,7 @@ class EPSSRecord:
     score: float
     percentile: float
     scored_on: date
+    model_version: str
 
 
 @dataclass(frozen=True)
@@ -313,6 +325,8 @@ def _resolve_vulnerability(
                 evidence_id=osv_primary_identifier,
                 run=osv_run,
             )
+        except OSVEquivalenceReviewRequired as error:
+            raise OSVRecordReviewRequired(str(error)) from error
         except MergeConflict as error:
             raise ProviderSyncError(str(error)) from error
     vulnerability = next(
@@ -324,22 +338,12 @@ def _resolve_vulnerability(
     if merged:
         vulnerability.refresh_from_db()
 
-    updates: list[str] = []
-    if description and not vulnerability.description:
-        vulnerability.description = description
-        updates.append("description")
-    if published_at and (
-        vulnerability.published_at is None or published_at < vulnerability.published_at
-    ):
-        vulnerability.published_at = published_at
-        updates.append("published_at")
-    if modified_at and (
-        vulnerability.modified_at is None or modified_at > vulnerability.modified_at
-    ):
-        vulnerability.modified_at = modified_at
-        updates.append("modified_at")
-    if updates:
-        vulnerability.save(update_fields=updates)
+    _update_vulnerability_metadata(
+        vulnerability,
+        description=description,
+        published_at=published_at,
+        modified_at=modified_at,
+    )
 
     for identifier in dict.fromkeys(identifiers):
         alias, created = VulnerabilityAlias.objects.get_or_create(
@@ -358,6 +362,67 @@ def _resolve_vulnerability(
     return vulnerability
 
 
+def _update_vulnerability_metadata(
+    vulnerability: Vulnerability,
+    *,
+    description: str,
+    published_at: datetime | None,
+    modified_at: datetime | None,
+) -> None:
+    updates: list[str] = []
+    if description and not vulnerability.description:
+        vulnerability.description = description
+        updates.append("description")
+    if published_at and (
+        vulnerability.published_at is None or published_at < vulnerability.published_at
+    ):
+        vulnerability.published_at = published_at
+        updates.append("published_at")
+    if modified_at and (
+        vulnerability.modified_at is None or modified_at > vulnerability.modified_at
+    ):
+        vulnerability.modified_at = modified_at
+        updates.append("modified_at")
+    if updates:
+        vulnerability.save(update_fields=updates)
+
+
+def _resolve_osv_primary_vulnerability(
+    identifier: str,
+    *,
+    description: str,
+    published_at: datetime | None,
+    modified_at: datetime | None,
+) -> Vulnerability:
+    namespace = _namespace(identifier, is_osv_primary=True)
+    alias = (
+        VulnerabilityAlias.objects.select_related("vulnerability")
+        .filter(namespace=namespace, identifier=identifier)
+        .first()
+    )
+    if alias is None:
+        vulnerability, _ = Vulnerability.objects.get_or_create(canonical_id=identifier)
+        alias, _ = VulnerabilityAlias.objects.get_or_create(
+            namespace=namespace,
+            identifier=identifier,
+            defaults={"vulnerability": vulnerability},
+        )
+    try:
+        lock_alias_roots([alias])
+    except MergeConflict as error:
+        raise ProviderSyncError(str(error)) from error
+    alias.refresh_from_db()
+    alias.vulnerability.refresh_from_db(fields=["merged_into"])
+    vulnerability = Vulnerability.objects.get(pk=root_id(alias.vulnerability))
+    _update_vulnerability_metadata(
+        vulnerability,
+        description=description,
+        published_at=published_at,
+        modified_at=modified_at,
+    )
+    return vulnerability
+
+
 def _reference_url(record: Mapping[str, Any]) -> str:
     references = record.get("references", [])
     if not isinstance(references, list):
@@ -370,7 +435,8 @@ def _reference_url(record: Mapping[str, Any]) -> str:
     return ""
 
 
-def _upsert_osv_record(record: dict[str, Any], run: SyncRun) -> None:
+def _upsert_osv_record(record: dict[str, Any], run: SyncRun) -> bool:
+    """Store an OSV record and report whether its alias mapping needs review."""
     identifier = record.get("id")
     if not isinstance(identifier, str) or not identifier or len(identifier) > 255:
         raise ProviderSyncError("OSV record has an invalid identifier")
@@ -391,17 +457,30 @@ def _upsert_osv_record(record: dict[str, Any], run: SyncRun) -> None:
     if not isinstance(description, str):
         raise ProviderSyncError("OSV record has an invalid description")
 
+    requires_review = False
     with transaction.atomic():
-        vulnerability = _resolve_vulnerability(
-            [identifier, *aliases],
-            description=description,
-            published_at=published_at,
-            modified_at=modified_at,
-            osv_primary_identifier=identifier,
-            osv_run=run,
-        )
+        try:
+            cve_ids = {value for value in [identifier, *aliases] if CVE_PATTERN.fullmatch(value)}
+            if len(cve_ids) > 1:
+                raise OSVRecordReviewRequired("OSV record contains multiple CVE identifiers")
+            vulnerability = _resolve_vulnerability(
+                [identifier, *aliases],
+                description=description,
+                published_at=published_at,
+                modified_at=modified_at,
+                osv_primary_identifier=identifier,
+                osv_run=run,
+            )
+        except OSVRecordReviewRequired:
+            vulnerability = _resolve_osv_primary_vulnerability(
+                identifier,
+                description=description,
+                published_at=published_at,
+                modified_at=modified_at,
+            )
+            requires_review = True
         AdvisoryRecord.objects.update_or_create(
-            provider=AdvisoryRecord.Provider.OSV,
+            provider=run.provider,
             external_id=identifier,
             defaults={
                 "vulnerability": vulnerability,
@@ -416,9 +495,10 @@ def _upsert_osv_record(record: dict[str, Any], run: SyncRun) -> None:
             sync_run=run, evidence_id=identifier, references_recorded_at__isnull=True
         ):
             record_merge_references(merge)
+    return requires_review
 
 
-def _parse_modified_row(line: bytes) -> ModifiedRecord | None:
+def _parse_modified_row(line: bytes, *, ecosystem: str | None = None) -> ModifiedRecord | None:
     if not line:
         return None
     try:
@@ -429,19 +509,22 @@ def _parse_modified_row(line: bytes) -> ModifiedRecord | None:
     if len(row) != 2:
         raise ProviderSyncError("OSV modified-ID feed has an invalid row")
     modified_at = _parse_timestamp(row[0], field="modified-ID")
-    path = row[1].split("/")
+    path = row[1].split("/") if ecosystem is None else [ecosystem, row[1]]
     if (
         len(path) != 2
         or not path[0]
         or not path[1]
         or path[0] in {".", ".."}
         or path[1] in {".", ".."}
+        or "/" in path[1]
     ):
         raise ProviderSyncError("OSV modified-ID feed has an invalid record path")
     return ModifiedRecord(modified_at, path[0], path[1])
 
 
-def _iter_modified_records(since: datetime) -> Iterator[ModifiedRecord]:
+def _iter_modified_records(
+    since: datetime, *, ecosystem: str | None = None
+) -> Iterator[ModifiedRecord]:
     offset = 0
     total_size: int | None = None
     etag: str | None = None
@@ -454,8 +537,13 @@ def _iter_modified_records(since: datetime) -> Iterator[ModifiedRecord]:
         request_headers = {"Range": f"bytes={offset}-{requested_end}"}
         if etag is not None:
             request_headers["If-Match"] = etag
+        feed_url = (
+            OSV_MODIFIED_IDS_URL
+            if ecosystem is None
+            else f"{OSV_RECORD_BASE_URL}/{quote(ecosystem, safe='')}/modified_id.csv"
+        )
         response = _fetch_response(
-            OSV_MODIFIED_IDS_URL,
+            feed_url,
             max_bytes=OSV_RANGE_CHUNK_SIZE,
             headers=request_headers,
         )
@@ -482,7 +570,7 @@ def _iter_modified_records(since: datetime) -> Iterator[ModifiedRecord]:
             row_count += 1
             if row_count > MAX_OSV_ROWS:
                 raise ProviderSyncError("OSV modified-ID feed exceeds the row limit")
-            item = _parse_modified_row(line.rstrip(b"\r"))
+            item = _parse_modified_row(line.rstrip(b"\r"), ecosystem=ecosystem)
             if item is None:
                 continue
             if previous_timestamp is not None and item.modified_at > previous_timestamp:
@@ -498,7 +586,7 @@ def _iter_modified_records(since: datetime) -> Iterator[ModifiedRecord]:
         row_count += 1
         if row_count > MAX_OSV_ROWS:
             raise ProviderSyncError("OSV modified-ID feed exceeds the row limit")
-        item = _parse_modified_row(carry.rstrip(b"\r"))
+        item = _parse_modified_row(carry.rstrip(b"\r"), ecosystem=ecosystem)
         if item is not None:
             if previous_timestamp is not None and item.modified_at > previous_timestamp:
                 raise ProviderSyncError(
@@ -506,6 +594,12 @@ def _iter_modified_records(since: datetime) -> Iterator[ModifiedRecord]:
                 )
             if item.modified_at >= since:
                 yield item
+
+
+def _iter_distribution_modified_records(
+    ecosystem: str, since: datetime
+) -> Iterator[ModifiedRecord]:
+    return _iter_modified_records(since, ecosystem=ecosystem)
 
 
 def _osv_record_url(item: ModifiedRecord) -> str:
@@ -563,35 +657,33 @@ def _finish_success(
     cursor: Mapping[str, Any],
     partial: bool = False,
     coverage_complete: bool = False,
+    continue_bootstrap: bool | None = None,
+    records_failed: int = 0,
+    error_summary: str = "",
 ) -> SyncOutcome:
     finished_at = timezone.now()
     run.status = SyncRun.Status.PARTIAL if partial else SyncRun.Status.SUCCEEDED
     run.completed_at = finished_at
     run.records_fetched = records_fetched
     run.records_processed = records_processed
+    run.records_failed = records_failed
     run.cursor_after = dict(cursor)
+    run.error_summary = error_summary
     run.save(
         update_fields=[
             "status",
             "completed_at",
             "records_fetched",
             "records_processed",
+            "records_failed",
             "cursor_after",
+            "error_summary",
         ]
     )
-    source.status = (
-        (
-            IntelligenceSource.Status.STALE
-            if source.last_success_at
-            else IntelligenceSource.Status.UNAVAILABLE
-        )
-        if partial
-        else IntelligenceSource.Status.CURRENT
-    )
-    source.last_error = ""
+    source.status = IntelligenceSource.Status.CURRENT
+    source.last_error = error_summary
     source.source_updated_at = source_updated_at
-    if not partial:
-        source.last_success_at = finished_at
+    source.last_success_at = finished_at
     source.save(
         update_fields=[
             "status",
@@ -605,7 +697,7 @@ def _finish_success(
         status=run.status,
         records_processed=records_processed,
         coverage_complete=coverage_complete,
-        continue_bootstrap=partial,
+        continue_bootstrap=partial if continue_bootstrap is None else continue_bootstrap,
     )
 
 
@@ -1352,7 +1444,7 @@ def _parse_epss_feed(payload: bytes, *, requested_ids: set[str]) -> list[EPSSRec
                 raise ProviderSyncError("EPSS returned a duplicate CVE")
             seen.add(identifier)
             if identifier in requested_ids:
-                scores.append(EPSSRecord(identifier, score, percentile, scored_on))
+                scores.append(EPSSRecord(identifier, score, percentile, scored_on, match.group(1)))
         if not count:
             raise ProviderSyncError("EPSS returned an empty feed")
     except (csv.Error, ValueError, OverflowError):
@@ -1454,6 +1546,7 @@ def sync_epss() -> SyncOutcome:
                                 "epss": score.score,
                                 "percentile": score.percentile,
                                 "date": score.scored_on.isoformat(),
+                                "model_version": score.model_version,
                             },
                             "is_active": True,
                             "last_seen_sync_run": run,
@@ -1466,6 +1559,11 @@ def sync_epss() -> SyncOutcome:
                 {
                     "coverage_complete": False,
                     "resume_after": batch[-1],
+                    "model_version": (
+                        scores[0].model_version
+                        if scores
+                        else cursor.get("model_version")
+                    ),
                 },
             )
 
@@ -1488,15 +1586,12 @@ def sync_epss() -> SyncOutcome:
             records_processed=records_processed,
             source_updated_at=newest,
             cursor=cursor,
-            partial=True,
+            partial=has_more,
             coverage_complete=False,
         )
-        reason = "EPSS feed completeness is unverified; absent scores are retained"
-        SyncRun.objects.filter(pk=run.pk).update(error_summary=reason)
-        IntelligenceSource.objects.filter(pk=source.pk).update(last_error=reason)
         return SyncOutcome(
             provider=run.provider,
-            status=SyncRun.Status.PARTIAL,
+            status=SyncRun.Status.PARTIAL if has_more else SyncRun.Status.SUCCEEDED,
             records_processed=records_processed,
             coverage_complete=False,
             continue_bootstrap=has_more,
@@ -1649,9 +1744,29 @@ def sync_osv() -> SyncOutcome:
         raise
 
 
-def _sync_osv_batch(source: IntelligenceSource, run: SyncRun) -> SyncOutcome:
+def sync_distribution_osv(provider: str) -> SyncOutcome:
+    """Synchronize one OSV ecosystem mirror using its independent checkpoint."""
+    ecosystem = DISTRIBUTION_OSV_ECOSYSTEMS.get(provider)
+    if ecosystem is None:
+        raise ValueError("Unsupported distribution OSV ecosystem")
+    source, run = _start_sync(provider, SyncRun.Mode.INCREMENTAL)
+    try:
+        with transaction.atomic():
+            source = IntelligenceSource.objects.select_for_update().get(pk=source.pk)
+            return _sync_osv_batch(source, run, ecosystem=ecosystem)
+    except ProviderSyncError:
+        _finish_failure(source, run)
+        raise
+
+
+def _sync_osv_batch(
+    source: IntelligenceSource, run: SyncRun, *, ecosystem: str | None = None
+) -> SyncOutcome:
     cursor = dict(source.confirmed_cursor)
-    if cursor.get("coverage_complete") is not True:
+    bootstrap_complete = (
+        cursor.get("bootstrap_complete") is True or cursor.get("coverage_complete") is True
+    )
+    if not bootstrap_complete:
         run.mode = SyncRun.Mode.FULL
         run.save(update_fields=["mode"])
 
@@ -1669,7 +1784,7 @@ def _sync_osv_batch(source: IntelligenceSource, run: SyncRun) -> SyncOutcome:
     )
     default_since = (
         modified_since - OSV_INCREMENTAL_OVERLAP
-        if cursor.get("coverage_complete") is True and modified_since is not None
+        if bootstrap_complete and modified_since is not None
         else coverage_start
     )
     resume = cursor.get("osv_resume")
@@ -1701,8 +1816,14 @@ def _sync_osv_batch(source: IntelligenceSource, run: SyncRun) -> SyncOutcome:
     records_fetched = 0
     records_processed = 0
     processed_paths: set[str] = set()
+    review_required_ids: set[str] = set()
     partial = False
-    for item in _iter_modified_records(since):
+    items = (
+        _iter_modified_records(since)
+        if ecosystem is None
+        else _iter_distribution_modified_records(ecosystem, since)
+    )
+    for item in items:
         if newest is None:
             newest = item.modified_at
         path = f"{item.ecosystem}/{item.identifier}"
@@ -1712,12 +1833,13 @@ def _sync_osv_batch(source: IntelligenceSource, run: SyncRun) -> SyncOutcome:
             continue
         if path in processed_paths:
             continue
-        if records_processed >= OSV_MAX_RECORDS_PER_RUN:
+        if records_fetched >= OSV_MAX_RECORDS_PER_RUN:
             partial = True
             break
         records_fetched += 1
         record = _fetch_osv_record(item)
-        _upsert_osv_record(record, run)
+        if _upsert_osv_record(record, run):
+            review_required_ids.add(item.identifier)
         processed_paths.add(path)
         records_processed += 1
         if boundary != item.modified_at:
@@ -1732,10 +1854,20 @@ def _sync_osv_batch(source: IntelligenceSource, run: SyncRun) -> SyncOutcome:
         if modified_since is not None and newest is not None
         else newest or modified_since
     )
+    review_required = cursor.get("review_required") is True or bool(review_required_ids)
+    coverage_complete = (
+        cursor.get("coverage_complete") is True if partial else not review_required
+    ) and not review_required
+    if ecosystem is not None:
+        # Withdrawn records can leave ecosystem feeds; the mirror cannot prove completeness.
+        coverage_complete = False
+    bootstrap_complete = bootstrap_complete if partial else True
     cursor = _save_cursor(
         source.pk,
         {
-            "coverage_complete": cursor.get("coverage_complete") is True if partial else True,
+            "coverage_complete": coverage_complete,
+            "bootstrap_complete": bootstrap_complete,
+            "review_required": review_required,
             "coverage_start": coverage_start.isoformat(),
             "modified_since": (modified_since.isoformat() if modified_since else None)
             if partial
@@ -1750,6 +1882,12 @@ def _sync_osv_batch(source: IntelligenceSource, run: SyncRun) -> SyncOutcome:
             else None,
         },
     )
+    error_summary = ""
+    if review_required_ids:
+        error_summary = (
+            "Stored OSV records without merging ambiguous aliases; manual review required: "
+            + ", ".join(sorted(review_required_ids))
+        )
     return _finish_success(
         source,
         run,
@@ -1757,6 +1895,8 @@ def _sync_osv_batch(source: IntelligenceSource, run: SyncRun) -> SyncOutcome:
         records_processed=records_processed,
         source_updated_at=newest,
         cursor=cursor,
-        partial=partial,
-        coverage_complete=not partial,
+        partial=partial or bool(review_required_ids),
+        coverage_complete=coverage_complete,
+        continue_bootstrap=partial,
+        error_summary=error_summary,
     )

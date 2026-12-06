@@ -1,0 +1,31 @@
+rules:
+  ciclosec-info:
+    given: $
+    severity: error
+    then:
+      field: info
+      function: truthy
+  ciclosec-info-title:
+    given: $.info
+    severity: warn
+    then:
+      field: title
+      function: truthy
+  ciclosec-info-version:
+    given: $.info
+    severity: warn
+    then:
+      field: version
+      function: truthy
+  ciclosec-info-description:
+    given: $.info
+    severity: info
+    then:
+      field: description
+      function: truthy
+  ciclosec-paths:
+    given: $
+    severity: warn
+    then:
+      field: paths
+      function: truthy

@@ -80,13 +80,13 @@ def test_post_get_and_duplicate(client_for_staff, broker_stub, monkeypatch):
     response = client_for_staff.post(URL, {"confirm": True}, format="json")
     assert response.status_code == 202
     rows = response.data["providers"]
-    assert len(rows) == len(broker_stub) == 5
+    assert len(rows) == len(broker_stub) == len(PROVIDER_TASKS)
     assert all(p["status"] == "queued" and p["id"] and p["task_id"] for p in rows)
     assert {(p["provider"], p["task_id"]) for p in rows} == set(broker_stub)
 
     duplicate = client_for_staff.post(URL, {"confirm": True}, format="json")
     assert duplicate.status_code == 409
-    assert len(broker_stub) == 5
+    assert len(broker_stub) == len(PROVIDER_TASKS)
     assert all(p["duplicate"] and p["status"] == "queued" for p in duplicate.data["providers"])
     assert client_for_staff.get(URL).data["providers"] == rows
 
@@ -142,7 +142,7 @@ def test_uncertain_delivery_stays_reserved_and_hides_broker_error(
     assert "secret" not in str(response.data)
     again = client_for_staff.post(URL, {"confirm": True}, format="json")
     assert again.status_code == 503
-    assert len(broker_stub) == 4
+    assert len(broker_stub) == len(PROVIDER_TASKS) - 1
     assert next(p for p in again.data["providers"] if p["provider"] == "nvd")["duplicate"]
 
 
@@ -175,7 +175,7 @@ def test_worker_observation_and_redelivery(client_for_staff, broker_stub, monkey
     assert new.status_code == 409  # Other providers remain queued.
     nvd = next(p for p in new.data["providers"] if p["provider"] == "nvd")
     assert not nvd["duplicate"] and nvd["id"] != row["id"]
-    assert len(broker_stub) == 6
+    assert len(broker_stub) == len(PROVIDER_TASKS) + 1
 
 
 @pytest.mark.django_db(transaction=True)
@@ -351,8 +351,8 @@ def test_overlapping_requests_share_committed_reservations(staff, broker_stub, m
         release.set()
         thread.join(timeout=10)
     assert not thread.is_alive() and not errors
-    assert len(results) == 1 and len(broker_stub) == 5
-    assert ManualSyncRequest.objects.count() == 5
+    assert len(results) == 1 and len(broker_stub) == len(PROVIDER_TASKS)
+    assert ManualSyncRequest.objects.count() == len(PROVIDER_TASKS)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -382,9 +382,9 @@ def test_manual_sync_role_matrix(role, allowed, channel, broker_stub):
         response = client.post(URL, data='{"confirm": true}', content_type="application/json")
         expected = 202 if allowed else 403
     assert response.status_code == expected
-    assert len(broker_stub) == (5 if allowed else 0)
-    assert ManualSyncRequest.objects.count() == (5 if allowed else 0)
-    assert ManualSyncAuditEntry.objects.count() == (5 if allowed else 0)
+    assert len(broker_stub) == (len(PROVIDER_TASKS) if allowed else 0)
+    assert ManualSyncRequest.objects.count() == (len(PROVIDER_TASKS) if allowed else 0)
+    assert ManualSyncAuditEntry.objects.count() == (len(PROVIDER_TASKS) if allowed else 0)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -509,13 +509,15 @@ def test_revocation_after_reservation_does_not_cancel_dispatch(
 
     def revoke_then_send(*, task_id):
         assert not connection.in_atomic_block
-        assert ManualSyncAuditEntry.objects.filter(actor=staff, outcome="reserved").count() == 5
+        assert ManualSyncAuditEntry.objects.filter(actor=staff, outcome="reserved").count() == len(
+            PROVIDER_TASKS
+        )
         get_user_model().objects.filter(pk=staff.pk).update(is_staff=False)
         original_send(task_id=task_id)
 
     monkeypatch.setattr(tasks.sync_nvd_task, "apply_async", revoke_then_send)
     result = request_manual_sync(actor=staff, confirm=True, channel=channel)
-    assert len(broker_stub) == 5
+    assert len(broker_stub) == len(PROVIDER_TASKS)
     assert all(item["status"] == "queued" for item in result["providers"])
 
 
@@ -554,7 +556,9 @@ def test_mcp_disable_after_reservation_does_not_cancel_dispatch(staff, broker_st
     original_send = tasks.sync_nvd_task.apply_async
 
     def disable_then_send(*, task_id):
-        assert ManualSyncAuditEntry.objects.filter(actor=staff, outcome="reserved").count() == 5
+        assert ManualSyncAuditEntry.objects.filter(actor=staff, outcome="reserved").count() == len(
+            PROVIDER_TASKS
+        )
         update_configuration(
             actor=admin,
             changes={"mcp.allow_intelligence_sync": False},
@@ -566,7 +570,7 @@ def test_mcp_disable_after_reservation_does_not_cancel_dispatch(staff, broker_st
 
     monkeypatch.setattr(tasks.sync_nvd_task, "apply_async", disable_then_send)
     result = request_manual_sync(actor=staff, confirm=True, channel="mcp")
-    assert len(broker_stub) == 5
+    assert len(broker_stub) == len(PROVIDER_TASKS)
     assert all(item["status"] == "queued" for item in result["providers"])
 
 
@@ -596,17 +600,18 @@ def test_manual_sync_audits_actor_channel_and_duplicates(staff, broker_stub, mon
     request()
     request()
     entries = list(ManualSyncAuditEntry.objects.order_by("id"))
-    assert len(entries) == 10 and len(broker_stub) == 5
+    assert len(entries) == 2 * len(PROVIDER_TASKS) and len(broker_stub) == len(PROVIDER_TASKS)
     assert {entry.actor_id for entry in entries} == {staff.pk}
     assert {entry.channel for entry in entries} == {channel}
     assert len({entry.request_id for entry in entries}) == 2
-    for batch, outcome in ((entries[:5], "reserved"), (entries[5:], "duplicate")):
+    count = len(PROVIDER_TASKS)
+    for batch, outcome in ((entries[:count], "reserved"), (entries[count:], "duplicate")):
         assert len({entry.request_id for entry in batch}) == 1
         assert {entry.outcome for entry in batch} == {outcome}
         assert {entry.provider for entry in batch} == set(PROVIDER_TASKS)
         assert all(entry.reservation.provider == entry.provider for entry in batch)
-    assert {entry.reservation_id for entry in entries[:5]} == {
-        entry.reservation_id for entry in entries[5:]
+    assert {entry.reservation_id for entry in entries[:count]} == {
+        entry.reservation_id for entry in entries[count:]
     }
 
 
@@ -649,7 +654,7 @@ def test_audit_records_conflict_without_reservation(staff, broker_stub, monkeypa
     assert nvd["duplicate"] and nvd["status"] == "conflict"
     assert entry.outcome == "conflict" and entry.reservation is None
     assert entry.actor_id == staff.pk and entry.channel == "internal"
-    assert len(broker_stub) == 4
+    assert len(broker_stub) == len(PROVIDER_TASKS) - 1
 
 
 @pytest.mark.django_db(transaction=True)

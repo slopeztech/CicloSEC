@@ -28,7 +28,14 @@ from django.test import Client
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from ciclosec.assets.models import Asset, ContainerImage, Repository
+from ciclosec.assets.models import (
+    Asset,
+    ContainerImage,
+    IPScanRateLimit,
+    IPTarget,
+    Repository,
+    WebTarget,
+)
 from ciclosec.assets.services import update_container_image_source
 from ciclosec.common.config import CicloSecConfig, DockerImageConfig
 from ciclosec.scanners import services, tasks
@@ -350,6 +357,113 @@ def enable(client: APIClient, asset: Asset) -> object:
         {"enabled": True, "confirm": True, "source_fingerprint": fingerprint},
         format="json",
     )
+
+
+@pytest.mark.parametrize("kind", [Asset.Kind.DOMAIN, Asset.Kind.WEB_SERVICE, Asset.Kind.IP_ADDRESS])
+def test_network_schedule_requires_opt_in_and_rechecks_authorization(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    asset = Asset.objects.create(name="authorized target", kind=kind)
+    if kind == Asset.Kind.IP_ADDRESS:
+        target = IPTarget.objects.create(
+            asset=asset, address="8.8.8.8", ports=[443], max_ports=1,
+            authorized_at=timezone.now(), authorized_until=timezone.now() + timedelta(days=2),
+        )
+        task_name = "scan_ip_target_task"
+    else:
+        target = WebTarget.objects.create(
+            asset=asset, host="example.com",
+            scheme="https" if kind == Asset.Kind.WEB_SERVICE else "",
+            port=443 if kind == Asset.Kind.WEB_SERVICE else None,
+            path_scope="/" if kind == Asset.Kind.WEB_SERVICE else "",
+            verified_at=timezone.now(), verified_until=timezone.now() + timedelta(days=2),
+            verified_method=WebTarget.Method.DNS,
+        )
+        task_name = "scan_web_target_task"
+    sent: list[int] = []
+    monkeypatch.setattr(tasks, task_name, SimpleNamespace(delay=sent.append))
+    user = get_user_model().objects.create_superuser(username="network-admin", password="unused")
+    client = APIClient()
+    client.force_authenticate(user=user)
+    browser = Client()
+    browser.force_login(user)
+    page = browser.get(f"/assets/{asset.pk}/")
+    assert page.status_code == 200
+    assert b"source_fingerprint" in page.content
+    assert ("8.8.8.8" if kind == Asset.Kind.IP_ADDRESS else "example.com") in page.content.decode()
+
+    assert not ScanSchedule.objects.filter(asset=asset).exists() and not sent
+    response = enable(client, asset)
+    assert response.status_code == 202
+    assert len(sent) == 1
+    scan = ScanRun.objects.get(pk=sent[0])
+    assert scan.metadata["scheduled_source"] == source_snapshot(asset)
+    scan.status = ScanRun.Status.SUCCEEDED
+    scan.finished_at = timezone.now() - timedelta(days=2)
+    scan.save(update_fields=["status", "finished_at"])
+    schedule = ScanSchedule.objects.get(asset=asset)
+    schedule.activated_at = scan.finished_at - timedelta(seconds=1)
+    schedule.save(update_fields=["activated_at"])
+    if kind == Asset.Kind.IP_ADDRESS:
+        process_schedule(asset.pk)
+        assert len(sent) == 1
+        schedule.refresh_from_db()
+        assert not schedule.paused_reason
+        IPScanRateLimit.objects.filter(address=target.address).update(next_allowed_at=timezone.now())
+    process_schedule(asset.pk)
+    assert len(sent) == 2
+    next_scan = ScanRun.objects.get(pk=sent[1])
+    next_scan.status = ScanRun.Status.SUCCEEDED
+    next_scan.finished_at = timezone.now() - timedelta(days=2)
+    next_scan.save(update_fields=["status", "finished_at"])
+    if kind == Asset.Kind.IP_ADDRESS:
+        IPTarget.objects.filter(pk=target.pk).update(authorized_until=timezone.now())
+    else:
+        WebTarget.objects.filter(pk=target.pk).update(verified_until=timezone.now())
+    process_schedule(asset.pk)
+    schedule.refresh_from_db()
+    assert schedule.paused_reason == "invalid_source"
+    assert len(sent) == 2
+
+
+def test_ip_schedule_cannot_be_enabled_by_non_superuser(monkeypatch: pytest.MonkeyPatch) -> None:
+    asset = Asset.objects.create(name="IP", kind=Asset.Kind.IP_ADDRESS)
+    IPTarget.objects.create(
+        asset=asset, address="8.8.8.8", ports=[443], max_ports=1,
+        authorized_at=timezone.now(), authorized_until=timezone.now() + timedelta(days=1),
+    )
+    user = get_user_model().objects.create_user(username="operator", is_staff=True)
+    client = APIClient()
+    client.force_authenticate(user=user)
+    sent: list[int] = []
+    monkeypatch.setattr(tasks, "scan_ip_target_task", SimpleNamespace(delay=sent.append))
+    assert enable(client, asset).status_code == 403
+    assert not sent and not ScanSchedule.objects.filter(asset=asset).exists()
+
+
+def test_ip_schedule_rechecks_superuser_after_operator_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ciclosec.assets.api import views
+
+    asset = Asset.objects.create(name="IP", kind=Asset.Kind.IP_ADDRESS)
+    IPTarget.objects.create(
+        asset=asset, address="8.8.8.8", ports=[443], max_ports=1,
+        authorized_at=timezone.now(), authorized_until=timezone.now() + timedelta(days=1),
+    )
+    user = get_user_model().objects.create_superuser(username="admin-revoked", password="unused")
+    client = APIClient()
+    client.force_authenticate(user=user)
+    original = views.lock_active_operator
+
+    def revoke(actor: object) -> None:
+        original(actor)
+        get_user_model().objects.filter(pk=user.pk).update(is_superuser=False)
+
+    monkeypatch.setattr(views, "lock_active_operator", revoke)
+    assert enable(client, asset).status_code == 403
+    assert not ScanSchedule.objects.filter(asset=asset).exists()
+    assert not ScanRun.objects.filter(asset=asset).exists()
 
 
 @pytest.mark.parametrize("role", ["anonymous", "inactive", "reader", "operator", "superuser"])
@@ -1546,6 +1660,82 @@ def test_interval_starts_at_completion_and_catches_up_only_once(
     assert len(sent) == 2
     assert ScanRun.objects.filter(asset=asset, status=ScanRun.Status.QUEUED).count() == 1
     assert ScanSchedule.objects.get(asset=asset).last_scan_id == sent[-1]
+
+
+def test_checkov_scope_only_partial_continues_schedule(
+    scheduling_case: tuple[Asset, APIClient, list[int]],
+) -> None:
+    asset, client, sent = scheduling_case
+    response = enable(client, asset)
+    scan = ScanRun.objects.get(pk=response.data["scan_id"])
+    scan.status = ScanRun.Status.PARTIAL
+    scan.finished_at = timezone.now() - timedelta(days=2)
+    scan.warnings = [
+        "Checkov scanned only the local snapshot; external module coverage is not verified."
+    ]
+    scan.metadata = {
+        **scan.metadata,
+        "diagnostic_codes": ["checkov_partial_scope"],
+        "source_results": {
+            "sbom": {"status": "available"},
+            "osv_scanner": {"status": "available"},
+            "trivy": {"status": "available"},
+            "github_dependabot": {"status": "available"},
+            "checkov": {"status": "available", "scope": "local_snapshot"},
+        },
+        "scanner_executions": {
+            "osv_scanner": {"status": "available"},
+            "trivy": {"status": "available"},
+            "checkov": {"status": "available", "diagnostic": None, "scope": "local_snapshot"},
+        },
+    }
+    scan.save(update_fields=["status", "finished_at", "warnings", "metadata"])
+    schedule = ScanSchedule.objects.get(asset=asset)
+    schedule.activated_at = timezone.now() - timedelta(days=3)
+    schedule.save(update_fields=["activated_at"])
+    assert client.get(f"/api/assets/{asset.pk}/scan-schedule/").data["status"] == "enabled"
+    process_schedule(asset.pk)
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize("extra_problem", ["warning", "diagnostic", "unavailable"])
+def test_checkov_scope_with_other_problem_still_pauses(
+    scheduling_case: tuple[Asset, APIClient, list[int]], extra_problem: str
+) -> None:
+    asset, client, sent = scheduling_case
+    response = enable(client, asset)
+    scan = ScanRun.objects.get(pk=response.data["scan_id"])
+    scan.status = ScanRun.Status.PARTIAL
+    scan.finished_at = timezone.now()
+    scan.warnings = [
+        "Checkov scanned only the local snapshot; external module coverage is not verified."
+    ]
+    scan.metadata = {
+        **scan.metadata,
+        "diagnostic_codes": ["checkov_partial_scope"],
+        "source_results": {
+            "sbom": {"status": "available"},
+            "osv_scanner": {"status": "available"},
+            "trivy": {"status": "available"},
+            "github_dependabot": {"status": "available"},
+            "checkov": {"status": "available", "scope": "local_snapshot"},
+        },
+        "scanner_executions": {
+            "osv_scanner": {"status": "available"},
+            "trivy": {"status": "available"},
+            "checkov": {"status": "available", "diagnostic": None, "scope": "local_snapshot"},
+        },
+    }
+    if extra_problem == "warning":
+        scan.warnings.append("Another scanner failed.")
+    elif extra_problem == "diagnostic":
+        scan.metadata["diagnostic_codes"].append("trivy_unavailable")
+    else:
+        scan.metadata["source_results"]["trivy"]["status"] = "unavailable"
+    scan.save(update_fields=["status", "finished_at", "warnings", "metadata"])
+    assert client.get(f"/api/assets/{asset.pk}/scan-schedule/").data["status"] == "paused"
+    process_schedule(asset.pk)
+    assert len(sent) == 1
 
 
 @pytest.mark.parametrize("status", [ScanRun.Status.FAILED, ScanRun.Status.PARTIAL])

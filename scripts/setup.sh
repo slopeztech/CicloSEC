@@ -132,6 +132,6 @@ uv run --no-sync python manage.py migrate --noinput
 uv run --no-sync python manage.py check
 
 echo "Native setup is ready. Python dependencies and scanners are installed in the project environment."
-echo "Start the web process with: uv run python manage.py runserver 127.0.0.1:8000"
+echo "Start the web process with: uv run uvicorn ciclosec.project.asgi:application --host 127.0.0.1 --port 8000 --loop ciclosec.project.event_loop:new_event_loop"
 echo "Start a worker with: uv run celery -A ciclosec.project.celery:app worker --loglevel INFO"
 echo "Create a local account with: uv run python manage.py createsuperuser"

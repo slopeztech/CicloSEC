@@ -37,6 +37,8 @@
               <td>
                 {% if not user.is_staff and not user.is_superuser %}
                   <span class="muted">Solo lectura</span>
+                {% elif asset.kind == 'domain' or asset.kind == 'web_service' %}
+                  <a class="table-link" href="{% url 'web-asset-detail' asset.id %}">Revisar alcance y escanear</a>
                 {% elif manual_scans_enabled and asset.enabled and asset.kind == 'repository' and not repository_scanner_network_authorized %}
                   <span class="muted">Autorización de red para escáneres deshabilitada</span>
                 {% elif manual_scans_enabled and asset.enabled %}

@@ -1,13 +1,13 @@
 (() => {
   "use strict";
 
-  const refreshInterval = 10_000;
   const feedback = document.getElementById("dashboard-live-feedback");
   const syncStatus = document.getElementById("dashboard-live-sync");
   const filterForm = document.querySelector(".filter-form");
   let activeRequest;
   let refreshFailed = false;
   let refreshDeferred = false;
+  let changePending = false;
 
   if (!document.getElementById("dashboard-live-content")) {
     return;
@@ -42,7 +42,10 @@
         minute: "2-digit",
         second: "2-digit",
       }).format(new Date());
-      syncStatus.textContent = `Última actualización automática: ${time}`;
+      const mode = syncStatus.dataset.liveMode === "fallback"
+        ? "Respaldo periódico"
+        : "En directo";
+      syncStatus.textContent = `${mode} · Última actualización: ${time}`;
     }
   }
 
@@ -123,6 +126,10 @@
     } finally {
       if (activeRequest === controller) {
         activeRequest = undefined;
+        if (changePending) {
+          changePending = false;
+          void refreshDashboard(window.location.href);
+        }
       }
     }
   }
@@ -275,9 +282,13 @@
     }, 0);
   });
 
-  window.setInterval(() => {
+  document.addEventListener("ciclosec:changed", () => {
     if (document.visibilityState === "visible") {
+      if (activeRequest) {
+        changePending = true;
+        return;
+      }
       void refreshDashboard(window.location.href);
     }
-  }, refreshInterval);
+  });
 })();

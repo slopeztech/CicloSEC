@@ -25,6 +25,10 @@ class MergeConflict(RuntimeError):
     """An equivalence cannot be applied or reversed safely."""
 
 
+class OSVEquivalenceReviewRequired(MergeConflict):
+    """An OSV equivalence is ambiguous and must not merge vulnerability groups."""
+
+
 def _closable_rows(rows: Iterable[tuple[int, int]]) -> Generator[tuple[int, int], None, None]:
     yield from rows
 
@@ -91,7 +95,9 @@ def merge_osv_equivalents(
     )
     cves.update(identifier for identifier in identifiers if identifier.startswith("CVE-"))
     if len(cves) > 1:
-        raise MergeConflict("OSV equivalence contains multiple CVE identifiers; review required")
+        raise OSVEquivalenceReviewRequired(
+            "OSV equivalence contains multiple CVE identifiers; review required"
+        )
 
     for rejected in VulnerabilityMerge.objects.filter(
         reverted_at__isnull=False, members__vulnerability_id__in=member_ids
@@ -102,7 +108,9 @@ def merge_osv_equivalents(
             )
         )
         if len(old_roots) > 1:
-            raise MergeConflict("OSV equivalence was previously reversed; review required")
+            raise OSVEquivalenceReviewRequired(
+                "OSV equivalence was previously reversed; review required"
+            )
 
     canonical = locked_roots[0]
     merge = VulnerabilityMerge.objects.create(

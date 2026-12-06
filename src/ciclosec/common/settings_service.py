@@ -24,6 +24,11 @@ EDITABLE_OPTIONS = frozenset(
         "scanning.execution.max_queued_scans",
         "scanning.execution.allow_on_demand",
         "scanning.execution.allow_repository_scanners_with_network",
+        "scanning.execution.enable_ruff",
+        "scanning.execution.enable_semgrep",
+        "scanning.execution.enable_gitleaks",
+        "scanning.execution.enable_hadolint",
+        "scanning.execution.enable_checkov",
         "scanning.execution.repository_scanner_use_local_databases",
         "scanning.schedules.intelligence_default",
         "scanning.schedules.intelligence_full_reconciliation",
@@ -38,10 +43,27 @@ EDITABLE_OPTIONS = frozenset(
         "mcp.allow_report_generation",
         "mcp.allow_intelligence_sync",
         "mcp.allow_finding_decisions",
+        "mcp.allow_configuration",
+        "mcp.allow_account_management",
+        "mcp.allow_scan_cancellation",
+        "mcp.allow_asset_management",
+        "mcp.allow_target_authorization",
+        "mcp.allow_scan_scheduling",
+        "mcp.allow_openapi_management",
     }
     | {
         f"intelligence.providers.{provider}.{field}"
-        for provider in ("nvd", "osv", "github_advisories", "cisa_kev", "epss")
+        for provider in (
+            "nvd",
+            "osv",
+            "github_advisories",
+            "cisa_kev",
+            "epss",
+            "debian_osv",
+            "ubuntu_osv",
+            "redhat_osv",
+            "alpine_osv",
+        )
         for field in ("enabled", "refresh_interval", "priority")
     }
 )
@@ -133,6 +155,11 @@ def _value_at(config: CicloSecConfig, key: str) -> object:
     return current
 
 
+def configuration_values(config: CicloSecConfig) -> dict[str, object]:
+    """Return only options administrators can edit, excluding credential settings."""
+    return {key: _value_at(config, key) for key in sorted(EDITABLE_OPTIONS)}
+
+
 def configuration_snapshot(base: CicloSecConfig) -> tuple[int, CicloSecConfig]:
     """Read the revision and validated effective configuration from the same row."""
     state = ConfigurationState.objects.get(pk=1)
@@ -151,8 +178,16 @@ def get_effective_config() -> CicloSecConfig:
 
 def lock_mcp_permission(
     option: Literal[
-        "allow_intelligence_sync", "allow_finding_decisions", "allow_run_scan",
+        "allow_intelligence_sync",
+        "allow_finding_decisions",
+        "allow_run_scan",
         "allow_report_generation",
+        "allow_configuration",
+        "allow_scan_cancellation",
+        "allow_asset_management",
+        "allow_target_authorization",
+        "allow_scan_scheduling",
+        "allow_openapi_management",
     ],
 ) -> None:
     """Recheck a protected MCP option while holding the configuration row lock."""
@@ -168,6 +203,7 @@ def update_configuration(
     expected_revision: int,
     confirm: bool,
     base: CicloSecConfig,
+    require_mcp_permission: bool = False,
 ) -> int:
     """Apply one confirmed update with optimistic and database locking."""
     if confirm is not True:
@@ -176,17 +212,21 @@ def update_configuration(
         raise ConfigurationError("At least one configuration field is required")
     with transaction.atomic():
         state = ConfigurationState.objects.select_for_update().get(pk=1)
-        authorized = (
-            get_user_model()
-            .objects.select_for_update()
-            .filter(pk=actor.pk, is_active=True, is_superuser=True)
-            .exists()
+        actors = get_user_model().objects.select_for_update().filter(
+            pk=actor.pk, is_active=True, is_superuser=True
         )
+        if require_mcp_permission:
+            actors = actors.filter(is_staff=True)
+        authorized = actors.exists()
         if not authorized:
             raise PermissionDenied("An active superuser is required.")
         if state.revision != expected_revision:
             raise ConfigurationConflict("Configuration changed; reload and try again.")
         before = _validated_config(base, state.overrides)
+        if require_mcp_permission and not (
+            before.mcp.enabled and before.mcp.allow_configuration
+        ):
+            raise PermissionDenied("MCP configuration access is disabled.")
         merged = {**state.overrides, **changes}
         after = _validated_config(base, merged)
         changed_keys = [key for key in changes if _value_at(before, key) != _value_at(after, key)]

@@ -29,6 +29,57 @@ def admin():
     return get_user_model().objects.create_superuser(username="settings-admin", password="test")
 
 
+def test_configuration_api_preserves_permissions_revision_and_audit(admin):
+    client = APIClient()
+    staff = get_user_model().objects.create_user(username="settings-api-staff", is_staff=True)
+    client.force_authenticate(staff)
+    assert client.get("/api/configuration/").status_code == 403
+    client.force_authenticate(admin)
+    snapshot = client.get("/api/configuration/")
+    assert snapshot.status_code == 200
+    assert snapshot.data["revision"] == 0
+    assert "database.url_env" not in snapshot.data["options"]
+    payload = {
+        "revision": 0,
+        "changes": {"scanning.execution.max_queued_scans": 10},
+        "confirm": True,
+    }
+    rejected = client.post("/api/configuration/", {**payload, "confirm": False}, format="json")
+    assert rejected.status_code == 403
+    response = client.post("/api/configuration/", payload, format="json")
+    assert response.status_code == 200 and response.data["revision"] == 1
+    assert ConfigurationChange.objects.get().actor_id == admin.pk
+    assert client.post("/api/configuration/", payload, format="json").status_code == 409
+    payload["revision"] = 1
+    payload["changes"] = {"database.url_env": "not-allowed"}
+    assert client.post("/api/configuration/", payload, format="json").status_code == 400
+    assert ConfigurationState.objects.get(pk=1).revision == 1
+
+
+def test_mcp_configuration_requires_opt_in_superuser_and_rechecks_revocation(admin, monkeypatch):
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from ciclosec.mcp.server import change_configuration, get_configuration
+
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_USERNAME", admin.username)
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_PASSWORD", "test")
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "enabled", True)
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_configuration", False)
+    with pytest.raises(ToolError, match="authorization"):
+        get_configuration()
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_configuration", True)
+    assert get_configuration().revision == 0
+    result = change_configuration(0, {"scanning.execution.max_queued_scans": 10}, True)
+    assert result.revision == 1
+    assert ConfigurationChange.objects.get().actor_id == admin.pk
+    with pytest.raises(ToolError, match="changed"):
+        change_configuration(0, {"scanning.execution.max_queued_scans": 11}, True)
+    admin.is_staff = False
+    admin.save(update_fields=["is_staff"])
+    with pytest.raises(ToolError, match="authorization"):
+        get_configuration()
+
+
 def test_changes_persist_as_overrides_and_are_audited(admin):
     base = CicloSecConfig()
     revision = update_configuration(

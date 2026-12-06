@@ -7,7 +7,7 @@
       </div>
       <a class="text-link" href="{% url 'findings' %}?sort=risk">Ver prioridades <span aria-hidden="true">→</span></a>
     </div>
-    <p class="field-help">Hasta cinco hallazgos de riesgo alto o crítico sin cierre, aceptación de riesgo ni falso positivo. Se aplican los filtros del panel. Son resultados históricos: verifica su vigencia antes de actuar.</p>
+    <p class="field-help">Hasta cinco hallazgos de riesgo alto o crítico sin cierre, aceptación de riesgo ni falso positivo. Se aplican los filtros de la URL, si existen. Son resultados históricos: verifica su vigencia antes de actuar.</p>
     <ul class="insight-list">
       {% for finding in urgent_findings %}
         <li>

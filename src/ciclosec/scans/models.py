@@ -41,6 +41,16 @@ class ScanRun(models.Model):
         SBOM_EMPTY_WITH_DEPENDENCY_FINDINGS = "sbom_empty_with_dependency_findings"
         OSV_UNAVAILABLE = "osv_unavailable"
         TRIVY_UNAVAILABLE = "trivy_unavailable"
+        RUFF_UNAVAILABLE = "ruff_unavailable"
+        RUFF_VERSION_UNAVAILABLE = "ruff_version_unavailable"
+        SEMGREP_UNAVAILABLE = "semgrep_unavailable"
+        SEMGREP_VERSION_UNAVAILABLE = "semgrep_version_unavailable"
+        GITLEAKS_UNAVAILABLE = "gitleaks_unavailable"
+        GITLEAKS_VERSION_UNAVAILABLE = "gitleaks_version_unavailable"
+        HADOLINT_UNAVAILABLE = "hadolint_unavailable"
+        HADOLINT_VERSION_UNAVAILABLE = "hadolint_version_unavailable"
+        CHECKOV_UNAVAILABLE = "checkov_unavailable"
+        CHECKOV_PARTIAL_SCOPE = "checkov_partial_scope"
         OSV_VERSION_UNAVAILABLE = "osv_version_unavailable"
         TRIVY_VERSION_UNAVAILABLE = "trivy_version_unavailable"
         DEPENDABOT_UNAVAILABLE = "dependabot_unavailable"
@@ -56,6 +66,11 @@ class ScanRun(models.Model):
         CORRELATION_UNAVAILABLE = "correlation_unavailable"
         MANUALLY_RECOVERED = "manually_recovered"
         SCHEDULED_SOURCE_CHANGED = "scheduled_source_changed"
+        WEB_AUTHORIZATION_INVALID = "web_authorization_invalid"
+        WEB_PROBE_UNAVAILABLE = "web_probe_unavailable"
+        SPECTRAL_UNAVAILABLE = "spectral_unavailable"
+        IP_AUTHORIZATION_INVALID = "ip_authorization_invalid"
+        IP_SCAN_UNAVAILABLE = "ip_scan_unavailable"
 
     asset = models.ForeignKey(
         "assets.Asset",
@@ -119,6 +134,24 @@ class ScanSchedule(models.Model):
     source_snapshot = models.JSONField(default=dict)
 
 
+class PortObservation(models.Model):
+    """A bounded service observation, not an asserted vulnerability."""
+
+    scan_run = models.ForeignKey(ScanRun, on_delete=models.CASCADE, related_name="ports")
+    port = models.PositiveIntegerField()
+    state = models.CharField(max_length=16)
+    service = models.CharField(max_length=80, blank=True)
+    product = models.CharField(max_length=128, blank=True)
+    version = models.CharField(max_length=80, blank=True)
+    detection = models.CharField(max_length=16, blank=True)
+
+    class Meta:
+        ordering = ["port"]
+        constraints = [
+            models.UniqueConstraint(fields=["scan_run", "port"], name="unique_scan_tcp_port")
+        ]
+
+
 class ReportAuditEntry(models.Model):
     """Audit metadata for a report released through MCP, never report content."""
 
@@ -129,4 +162,31 @@ class ReportAuditEntry(models.Model):
     end = models.DateTimeField(null=True)
     affected_status = models.CharField(max_length=24, blank=True)
     format = models.CharField(max_length=16)
+    include_packages = models.BooleanField(default=False)
+    include_evidence = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class ReportHistoryEntry(models.Model):
+    """Report metadata; the rendered report itself is never persisted."""
+
+    class Channel(models.TextChoices):
+        DASHBOARD = "dashboard", "Dashboard"
+        API = "api", "API"
+        MCP = "mcp", "MCP"
+
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    asset_id_value = models.PositiveBigIntegerField()
+    scan_id_value = models.PositiveBigIntegerField(null=True)
+    start = models.DateTimeField(null=True)
+    end = models.DateTimeField(null=True)
+    affected_status = models.CharField(max_length=24, blank=True)
+    format = models.CharField(max_length=16)
+    include_packages = models.BooleanField(default=False)
+    include_evidence = models.BooleanField(default=False)
+    channel = models.CharField(max_length=16, choices=Channel.choices)
+    created_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["actor", "-created_at", "-id"])]

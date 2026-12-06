@@ -11,10 +11,19 @@ class Finding(models.Model):
         OSV_SCANNER = "osv_scanner", "OSV-Scanner"
         TRIVY = "trivy", "Trivy"
         GITHUB_DEPENDABOT = "github_dependabot", "GitHub Dependabot"
+        RUFF = "ruff", "Ruff"
+        SEMGREP = "semgrep", "Semgrep"
+        GITLEAKS = "gitleaks", "Gitleaks"
+        HADOLINT = "hadolint", "Hadolint"
+        CHECKOV = "checkov", "Checkov"
+        WEB_POSTURE = "web_posture", "Web posture"
+        SPECTRAL = "spectral", "Spectral"
 
     class Kind(models.TextChoices):
         VULNERABILITY = "vulnerability", "Vulnerability"
         SECRET = "secret", "Secret"
+        CODE_QUALITY = "code_quality", "Code quality"
+        CODE_SECURITY = "code_security", "Code security"
 
     class AffectedStatus(models.TextChoices):
         CONFIRMED = "confirmed", "Confirmed affected"

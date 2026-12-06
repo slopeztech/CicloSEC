@@ -3,9 +3,9 @@
 {% block content %}
   {% if user.is_staff or user.is_superuser %}
     {% url 'asset-create' as create_url %}
-    {% include "web/partials/page_heading.html" with eyebrow="Inventario" title="Activos" description="Gestiona los repositorios e imágenes autorizados para el análisis local." action_url=create_url action_label="+ Registrar activo" only %}
+    {% include "web/partials/page_heading.html" with eyebrow="Inventario" title="Activos" description="Gestiona los activos autorizados para el análisis." action_url=create_url action_label="+ Registrar activo" only %}
   {% else %}
-    {% include "web/partials/page_heading.html" with eyebrow="Inventario" title="Activos" description="Repositorios e imágenes autorizados para el análisis local." only %}
+    {% include "web/partials/page_heading.html" with eyebrow="Inventario" title="Activos" description="Activos registrados para el análisis." only %}
   {% endif %}
   <section class="panel data-panel">
     <form class="filter-form" method="get" role="search">
