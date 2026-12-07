@@ -10,6 +10,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, connection, transaction
 from django.db.models import Q
+from django.db.transaction import TransactionManagementError
 from django.utils import timezone
 
 from ciclosec.common.settings_service import lock_mcp_permission
@@ -36,6 +37,7 @@ ACTIVE_STATUSES = [
     ManualSyncRequest.Status.RUNNING,
     ManualSyncRequest.Status.RETRYING,
 ]
+Reservation = tuple[str, ManualSyncRequest | None, bool]
 
 
 class ManualSyncUnavailable(RuntimeError):
@@ -91,6 +93,61 @@ def _result(
     }
 
 
+def _reserve_manual_sync(
+    *, actor_id: int, channel: str, providers: tuple[str, ...]
+) -> list[Reservation]:
+    if not connection.in_atomic_block:
+        raise TransactionManagementError("Manual sync reservation requires a transaction.")
+    reservations: list[Reservation] = []
+    request_id = uuid4()
+    for selected_provider in providers:
+        try:
+            with transaction.atomic():
+                created = ManualSyncRequest.objects.create(
+                    provider=selected_provider,
+                    task_id=uuid4(),
+                    status=ManualSyncRequest.Status.DISPATCHING,
+                )
+            reservations.append((selected_provider, created, False))
+        except IntegrityError:
+            existing = ManualSyncRequest.objects.filter(
+                provider=selected_provider, status__in=ACTIVE_STATUSES
+            ).first()
+            reservations.append((selected_provider, existing, True))
+    for provider, reservation, duplicate in reservations:
+        if reservation is None:
+            outcome = ManualSyncAuditEntry.Outcome.CONFLICT
+        elif duplicate:
+            outcome = ManualSyncAuditEntry.Outcome.DUPLICATE
+        else:
+            outcome = ManualSyncAuditEntry.Outcome.RESERVED
+        ManualSyncAuditEntry.objects.create(
+            request_id=request_id,
+            actor_id=actor_id,
+            channel=channel,
+            provider=provider,
+            reservation=reservation,
+            outcome=outcome,
+        )
+    return reservations
+
+
+def _dispatch_manual_sync(reservations: list[Reservation]) -> None:
+    for provider, reservation, duplicate in reservations:
+        if duplicate or reservation is None:
+            continue
+        try:
+            PROVIDER_TASKS[provider].apply_async(task_id=str(reservation.task_id))
+        except PUBLICATION_ERRORS:
+            logger.error("Intelligence task delivery could not be confirmed for %s", provider)
+            state = ManualSyncRequest.Status.UNCERTAIN
+        else:
+            state = ManualSyncRequest.Status.QUEUED
+        ManualSyncRequest.objects.filter(
+            pk=reservation.pk, status=ManualSyncRequest.Status.DISPATCHING
+        ).update(status=state, updated_at=timezone.now())
+
+
 def request_manual_sync(
     *,
     actor: Any,
@@ -115,64 +172,16 @@ def request_manual_sync(
             "The database cannot enforce manual synchronization reservations."
         )
 
-    reservations: list[tuple[str, ManualSyncRequest | None, bool]] = []
     with transaction.atomic(durable=True):
         if channel == ManualSyncAuditEntry.Channel.MCP:
             lock_mcp_permission("allow_intelligence_sync")
         _authorize_current(
             actor, lock=True, require_staff=channel == ManualSyncAuditEntry.Channel.MCP
         )
-        request_id = uuid4()
         providers = (provider,) if provider is not None else tuple(PROVIDER_TASKS)
-        for selected_provider in providers:
-            try:
-                with transaction.atomic():
-                    created = ManualSyncRequest.objects.create(
-                        provider=selected_provider,
-                        task_id=uuid4(),
-                        status=ManualSyncRequest.Status.DISPATCHING,
-                    )
-                reservations.append((selected_provider, created, False))
-            except IntegrityError:
-                existing = ManualSyncRequest.objects.filter(
-                    provider=selected_provider, status__in=ACTIVE_STATUSES
-                ).first()
-                if existing is None:
-                    # The conflicting reservation may have finished while being read.
-                    reservations.append((selected_provider, None, True))
-                else:
-                    reservations.append((selected_provider, existing, True))
+        reservations = _reserve_manual_sync(actor_id=actor.pk, channel=channel, providers=providers)
 
-        for provider, reservation, duplicate in reservations:
-            if reservation is None:
-                outcome = ManualSyncAuditEntry.Outcome.CONFLICT
-            elif duplicate:
-                outcome = ManualSyncAuditEntry.Outcome.DUPLICATE
-            else:
-                outcome = ManualSyncAuditEntry.Outcome.RESERVED
-            ManualSyncAuditEntry.objects.create(
-                request_id=request_id,
-                actor_id=actor.pk,
-                channel=channel,
-                provider=provider,
-                reservation=reservation,
-                outcome=outcome,
-            )
-
-    for provider, reservation, duplicate in reservations:
-        if duplicate or reservation is None:
-            continue
-        try:
-            PROVIDER_TASKS[provider].apply_async(task_id=str(reservation.task_id))
-        except PUBLICATION_ERRORS:
-            # A send exception does not prove that the broker rejected the message.
-            logger.error("Intelligence task delivery could not be confirmed for %s", provider)
-            state = ManualSyncRequest.Status.UNCERTAIN
-        else:
-            state = ManualSyncRequest.Status.QUEUED
-        ManualSyncRequest.objects.filter(
-            pk=reservation.pk, status=ManualSyncRequest.Status.DISPATCHING
-        ).update(status=state, updated_at=timezone.now())
+    _dispatch_manual_sync(reservations)
 
     results = []
     for provider, reservation, duplicate in reservations:

@@ -97,6 +97,17 @@ def test_registered_tools_separate_queries_from_intelligence_write() -> None:
         "list_policy_evaluations",
         "list_policy_violations",
         "review_policy_violation",
+        "list_project_metric_snapshots",
+        "compare_project_metric_snapshots",
+        "import_vex",
+        "list_vex_imports",
+        "review_vex_statement",
+        "export_vex",
+        "list_private_advisories",
+        "list_sbom_services",
+        "run_workflow",
+        "get_workflow_run",
+        "get_workflow_run_report",
     }
     for tool in tools:
         assert tool.annotations is not None
@@ -123,9 +134,14 @@ def test_registered_tools_separate_queries_from_intelligence_write() -> None:
                 "revoke_security_policy_exception",
                 "reevaluate_security_policy",
                 "simulate_policy_evaluation",
+                "import_vex", "review_vex_statement", "export_vex",
+                "run_workflow", "get_workflow_run_report",
             }
         )
-        if tool.name not in {"generate_report", "export_sbom_import", "export_sbom_licenses"}:
+        if tool.name not in {
+            "generate_report", "export_sbom_import", "export_sbom_licenses",
+            "export_vex", "get_workflow_run_report",
+        }:
             assert tool.output_schema is not None
         else:
             assert tool.output_schema is None

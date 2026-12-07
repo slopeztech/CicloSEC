@@ -21,9 +21,12 @@ logger = logging.getLogger(__name__)
 
 def _task_id(task: Any) -> UUID | None:
     try:
-        return UUID(str(task.request.id))
+        task_id = UUID(str(task.request.id))
     except (ValueError, TypeError, AttributeError):
         return None
+    from ciclosec.workflows.intelligence_actions import workflow_reservation_task_id
+
+    return workflow_reservation_task_id(task_id)
 
 
 def retry_manual_sync(task: Any, *, exc: Exception, countdown: int) -> Any:

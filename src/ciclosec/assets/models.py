@@ -139,6 +139,10 @@ class CIIdentity(models.Model):
     can_import_vex = models.BooleanField(default=False)
     can_export_sbom = models.BooleanField(default=False)
     can_evaluate_policy = models.BooleanField(default=False)
+    can_execute_workflows = models.BooleanField(default=False)
+    can_create_workflow_users = models.BooleanField(default=False)
+    can_manage_workflow_users = models.BooleanField(default=False)
+    can_manage_workflow_secrets = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

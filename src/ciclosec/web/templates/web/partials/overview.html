@@ -1,40 +1,77 @@
-<section class="overview-grid" aria-label="Resumen de cobertura">
-  <div class="hero-card">
-    <p class="eyebrow">Seguridad de aplicaciones</p>
-    <h1>Panel de <span>cobertura</span></h1>
-    <p class="hero-copy">
-      Repositorios, imágenes Docker, inventarios SBOM, vulnerabilidades
-      correlacionadas y riesgo explicado, en un solo lugar.
-    </p>
-    <div class="hero-actions">
-      <a class="button button--primary" href="#assets">
-        <span aria-hidden="true">+</span>
-        {% if manual_scans_enabled and user.is_staff or manual_scans_enabled and user.is_superuser %}Escanear un activo{% else %}Ver activos{% endif %}
-      </a>
-      <a class="button button--secondary" href="{% url 'api-dashboard' %}">
-        <svg class="icon" aria-hidden="true"><use href="#icon-code"></use></svg>
-        Ver JSON
-      </a>
-    </div>
-  </div>
-
-  <article class="coverage-card" aria-labelledby="coverage-meter-title">
-    <h2 id="coverage-meter-title">Cobertura efectiva</h2>
-    <div
-      class="coverage-ring"
-      role="img"
-      aria-label="{{ coverage_percent }} por ciento de activos habilitados con escaneo reciente"
-      style="--coverage: {{ coverage_percent }}%"
-    >
-      <div class="coverage-ring__center">
-        <strong>{{ coverage_percent }}%</strong>
-        <span>reciente</span>
+<section class="home-overview" aria-label="Resumen de cobertura">
+  <article class="home-hero{% if summary.coverage.enabled_total and summary.coverage.counts.current == summary.coverage.enabled_total %} home-hero--current{% elif not summary.coverage.enabled_total %} home-hero--empty{% endif %}">
+    <header class="home-hero__header">
+      {% if not summary.coverage.enabled_total %}
+        <span class="home-badge home-badge--neutral">Sin activos habilitados</span>
+      {% elif summary.coverage.counts.current < summary.coverage.enabled_total %}
+        <span class="home-badge">Cobertura pendiente</span>
+      {% else %}
+        <span class="home-badge home-badge--current">Cobertura reciente</span>
+      {% endif %}
+      {% include "web/partials/home_card_help.html" with title="Cobertura efectiva" description="Porcentaje de activos habilitados con un escaneo completo dentro de su ventana de frescura. No mide la ausencia de vulnerabilidades." only %}
+    </header>
+    {% if summary.coverage.enabled_total %}
+      <h1>Tu cobertura de escaneo es <span>{% if coverage_percent == 100 and summary.coverage.counts.current < summary.coverage.enabled_total %}≈{% endif %}{{ coverage_percent }}%</span></h1>
+      <p>{{ summary.coverage.counts.current }} de {{ summary.coverage.enabled_total }} activos habilitados tienen un escaneo completo y reciente. Revisa tus activos antes de priorizar los resultados.</p>
+    {% else %}
+      <h1>Empieza por tus <span>activos</span></h1>
+      <p>No hay activos habilitados para calcular la cobertura. Registra o habilita uno para comenzar.</p>
+    {% endif %}
+    <footer class="home-hero__actions">
+      <a class="button button--primary" href="{% url 'assets' %}"><svg class="icon" aria-hidden="true"><use href="#icon-box"></use></svg> Gestionar activos</a>
+      <a class="button button--secondary" href="{% url 'api-dashboard' %}">Ver resumen JSON</a>
+    </footer>
+  </article>
+  <article class="home-coverage" aria-labelledby="coverage-meter-title">
+    <header class="home-coverage__header">
+      <h2 id="coverage-meter-title">Cobertura efectiva</h2>
+      {% include "web/partials/home_card_help.html" with title="Cobertura efectiva" description="Activos habilitados con escaneo completo dentro de su ventana de frescura, sin aplicar filtros. El total no incluye activos deshabilitados." only %}
+    </header>
+    <div class="home-coverage__body">
+      <div class="home-coverage__ring" role="img" aria-label="{{ summary.coverage.counts.current }} de {{ summary.coverage.enabled_total }} activos habilitados con escaneo completo y reciente" style="--coverage: {{ coverage_percent }}%">
+        <span>{% if summary.coverage.enabled_total %}{% if coverage_percent == 100 and summary.coverage.counts.current < summary.coverage.enabled_total %}≈{% endif %}{{ coverage_percent }}%{% else %}—{% endif %}</span>
+      </div>
+      <div>
+        <p>Activos con escaneo reciente</p>
+        <strong>{{ summary.coverage.counts.current }}<span> / {{ summary.coverage.enabled_total }}</span></strong>
+        <p>{{ summary.coverage.enabled_total }} habilitados · {{ summary.coverage.disabled_total }} deshabilitados</p>
       </div>
     </div>
-    <p class="coverage-card__summary">
-      {{ summary.coverage.counts.current }} de {{ summary.coverage.enabled_total }}
-      activos habilitados
-    </p>
-    <p class="coverage-card__hint">Escaneos completos dentro de su ventana de frescura</p>
+  </article>
+</section>
+
+<section class="home-metrics" aria-label="Indicadores principales">
+  <article class="panel home-metric" data-card-enhanced="true">
+    <header class="home-metric__header">
+      <span class="home-metric__icon"><svg class="icon" aria-hidden="true"><use href="#icon-box"></use></svg></span>
+      <h2>Activos visibles</h2>
+      {% include "web/partials/home_card_help.html" with title="Activos visibles" description="Activos registrados visibles para tu cuenta, tanto habilitados como deshabilitados. Esta cifra no se ve afectada por los filtros del panel." only %}
+    </header>
+    <strong class="home-metric__number">{{ summary.assets.total }}</strong>
+    <p>Registrados en tu alcance</p>
+    <span class="home-metric__accent" aria-hidden="true"></span>
+    <footer class="home-metric__footer"><a href="{% url 'assets' %}">Explorar activos <span aria-hidden="true">→</span></a></footer>
+  </article>
+  <article class="panel home-metric home-metric--findings" data-card-enhanced="true">
+    <header class="home-metric__header">
+      <span class="home-metric__icon"><svg class="icon" aria-hidden="true"><use href="#icon-alert"></use></svg></span>
+      <h2>Hallazgos históricos</h2>
+      {% include "web/partials/home_card_help.html" with title="Hallazgos históricos" description="Total de hallazgos históricos visibles, de todos los tipos, según los filtros de la URL. Un hallazgo histórico no implica que siga vigente." only %}
+    </header>
+    <strong class="home-metric__number">{{ summary.findings.total }}</strong>
+    <p>Registrados, no necesariamente vigentes</p>
+    <span class="home-metric__accent" aria-hidden="true"></span>
+    <footer class="home-metric__footer"><a href="{% url 'findings' %}">Revisar hallazgos <span aria-hidden="true">→</span></a></footer>
+  </article>
+  <article class="panel home-metric home-metric--activity" data-card-enhanced="true">
+    <header class="home-metric__header">
+      <span class="home-metric__icon"><svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg></span>
+      <h2>Actividad en curso</h2>
+      {% include "web/partials/home_card_help.html" with title="Actividad en curso" description="Escaneos visibles y sincronizaciones registrados en ejecución, sin aplicar filtros. No incluye tareas en cola; un estado puede quedar desactualizado tras una interrupción." only %}
+    </header>
+    <strong class="home-metric__number">{{ active_scan_count|add:active_sync_count }}</strong>
+    <p>{{ active_scan_count }} escaneo{{ active_scan_count|pluralize }} · {{ active_sync_count }} sincronizaci{{ active_sync_count|pluralize:"ón,ones" }}</p>
+    <span class="home-metric__accent" aria-hidden="true"></span>
+    <footer class="home-metric__footer"><a href="#running-title">Ver actividad <span aria-hidden="true">↓</span></a></footer>
   </article>
 </section>

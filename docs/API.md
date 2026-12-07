@@ -312,9 +312,16 @@ se configuran fuera de la base de datos mediante `CICLOSEC_SMTP_HOST`,
 vez; el remitente también debe ser una dirección válida. Los valores no
 configurados impiden el envío y dejan un código de error seguro en el historial.
 
-Una ruta webhook guarda únicamente los nombres de variables
-`webhook_url_env` y `signing_secret_env`; los valores se inyectan en el entorno
-del worker. Por ejemplo, se pueden configurar
+Una ruta webhook puede usar los nombres de variables
+`webhook_url_env` y `signing_secret_env`, o las referencias
+`webhook_url_secret_provider`/`webhook_url_secret_name` y
+`signing_secret_provider`/`signing_secret_name`. Cada valor requiere una única
+fuente; no se pueden combinar la variable y la referencia para el mismo campo.
+Los proveedores aceptados son los habilitados en `workflow_secrets`, y
+`environment` solo permite nombres incluidos en `allowed_environment_names`.
+Se guardan referencias, nunca valores; el worker resuelve URL y firma al
+entregar. Las rutas existentes por variables de entorno siguen siendo válidas.
+Por ejemplo, se pueden configurar
 `CICLOSEC_SECURITY_WEBHOOK_URL` y `CICLOSEC_SECURITY_WEBHOOK_SECRET` y guardar
 esos nombres en la ruta. El secreto HMAC debe tener al menos 32 bytes. Solo se
 aceptan URLs HTTPS en el puerto 443, con DNS que resuelva exclusivamente a
@@ -639,8 +646,14 @@ TCP y 1 000 000 bytes por
 salida; se responde 400 si se excede cualquiera, sin truncar. Acota el período o
 el estado de afectación. Los CSV/XLSX neutralizan valores que puedan interpretarse
 como fórmulas. Parámetros repetidos, desconocidos o inválidos también devuelven
-400. Los informes no se guardan en el servidor; el navegador o cliente puede
-guardar su propia copia y debe protegerla. La consulta puede cambiar mientras
+400. Los informes ordinarios no se guardan en el servidor; el navegador o cliente
+puede guardar su propia copia y debe protegerla. El motor de Flujos en desarrollo
+mantiene sus informes accesibles hasta 24 horas para su recogida: bloquea el
+acceso al caducar y una tarea periódica elimina el contenido caducado. La limpieza
+física requiere que Beat y el worker estén activos; los metadatos de auditoría se
+conservan. Los informes de Flujos pueden recogerse desde el dashboard y,
+cuando estén autorizados, mediante MCP o CI.
+La consulta puede cambiar mientras
 se generan datos si hay escaneos en curso; no es una instantánea histórica.
 
 El dashboard guarda únicamente metadatos de informes generados con éxito por
@@ -828,6 +841,167 @@ consultable en Django admin por superadministradores y allí es de solo lectura.
 No se registran intentos denegados ni se atribuyen reservas anteriores a la
 migración; el acceso directo a la base puede modificar los registros. MCP
 conserva su habilitación y autenticación de cuenta staff propias.
+Cuando una sincronización programa varias publicaciones posteriores, el aviso
+de entrega pendiente permanece hasta confirmar todas; un fallo de publicación
+deja la entrega como incierta y no se vuelve a publicar automáticamente.
+
+La sincronización de inteligencia en Flujos admite todos esos proveedores y
+la selección de todos. OSV, EPSS y las distribuciones OSV conservan la reserva
+durante sus continuaciones; cada entrega comprueba de nuevo la autorización y
+las entregas antiguas no se ejecutan. Un paso no termina correctamente hasta
+confirmar todas las reservas y publicaciones posteriores. La publicación
+incierta no se repite automáticamente; un administrador puede marcar el paso
+como incierto desde el dashboard. Una reserva existente de un proveedor sin
+continuaciones se observa sin volver a publicarla ni alterar la autorización de
+su solicitante original. Para un proveedor con continuaciones, una reserva ya
+existente se trata como conflicto porque no se puede garantizar el seguimiento
+de su cadena. Un resultado parcial no se considera un paso exitoso. Cuando se
+seleccionan todos los proveedores, un fallo no reintenta automáticamente el
+paso completo para evitar repetir proveedores que ya terminaron.
+
+## Flujos
+
+El dashboard de superadministrador permite definir versiones con escaneos de
+activos, sincronizaciones de inteligencia, informes, evaluación de políticas,
+creación de cuentas y activación o desactivación de cuentas existentes;
+configurar dependencias, condiciones, reintentos y
+continuación tras errores; y consultar ejecuciones.
+La creación de usuarios afecta a cuentas globales, admite usuarios estándar,
+personal y superadministradores y crea siempre una contraseña inutilizable. Un
+superadministrador debe establecerla posteriormente. Un nombre ya existente
+provoca un fallo sin modificar la cuenta. Las definiciones no contienen contraseñas.
+La acción `manage_secret` permite escribir un valor efímero en un gestor,
+copiarlo entre gestores habilitados o borrar un secreto con confirmación exacta.
+Admite HashiCorp Vault KV v2, AWS Secrets Manager, Azure Key Vault y Google
+Secret Manager; las variables de entorno permitidas solo son fuentes de lectura.
+Los gestores y nombres de variables están deshabilitados por defecto en
+`workflow_secrets` de `config/ciclosec.yaml`. Los SDK usan las credenciales
+ambientales o la identidad del worker; no se guardan credenciales de los
+proveedores en el flujo.
+Los pasos de escaneo de repositorios aceptan opcionalmente
+`credential_secret_provider` y `credential_secret_name`. El worker resuelve
+esa referencia para checkout y Dependabot solo en memoria; no se incluye en
+argumentos Celery, metadatos de escaneo ni logs. Si no se especifica, se
+mantiene la credencial configurada en el activo.
+
+Los valores enviados para una escritura no se guardan en la base de datos ni
+se incluyen en argumentos de tareas: el servidor los cifra con AES-GCM y una
+clave URL-safe Base64 de 32 bytes en Redis, caducan a los 15 minutos y se
+consumen una sola vez. Configura esa clave mediante la variable indicada por
+`workflow_secrets.encryption_key_env` (por defecto
+`CICLOSEC_WORKFLOW_SECRETS_KEY`) y protege Redis como infraestructura sensible.
+La base solo conserva operación, proveedor y hash del nombre. El borrado y su
+posible recuperación dependen del proveedor. Si una caída ocurre después de
+enviar una operación al proveedor pero antes de
+confirmar su respuesta, el paso queda incierto y no se repite automáticamente;
+verifica el estado en el proveedor antes de volver a ejecutar el flujo.
+
+Beat y el worker deben estar activos: el procesador revisa las ejecuciones cada
+minuto. El dashboard permite programar cada flujo con un intervalo de 5 a
+10080 minutos. Cada programación queda fijada a una versión aunque se edite
+posteriormente; vuelve a programarla para adoptar la versión actual. No se
+solapan ejecuciones del mismo flujo y se omiten los periodos vencidos, sin
+recuperación en ráfaga. Los pasos que requieren valores efímeros introducidos
+manualmente no se pueden programar; usa fuentes de entorno autorizadas u otro
+gestor configurado.
+La evaluación de políticas utiliza un escaneo del proyecto, existente o generado
+por un paso de escaneo previo. Permite escoger qué resultados (`pass`, `warn`,
+`fail`, `unknown`) hacen fallar el paso; por defecto ninguno lo hace. Un
+resultado `unknown` no significa que la política haya pasado. El dashboard
+muestra el resultado, el estado de ejecución y el número de políticas evaluadas.
+El panel de ejecuciones se actualiza sin reemplazar los formularios de ejecución
+y aprobación CI; si no hay conexión en directo utiliza sondeo de respaldo. Cada
+ejecución indica su origen (interno, MCP, CI o programado) y el operador o
+identidad asociados.
+Un resultado o entrega inciertos no se repiten automáticamente; puede requerirse
+intervención administrativa. Los informes caducan a las 24 horas.
+
+MCP ofrece `run_workflow(alias, confirm)`, `get_workflow_run(run_id)` y
+`get_workflow_run_report(run_id, step_id)`. Requiere MCP habilitado,
+`mcp.allow_workflow_execution`, credenciales de superadministrador activas y
+los permisos MCP correspondientes a todas las acciones del flujo
+(`allow_run_scan`, `allow_intelligence_sync`, `allow_report_generation`,
+`allow_account_management`, `allow_secret_management` o
+`allow_policy_evaluation`).
+Los permisos se vuelven a comprobar antes de iniciar cada acción. Las consultas
+MCP solo acceden a ejecuciones MCP solicitadas por el mismo operador.
+`run_workflow` admite `secret_values` como mapa opcional de claves de entrada a
+valores efímeros para los pasos que los declaren; el mapa debe coincidir
+exactamente con la versión del flujo y no aparece en la respuesta.
+Activar o desactivar una cuenta es una operación global; se respetan las
+protecciones del último superadministrador y no se permite desactivar al
+operador que solicitó el flujo.
+
+Para CI, crea una identidad del proyecto con `can_execute_workflows: true` en
+`POST /api/admin/ci-identities/` y aprueba en el dashboard la versión actual
+para esa identidad. Cambiar la versión, rotar la credencial, revocar o caducar
+la identidad, archivar el proyecto o desactivar al aprobador impide iniciar
+acciones posteriores. No se cancelan efectos externos que ya hayan comenzado.
+Los flujos que crean cuentas requieren además `can_create_workflow_users: true`
+en la identidad y aprobación explícita para la versión. Este permiso autoriza
+crear cuentas **globales**, incluso superadministradores, y se comprueba de nuevo
+antes de cada creación. Por defecto está desactivado; solo puede establecerse al
+crear una identidad que también tenga `can_execute_workflows`.
+Los pasos de gestión de secretos exigen además `can_manage_workflow_secrets: true`,
+desactivado por defecto y separado de los permisos de ejecución y gestión de
+usuarios; la aprobación de versión se vuelve a comprobar al iniciar cada paso.
+Los flujos que evalúan políticas requieren además `can_evaluate_policy: true`,
+comprobado al aprobar la versión y antes de cada evaluación.
+Activar o desactivar cuentas requiere `can_manage_workflow_users: true`,
+desactivado por defecto y separado del permiso de creación. Es un permiso global
+pese a que la identidad CI pertenezca a un proyecto; exige aprobación de versión
+y se comprueba de nuevo antes de cada cambio.
+
+* `POST /api/ci/projects/{project_id}/workflow-runs/`: Bearer CI y JSON
+  `{"alias":"analisis","idempotency_key":"ejecucion-123","confirm":true}`.
+  Si la versión requiere valores de entrada efímeros, incluye
+  `"secret_values":{"credential":"valor"}`; exige el permiso CI de secretos.
+  Devuelve `202` con `id`, `alias`, `version`, `status` y `steps`. Repetir la
+  misma clave para la misma identidad y versión devuelve la misma ejecución;
+  reutilizarla para otra versión produce `409`.
+* `GET /api/ci/projects/{project_id}/workflow-runs/{run_id}/`: consulta
+  el estado de una ejecución creada por esa identidad y revisión de credencial.
+* `GET /api/ci/projects/{project_id}/workflow-runs/{run_id}/reports/{step_id}/`:
+  descarga el informe no caducado si la aprobación y el alcance siguen vigentes.
+
+Ejemplo para un runner de GitHub Actions que puede acceder de forma privada al
+servidor CicloSec; almacena `CICLOSEC_URL` y `CICLOSEC_CI_TOKEN` como secretos
+y sustituye el proyecto, alias y paso de informe:
+
+```yaml
+steps:
+  - name: Ejecutar flujo CicloSec
+    shell: bash
+    env:
+      CICLOSEC_URL: ${{ secrets.CICLOSEC_URL }}
+      CICLOSEC_CI_TOKEN: ${{ secrets.CICLOSEC_CI_TOKEN }}
+      PROJECT_ID: "1"
+      ALIAS: "analisis"
+    run: |
+      set -euo pipefail
+      base="${CICLOSEC_URL%/}/api/ci/projects/${PROJECT_ID}/workflow-runs"
+      body=$(jq -n --arg alias "$ALIAS" --arg key "${GITHUB_RUN_ID}-${GITHUB_JOB}" \
+        '{alias:$alias,idempotency_key:$key,confirm:true}')
+      result=$(curl --fail-with-body --silent --show-error \
+        -H "Authorization: Bearer $CICLOSEC_CI_TOKEN" \
+        -H "Content-Type: application/json" -d "$body" "$base/")
+      run_id=$(printf '%s' "$result" | jq -er '.id')
+      for attempt in $(seq 1 120); do
+        result=$(curl --fail-with-body --silent --show-error \
+          -H "Authorization: Bearer $CICLOSEC_CI_TOKEN" "$base/$run_id/")
+        state=$(printf '%s' "$result" | jq -er '.status')
+        case "$state" in
+          succeeded) break ;;
+          failed|uncertain) echo "Flujo: $state" >&2; exit 1 ;;
+          running) sleep 10 ;;
+          *) echo "Estado desconocido: $state" >&2; exit 1 ;;
+        esac
+      done
+      test "$state" = succeeded
+      curl --fail-with-body --silent --show-error \
+        -H "Authorization: Bearer $CICLOSEC_CI_TOKEN" \
+        "$base/$run_id/reports/informe/" -o ciclosec-report
+```
 
 Las fuentes devueltas por `GET /api/dashboard/` y la herramienta MCP
 `get_intelligence_freshness` incluyen `coverage_basis`, `coverage_start_at`,

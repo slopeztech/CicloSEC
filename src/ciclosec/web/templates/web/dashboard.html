@@ -10,17 +10,11 @@
   {% endif %}
 
   {% if summary %}
-    <div class="dashboard-live-status">
-      <p id="dashboard-live-sync" class="field-help" aria-live="off">
-        Conectando actualización en directo…
-      </p>
-      <p id="dashboard-live-feedback" class="notice notice--info" role="status" aria-live="polite" hidden></p>
-    </div>
     {% include "web/partials/dashboard_live_content.html" %}
   {% endif %}
 {% endblock %}
 {% block scripts %}
   {% if summary %}
-    <script src="{% static 'web/dashboard-live.js' %}" defer></script>
+    <script src="{% static 'web/dashboard-live.js' %}?v=20261207-3" defer></script>
   {% endif %}
 {% endblock %}

@@ -4,7 +4,7 @@ from typing import Any
 
 from django import forms
 from django.contrib.auth.decorators import login_required
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Count, Exists, F, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.http import HttpRequest, HttpResponse, QueryDict
@@ -18,6 +18,7 @@ from ciclosec.findings.models import Finding, FindingDecision, RiskAssessment
 from ciclosec.intelligence.models import (
     AdvisoryRecord,
     IntelligenceSource,
+    ManualSyncRequest,
     SyncRun,
     VulnerabilityAlias,
 )
@@ -88,6 +89,35 @@ _ASSET_KIND_LABELS = dict(Asset.Kind.choices)
 _ASSET_ENVIRONMENT_LABELS = dict(Asset.Environment.choices)
 _ASSET_EXPOSURE_LABELS = dict(Asset.Exposure.choices)
 _INSIGHT_LIMIT = 5
+
+
+def _running_syncs() -> list[dict[str, Any]]:
+    """Combine visible run records with independently observable worker activity."""
+    running = {
+        run.provider: {"label": run.get_provider_display(), "started_at": run.started_at}
+        for run in SyncRun.objects.filter(status=SyncRun.Status.RUNNING)
+    }
+    for request in ManualSyncRequest.objects.filter(status=ManualSyncRequest.Status.RUNNING):
+        running.setdefault(
+            request.provider,
+            {"label": request.get_provider_display(), "started_at": request.updated_at},
+        )
+    if connection.vendor == "postgresql":
+        prefix = "ciclosec:intelligence:"
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT application_name, xact_start FROM pg_stat_activity "
+                "WHERE datname = current_database() AND usename = current_user "
+                "AND application_name LIKE %s AND xact_start IS NOT NULL",
+                [prefix + "%"],
+            )
+            for name, started_at in cursor.fetchall():
+                provider = name[len(prefix):]
+                if provider in _PROVIDER_LABELS:
+                    running.setdefault(
+                        provider, {"label": _PROVIDER_LABELS[provider], "started_at": started_at}
+                    )
+    return sorted(running.values(), key=lambda item: item["started_at"], reverse=True)
 
 
 def _dashboard_insights(
@@ -222,15 +252,20 @@ def _finding_severity_rows(
         counts[key] += row["total"]
 
     maximum = max(counts.values(), default=0)
-    return [
-        {
+    total = sum(counts.values())
+    cumulative = 0
+    rows = []
+    for key, label in _SEVERITY_ROWS:
+        rows.append({
             "key": key,
             "label": label,
             "count": counts[key],
             "percentage": round(counts[key] * 100 / maximum) if maximum else 0,
-        }
-        for key, label in _SEVERITY_ROWS
-    ]
+            "share": f"{counts[key] * 100 / total:.4f}" if total else "0",
+            "offset": f"{cumulative * 100 / total:.4f}" if total else "0",
+        })
+        cumulative += counts[key]
+    return rows
 
 
 @never_cache
@@ -262,15 +297,20 @@ def dashboard(request: HttpRequest) -> HttpResponse:
     active_scans = visible_scans(
         request.user.pk, queryset=ScanRun.objects.filter(status=ScanRun.Status.RUNNING)
     )
-    active_syncs = SyncRun.objects.filter(status=SyncRun.Status.RUNNING)
+    active_syncs = _running_syncs()
+    severity_rows = _finding_severity_rows(
+        actor_id=request.user.pk,
+        asset_id=filter_form.cleaned_data["asset_id"],
+        affected_status=filter_form.cleaned_data["affected_status"] or None,
+    )
     context = {
         "active_nav": "dashboard",
         "filter_form": filter_form,
         "summary": summary,
         "active_scans": active_scans.select_related("asset").order_by("-created_at", "-pk")[:5],
         "active_scan_count": active_scans.count(),
-        "active_syncs": active_syncs.order_by("-started_at", "-pk")[:5],
-        "active_sync_count": active_syncs.count(),
+        "active_syncs": active_syncs[:5],
+        "active_sync_count": len(active_syncs),
         **_dashboard_insights(
             actor_id=request.user.pk,
             asset_id=filter_form.cleaned_data["asset_id"],
@@ -288,11 +328,8 @@ def dashboard(request: HttpRequest) -> HttpResponse:
         "coverage_percent": (
             round(coverage_counts["current"] * 100 / enabled_total) if enabled_total else 0
         ),
-        "severity_rows": _finding_severity_rows(
-            actor_id=request.user.pk,
-            asset_id=filter_form.cleaned_data["asset_id"],
-            affected_status=filter_form.cleaned_data["affected_status"] or None,
-        ),
+        "severity_rows": severity_rows,
+        "severity_total": sum(int(row["count"]) for row in severity_rows),
         "asset_pagination": _page_navigation(
             request,
             page_key="assets_page",

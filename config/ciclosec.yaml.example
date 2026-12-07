@@ -78,6 +78,19 @@ notifications:
   channels:
     - type: console
 
+workflow_secrets:
+  # Empty means all external secret stores are disabled.
+  providers: []
+  # Allowed environment sources for workflow secrets, repository credentials, and webhook fields.
+  allowed_environment_names: []
+  encryption_key_env: CICLOSEC_WORKFLOW_SECRETS_KEY
+  vault_url_env: CICLOSEC_VAULT_URL
+  vault_token_env: CICLOSEC_VAULT_TOKEN
+  vault_mount: secret
+  aws_region_env: AWS_REGION
+  azure_vault_url_env: CICLOSEC_AZURE_KEY_VAULT_URL
+  google_project_env: GOOGLE_CLOUD_PROJECT
+
 access:
   # Enable only after project isolation has been validated across all channels.
   project_isolation_enabled: false
@@ -97,6 +110,10 @@ mcp:
   allow_report_generation: false
   # Requires explicit staff credentials in the MCP server environment.
   allow_intelligence_sync: false
+  # Allows policy evaluation as a workflow action through MCP.
+  allow_policy_evaluation: false
+  # Allows explicitly confirmed, versioned secret-manager operations through workflows.
+  allow_secret_management: false
   # Requires staff credentials and explicit confirmation for human finding decisions.
   allow_finding_decisions: false
   # Requires an active staff superuser and rechecks authorization under lock.

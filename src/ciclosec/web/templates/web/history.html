@@ -13,7 +13,7 @@
     <p class="field-help">Cuenta registros globales, incluso con filtros. No confirma el estado del broker ni del worker; los valores pueden cambiar.</p>
     <p class="field-help">Tras una interrupción de Redis, revisa todos los trabajos en cola, incluso los que no tengan aviso: el mensaje podría haberse perdido.</p>
   </section>
-  <section class="panel data-panel">
+  <section class="panel data-panel" data-card-title="Escaneos" data-card-help="Filtra las ejecuciones y abre un escaneo para consultar su cobertura, estado y resultados.">
     <form class="filter-form" method="get">
       {% include "web/partials/form_fields.html" with form=form only %}
       <button class="button button--primary" type="submit">Filtrar</button>

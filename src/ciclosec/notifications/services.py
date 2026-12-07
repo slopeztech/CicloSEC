@@ -165,26 +165,69 @@ def _validate_route_values(values: dict[str, Any]) -> dict[str, Any]:
     email_value = values.get("email_address", "")
     webhook_value = values.get("webhook_url_env", "")
     secret_value = values.get("signing_secret_env", "")
-    if not all(isinstance(value, str) for value in (email_value, webhook_value, secret_value)):
+    webhook_provider_value = values.get("webhook_url_secret_provider", "")
+    webhook_name_value = values.get("webhook_url_secret_name", "")
+    signing_provider_value = values.get("signing_secret_provider", "")
+    signing_name_value = values.get("signing_secret_name", "")
+    if not all(
+        isinstance(value, str)
+        for value in (
+            email_value,
+            webhook_value,
+            secret_value,
+            webhook_provider_value,
+            webhook_name_value,
+            signing_provider_value,
+            signing_name_value,
+        )
+    ):
         raise ValidationError({"destination": "Notification destination values must be strings."})
     email_address = email_value.strip()
     webhook_url_env = webhook_value.strip()
     signing_secret_env = secret_value.strip()
+    webhook_url_secret_provider = webhook_provider_value.strip()
+    webhook_url_secret_name = webhook_name_value.strip()
+    signing_secret_provider = signing_provider_value.strip()
+    signing_secret_name = signing_name_value.strip()
     if channel == NotificationRoute.Channel.EMAIL:
-        if webhook_url_env or signing_secret_env:
+        if (
+            webhook_url_env
+            or webhook_url_secret_provider
+            or webhook_url_secret_name
+            or signing_secret_env
+            or signing_secret_provider
+            or signing_secret_name
+        ):
             raise ValidationError({"channel": "Email routes cannot include webhook settings."})
         try:
             validate_email(email_address)
         except ValidationError:
             raise ValidationError({"email_address": "Enter a valid email address."}) from None
-    elif (
-        email_address
-        or not _ENVIRONMENT_NAME.fullmatch(webhook_url_env)
-        or not _ENVIRONMENT_NAME.fullmatch(signing_secret_env)
-    ):
-        raise ValidationError(
-            {"webhook_url_env": "Webhook routes require URL and signing-secret environment names."}
+    else:
+        if email_address:
+            raise ValidationError({"email_address": "Webhook routes cannot include email."})
+        references = (
+            (webhook_url_env, webhook_url_secret_provider, webhook_url_secret_name),
+            (signing_secret_env, signing_secret_provider, signing_secret_name),
         )
+        for environment_name, provider, reference_name in references:
+            if bool(environment_name) == bool(provider or reference_name):
+                raise ValidationError(
+                    {"webhook_url_env": "Choose either an environment name or a secret reference."}
+                )
+            if environment_name and not _ENVIRONMENT_NAME.fullmatch(environment_name):
+                raise ValidationError(
+                    {"webhook_url_env": "Webhook environment names must be uppercase identifiers."}
+                )
+            if provider or reference_name:
+                try:
+                    from ciclosec.workflows.secret_actions import validate_secret_reference
+
+                    validate_secret_reference(provider, reference_name)
+                except (PermissionDenied, ValidationError):
+                    raise ValidationError(
+                        {"webhook_url_secret_provider": "The webhook secret source is unavailable."}
+                    ) from None
 
     return {
         "name": name.strip(),
@@ -192,7 +235,11 @@ def _validate_route_values(values: dict[str, Any]) -> dict[str, Any]:
         "channel": channel,
         "email_address": email_address,
         "webhook_url_env": webhook_url_env,
+        "webhook_url_secret_provider": webhook_url_secret_provider,
+        "webhook_url_secret_name": webhook_url_secret_name,
         "signing_secret_env": signing_secret_env,
+        "signing_secret_provider": signing_secret_provider,
+        "signing_secret_name": signing_secret_name,
         "event_types": event_types,
         "minimum_severity": minimum_severity,
         "summary_interval": summary_interval,

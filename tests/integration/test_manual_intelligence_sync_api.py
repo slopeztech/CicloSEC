@@ -356,6 +356,7 @@ def test_overlapping_requests_share_committed_reservations(staff, broker_stub, m
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("configuration_state")
 @pytest.mark.parametrize(
     ("role", "allowed"),
     [("reader", False), ("operator", True), ("superuser", True), ("inactive", False)],
@@ -388,6 +389,7 @@ def test_manual_sync_role_matrix(role, allowed, channel, broker_stub):
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("configuration_state")
 def test_intelligence_dashboard_can_request_one_provider(staff, broker_stub, monkeypatch):
     monkeypatch.setattr(
         "ciclosec.intelligence.manual_sync_service.connection.vendor",
@@ -666,6 +668,7 @@ def test_sync_audit_migration_preserves_existing_reservations():
     old_target = [("intelligence", "0005_manualsyncrequest_delivery_error_providertaskattempt")]
     new_target = [("intelligence", "0006_manual_sync_audit")]
     executor = MigrationExecutor(connection)
+    latest_targets = executor.loader.graph.leaf_nodes()
     try:
         executor.migrate(old_target)
         old_apps = executor.loader.project_state(old_target).apps
@@ -675,13 +678,17 @@ def test_sync_audit_migration_preserves_existing_reservations():
         )
         executor = MigrationExecutor(connection)
         executor.migrate(new_target)
-        assert ManualSyncRequest.objects.filter(pk=original.pk, status="queued").exists()
-        assert not ManualSyncAuditEntry.objects.exists()
+        new_apps = executor.loader.project_state(new_target).apps
+        migrated_reservation = new_apps.get_model("intelligence", "ManualSyncRequest")
+        audit_entry = new_apps.get_model("intelligence", "ManualSyncAuditEntry")
+        assert migrated_reservation.objects.filter(pk=original.pk, status="queued").exists()
+        assert not audit_entry.objects.exists()
     finally:
-        MigrationExecutor(connection).migrate(new_target)
+        MigrationExecutor(connection).migrate(latest_targets)
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("configuration_state")
 def test_sync_audit_is_read_only_for_superusers(staff, broker_stub):
     request_manual_sync(actor=staff, confirm=True)
     entry = ManualSyncAuditEntry.objects.first()

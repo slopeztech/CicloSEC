@@ -291,4 +291,14 @@
       void refreshDashboard(window.location.href);
     }
   });
+
+  // Coordinated provider activity is visible before its transaction emits a change event.
+  window.setInterval(() => {
+    if (
+      document.visibilityState === "visible" &&
+      document.getElementById("dashboard-live-sync")?.dataset.liveMode === "live"
+    ) {
+      void refreshDashboard(window.location.href);
+    }
+  }, 15_000);
 })();

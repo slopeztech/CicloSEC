@@ -4,7 +4,7 @@
   {% include "web/partials/page_heading.html" with eyebrow="Inventario de software" title="SBOM" description="Consulta los componentes normalizados del último inventario o de un escaneo concreto." only %}
   {% if request.user.is_superuser %}<p><a href="{% url 'sbom-imports' %}">Administrar importaciones SBOM</a></p>{% endif %}
   {% if request.user.is_superuser %}<p><a href="{% url 'admin:inventory_licensegroup_changelist' %}">Administrar grupos de licencias</a></p>{% endif %}
-  <section class="panel data-panel">
+  <section class="panel data-panel" data-card-title="Inventario SBOM" data-card-help="Selecciona un activo o escaneo para consultar componentes, servicios y licencias del inventario disponible.">
     <form class="filter-form" method="get">
       {% include "web/partials/form_fields.html" with form=form only %}
       <button class="button button--primary" type="submit">Consultar inventario</button>

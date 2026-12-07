@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 import pytest
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.db import transaction
@@ -100,6 +101,42 @@ def test_outbox_is_transactional_and_deduplicates_event_delivery(notification_co
             )
             raise RuntimeError("rollback")
     assert not NotificationEvent.objects.filter(dedupe_key="finding:rollback").exists()
+
+
+@pytest.mark.django_db
+def test_webhook_route_stores_only_authorized_secret_references(
+    notification_context, monkeypatch: pytest.MonkeyPatch
+):
+    admin, project = notification_context
+    monkeypatch.setattr(
+        settings.CICLOSEC_CONFIG.workflow_secrets,
+        "allowed_environment_names",
+        ["TEST_WEBHOOK_URL", "TEST_WEBHOOK_SIGNING_KEY"],
+    )
+    route = save_route(
+        actor_id=admin.pk,
+        values={
+            "project_id": project.pk,
+            "name": "Secret-backed webhook",
+            "channel": NotificationRoute.Channel.WEBHOOK,
+            "webhook_url_secret_provider": "environment",
+            "webhook_url_secret_name": "TEST_WEBHOOK_URL",
+            "signing_secret_provider": "environment",
+            "signing_secret_name": "TEST_WEBHOOK_SIGNING_KEY",
+            "event_types": [NotificationRoute.EventType.NEW_VULNERABILITY],
+            "minimum_severity": NotificationRoute.Severity.ALL,
+            "summary_interval": NotificationRoute.SummaryInterval.NONE,
+            "enabled": True,
+        },
+    )
+
+    assert route.webhook_url_env == ""
+    assert route.webhook_url_secret_provider == "environment"
+    assert route.webhook_url_secret_name == "TEST_WEBHOOK_URL"
+    assert route.signing_secret_provider == "environment"
+    assert route.signing_secret_name == "TEST_WEBHOOK_SIGNING_KEY"
+    assert "https://hooks.example.com" not in str(route.__dict__)
+    assert "signing-value" not in str(route.__dict__)
 
 
 @pytest.mark.django_db
@@ -289,7 +326,7 @@ def test_admin_route_api_hides_webhook_values_and_previews_fields(notification_c
         },
         format="json",
     )
-    assert created.status_code == 201
+    assert created.status_code == 201, created.data
     route_id = created.data["id"]
     assert "https://secret.example.com" not in str(created.data)
     assert "secret-value" not in str(created.data)

@@ -243,6 +243,7 @@ class ManualSyncRequest(models.Model):
     status = models.CharField(max_length=16, choices=Status.choices)
     attempt = models.PositiveIntegerField(default=0)
     delivery_error = models.CharField(max_length=40, blank=True)
+    pending_followup_publications = models.PositiveIntegerField(default=0)
     claim_token = models.UUIDField(null=True, blank=True)
     requested_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -267,6 +268,7 @@ class ManualSyncAuditEntry(models.Model):
         API = "api", "API"
         MCP = "mcp", "MCP"
         INTERNAL = "internal", "Internal"
+        WORKFLOW = "workflow", "Workflow"
 
     class Outcome(models.TextChoices):
         RESERVED = "reserved", "Reserved"

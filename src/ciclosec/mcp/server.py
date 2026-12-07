@@ -189,6 +189,10 @@ from ciclosec.scans.reports import (
 )
 from ciclosec.scans.scheduling import describe_schedule
 from ciclosec.web.services import get_dashboard_summary
+from ciclosec.workflows.execution import create_run
+from ciclosec.workflows.models import Workflow, WorkflowRun
+from ciclosec.workflows.report_actions import get_workflow_report
+from ciclosec.workflows.secret_actions import WorkflowSecretError
 
 logger = logging.getLogger(__name__)
 
@@ -1390,6 +1394,125 @@ def _portfolio_tool[**P, R](func: Callable[P, R]) -> Callable[P, R]:
             raise ToolError("Required portfolio fields are missing or invalid.") from None
 
     return wrapped
+
+
+def _workflow_tool[**P, R](func: Callable[P, R]) -> Callable[P, R]:
+    @wraps(func)
+    def wrapped(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return func(*args, **kwargs)
+        except (PermissionError, PermissionDenied):
+            raise ToolError("MCP workflow access is not authorized.") from None
+        except (ValidationError, ObjectDoesNotExist, ValueError, WorkflowSecretError):
+            raise ToolError("Workflow, run, report, or confirmation is invalid.") from None
+        except (DatabaseError, ConfigurationError, ConfigurationState.DoesNotExist):
+            logger.error("MCP workflow storage or configuration is unavailable.")
+            raise ToolError("MCP workflows are unavailable.") from None
+
+    return wrapped
+
+
+def _workflow_operator() -> AbstractBaseUser:
+    config = _mcp_config()
+    if not config.enabled or not config.allow_workflow_execution:
+        raise PermissionError("MCP workflow execution is disabled.")
+    username = os.environ.get("CICLOSEC_MCP_ADMIN_USERNAME")
+    password = os.environ.get("CICLOSEC_MCP_ADMIN_PASSWORD")
+    if not username or not password:
+        raise PermissionError("MCP administrator authentication is required.")
+    user = authenticate(username=username, password=password)
+    if user is None or not user.is_active or not user.is_staff or not user.is_superuser:
+        raise PermissionError("MCP superuser authentication failed.")
+    return user
+
+
+def _lock_workflow_operator(actor: AbstractBaseUser) -> int:
+    lock_mcp_permission("allow_workflow_execution")
+    if not isinstance(actor.pk, int) or not get_effective_config().mcp.enabled:
+        raise PermissionDenied("MCP workflow access was revoked.")
+    _lock_administrator(actor.pk)
+    if not get_user_model().objects.filter(pk=actor.pk, is_staff=True).exists():
+        raise PermissionDenied("MCP workflow access was revoked.")
+    return actor.pk
+
+
+@server.tool(annotations=_INTELLIGENCE_WRITE)
+@_close_idle_connection
+@_workflow_tool
+def run_workflow(
+    alias: Annotated[str, Field(min_length=1, max_length=64)],
+    confirm: StrictBool,
+    secret_values: dict[str, str] | None = None,
+) -> dict[str, object]:
+    """Run the current workflow version by alias after explicit confirmation."""
+    if confirm is not True:
+        raise ValueError("Explicit confirmation is required.")
+    actor = _workflow_operator()
+    with transaction.atomic():
+        actor_id = _lock_workflow_operator(actor)
+        workflow = Workflow.objects.select_for_update().get(alias=alias)
+        run = create_run(
+            actor_id=actor_id,
+            workflow_id=workflow.pk,
+            channel="mcp",
+            secret_values=secret_values,
+        )
+        return {
+            "run_id": run.pk,
+            "alias": workflow.alias,
+            "version": run.version.number,
+            "status": run.status,
+        }
+
+
+@server.tool(annotations=_READ_ONLY)
+@_close_idle_connection
+@_workflow_tool
+def get_workflow_run(run_id: ReportId) -> dict[str, object]:
+    """Get the status of an MCP workflow run belonging to this operator."""
+    actor = _workflow_operator()
+    with transaction.atomic():
+        actor_id = _lock_workflow_operator(actor)
+        run = WorkflowRun.objects.select_related("version__workflow").get(
+            pk=run_id, requested_by_id=actor_id, channel=WorkflowRun.Channel.MCP
+        )
+        return {
+            "run_id": run.pk,
+            "alias": run.version.workflow.alias,
+            "version": run.version.number,
+            "status": run.status,
+            "steps": list(run.steps.order_by("pk").values("step_id", "status", "attempts")),
+        }
+
+
+@server.tool(annotations=_REPORT_WRITE, structured_output=False)
+@_close_idle_connection
+@_workflow_tool
+def get_workflow_run_report(
+    run_id: ReportId, step_id: Annotated[str, Field(min_length=1, max_length=64)]
+) -> CallToolResult:
+    """Retrieve an unexpired report from this operator's MCP workflow run."""
+    actor = _workflow_operator()
+    with transaction.atomic():
+        actor_id = _lock_workflow_operator(actor)
+        lock_mcp_permission("allow_report_generation")
+        WorkflowRun.objects.get(
+            pk=run_id, requested_by_id=actor_id, channel=WorkflowRun.Channel.MCP
+        )
+        report = get_workflow_report(actor_id=actor_id, run_id=run_id, step_id=step_id)
+        uri = f"urn:ciclosec:workflow:{run_id}:{step_id}"
+        resource: BlobResourceContents | TextResourceContents
+        if report.extension in {"pdf", "xlsx"}:
+            resource = BlobResourceContents(
+                uri=uri,
+                mime_type=report.content_type,
+                blob=base64.b64encode(report.content).decode("ascii"),
+            )
+        else:
+            resource = TextResourceContents(
+                uri=uri, mime_type=report.content_type, text=report.content.decode("utf-8")
+            )
+        return CallToolResult(content=[EmbeddedResource(resource=resource)])
 
 
 @server.tool(annotations=_READ_ONLY)

@@ -183,6 +183,7 @@ class ReportHistoryEntry(models.Model):
         DASHBOARD = "dashboard", "Dashboard"
         API = "api", "API"
         MCP = "mcp", "MCP"
+        WORKFLOW = "workflow", "Workflow"
 
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     asset_id_value = models.PositiveBigIntegerField()

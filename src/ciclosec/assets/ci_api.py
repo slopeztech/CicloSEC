@@ -27,6 +27,10 @@ class CIIdentityInput(Confirmation):
     can_import_vex = serializers.BooleanField(required=False, default=False)
     can_export_sbom = serializers.BooleanField()
     can_evaluate_policy = serializers.BooleanField(required=False, default=False)
+    can_execute_workflows = serializers.BooleanField(required=False, default=False)
+    can_create_workflow_users = serializers.BooleanField(required=False, default=False)
+    can_manage_workflow_users = serializers.BooleanField(required=False, default=False)
+    can_manage_workflow_secrets = serializers.BooleanField(required=False, default=False)
 
 
 class CIRotateInput(Confirmation):
@@ -43,6 +47,10 @@ class CIIdentityResult(serializers.Serializer[dict[str, Any]]):
     can_import_vex = serializers.BooleanField()
     can_export_sbom = serializers.BooleanField()
     can_evaluate_policy = serializers.BooleanField()
+    can_execute_workflows = serializers.BooleanField()
+    can_create_workflow_users = serializers.BooleanField()
+    can_manage_workflow_users = serializers.BooleanField()
+    can_manage_workflow_secrets = serializers.BooleanField()
     created_at = serializers.DateTimeField()
 
 
@@ -71,12 +79,19 @@ def _validated(serializer: Confirmation) -> dict[str, Any]:
 
 def _result(identity: CIIdentity) -> dict[str, Any]:
     return {
-        "id": identity.pk, "name": identity.name, "project_id": identity.project_id,
-        "expires_at": identity.expires_at, "revoked_at": identity.revoked_at,
+        "id": identity.pk,
+        "name": identity.name,
+        "project_id": identity.project_id,
+        "expires_at": identity.expires_at,
+        "revoked_at": identity.revoked_at,
         "can_import_sbom": identity.can_import_sbom,
         "can_import_vex": identity.can_import_vex,
         "can_export_sbom": identity.can_export_sbom,
         "can_evaluate_policy": identity.can_evaluate_policy,
+        "can_execute_workflows": identity.can_execute_workflows,
+        "can_create_workflow_users": identity.can_create_workflow_users,
+        "can_manage_workflow_users": identity.can_manage_workflow_users,
+        "can_manage_workflow_secrets": identity.can_manage_workflow_secrets,
         "created_at": identity.created_at,
     }
 
@@ -93,13 +108,16 @@ class CIIdentitiesView(APIView):
     def get(self, request: Request) -> Response:
         page = _page(request)
         identities = CIIdentity.objects.all()
-        return Response({
-            "total": identities.count(), **page,
-            "items": [
-                _result(identity)
-                for identity in identities[page["offset"]:page["offset"] + page["limit"]]
-            ],
-        })
+        return Response(
+            {
+                "total": identities.count(),
+                **page,
+                "items": [
+                    _result(identity)
+                    for identity in identities[page["offset"] : page["offset"] + page["limit"]]
+                ],
+            }
+        )
 
     @extend_schema(request=CIIdentityInput, responses={201: CISecretResult})
     def post(self, request: Request) -> Response:

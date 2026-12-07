@@ -6,14 +6,26 @@ import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    model_validator,
+)
 
 Duration = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]*(s|m|h|d)$")]
 EnvironmentName = Annotated[str, StringConstraints(pattern=r"^[A-Z_][A-Z0-9_]*$")]
+VEXSpecVersion = Literal["1.4", "1.5", "1.6", "1.7"]
 _ENVIRONMENT_PATTERN = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+
+
+def _default_vex_spec_versions() -> list[VEXSpecVersion]:
+    return ["1.4", "1.5", "1.6", "1.7"]
 
 
 class ConfigurationError(ValueError):
@@ -152,14 +164,40 @@ class NotificationsConfig(StrictModel):
     channels: list[NotificationChannelConfig] = Field(default_factory=list)
 
 
+class WorkflowSecretsConfig(StrictModel):
+    providers: list[
+        Literal[
+            "hashicorp_vault",
+            "aws_secrets_manager",
+            "azure_key_vault",
+            "google_secret_manager",
+        ]
+    ] = Field(default_factory=list)
+    allowed_environment_names: list[EnvironmentName] = Field(default_factory=list)
+    encryption_key_env: EnvironmentName = "CICLOSEC_WORKFLOW_SECRETS_KEY"
+    vault_url_env: EnvironmentName = "CICLOSEC_VAULT_URL"
+    vault_token_env: EnvironmentName = "CICLOSEC_VAULT_TOKEN"
+    vault_mount: str = Field(default="secret", pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    aws_region_env: EnvironmentName = "AWS_REGION"
+    azure_vault_url_env: EnvironmentName = "CICLOSEC_AZURE_KEY_VAULT_URL"
+    google_project_env: EnvironmentName = "GOOGLE_CLOUD_PROJECT"
+
+    @model_validator(mode="after")
+    def validate_unique_values(self) -> Self:
+        if len(set(self.providers)) != len(self.providers):
+            raise ValueError("Secret providers must be unique.")
+        if len(set(self.allowed_environment_names)) != len(self.allowed_environment_names):
+            raise ValueError("Allowed secret environment variables must be unique.")
+        return self
+
+
 class AccessConfig(StrictModel):
     project_isolation_enabled: bool = False
 
 
 class VEXConfig(StrictModel):
-    allowed_spec_versions: list[Literal["1.4", "1.5", "1.6", "1.7"]] = Field(
-        default_factory=lambda: ["1.4", "1.5", "1.6", "1.7"],
-        min_length=1,
+    allowed_spec_versions: list[VEXSpecVersion] = Field(
+        default_factory=_default_vex_spec_versions, min_length=1
     )
     max_document_bytes: int = Field(default=5 * 1024 * 1024, gt=0, le=10 * 1024 * 1024)
     max_statements: int = Field(default=10_000, gt=0, le=100_000)
@@ -174,7 +212,10 @@ class McpConfig(StrictModel):
     allow_finding_decisions: bool = False
     allow_configuration: bool = False
     allow_account_management: bool = False
+    allow_secret_management: bool = False
     allow_portfolio_management: bool = False
+    allow_workflow_execution: bool = False
+    allow_policy_evaluation: bool = False
     allow_scan_cancellation: bool = False
     allow_asset_management: bool = False
     allow_target_authorization: bool = False
@@ -198,6 +239,7 @@ class CicloSecConfig(StrictModel):
     infrastructure: InfrastructureConfig = Field(default_factory=InfrastructureConfig)
     intelligence: IntelligenceConfig = Field(default_factory=IntelligenceConfig)
     notifications: NotificationsConfig = Field(default_factory=NotificationsConfig)
+    workflow_secrets: WorkflowSecretsConfig = Field(default_factory=WorkflowSecretsConfig)
     access: AccessConfig = Field(default_factory=AccessConfig)
     vex: VEXConfig = Field(default_factory=VEXConfig)
     mcp: McpConfig = Field(default_factory=McpConfig)

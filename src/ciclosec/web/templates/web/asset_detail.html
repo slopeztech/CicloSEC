@@ -82,10 +82,12 @@
       <p>Estado: {% if web_target.is_verified %}<strong>Verificado</strong> hasta {{ web_target.verified_until|date:"DATETIME_FORMAT" }}{% elif web_target.verified_until %}<strong>Caducado</strong>{% else %}<strong>No verificado</strong>{% endif %}.</p>
       <p class="field-help">La verificación dura 30 días y queda invalidada al cambiar el destino o el alcance. Solicitar un escaneo autoriza únicamente comprobaciones acotadas del origen registrado.</p>
       {% if user.is_staff or user.is_superuser %}
-        <form method="post" action="{% url 'web-target-verification' asset.pk 'challenge' %}">
+        <form class="inline-form" method="post" action="{% url 'web-target-verification' asset.pk 'challenge' %}">
           {% csrf_token %}
+          <div class="form-field">
           <label for="verification-method">Método</label>
           <select id="verification-method" name="method"><option value="dns">DNS TXT</option><option value="https">Archivo HTTPS</option></select>
+          </div>
           <input type="hidden" name="confirm" value="true">
           <button class="button button--secondary" type="submit">Crear desafío</button>
         </form>

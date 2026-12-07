@@ -2,8 +2,8 @@
 {% block title %}API y MCP · CicloSec{% endblock %}
 {% block content %}
   {% include "web/partials/page_heading.html" with eyebrow="Integraciones" title="API y MCP" description="Accede a los datos del sistema desde herramientas autorizadas." only %}
-  <div class="detail-grid">
-    <section class="panel">
+  <div class="content-tabs" data-tabs data-tab-key="integration-sections" data-tabs-label="Integraciones">
+    <section class="panel" data-tab-panel data-tab-title="API local" data-tab-icon="icon-code">
       <h2>API local</h2>
       <p class="detail-copy">La API requiere una cuenta activa mediante sesión o autenticación Basic. Las escrituras con sesión requieren CSRF; operaciones y permisos dependen del rol y la configuración.</p>
       <a class="endpoint-link" href="/api/assets/"><code>GET /api/assets/</code><span>↗</span></a>
@@ -18,7 +18,7 @@
       <a class="button button--secondary api-doc-link" href="/api/docs/">Documentación del contrato</a>
       <a class="button button--secondary api-doc-link" href="/api/openapi.json">OpenAPI JSON</a>
     </section>
-    <section class="panel">
+    <section class="panel" data-tab-panel data-tab-title="Servidor MCP" data-tab-icon="icon-flow">
       <h2>Servidor MCP</h2>
       <p class="detail-copy">Servidor local por stdio, de consulta por defecto y sin puerto de red. Los accesos opcionales requieren habilitación y credenciales de una cuenta staff activa; el servidor no ejecuta escáneres directamente.</p>
       <p class="status {% if mcp_enabled %}status--current{% else %}status--disabled{% endif %}">{% if mcp_enabled %}Habilitado en la configuración{% else %}Deshabilitado en la configuración{% endif %}</p>

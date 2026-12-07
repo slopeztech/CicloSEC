@@ -3,18 +3,13 @@
 {% block title %}Avisos privados · CicloSec{% endblock %}
 
 {% block content %}
-  <section class="page-header">
-    <div>
-      <p class="eyebrow">Inteligencia confidencial</p>
-      <h1>Avisos privados</h1>
-      <p class="field-help">Los avisos y sus revisiones solo son visibles dentro del proyecto autorizado.</p>
-    </div>
-  </section>
+  {% include "web/partials/page_heading.html" with eyebrow="Inteligencia confidencial" title="Avisos privados" description="Los avisos y sus revisiones solo son visibles dentro del proyecto autorizado." only %}
 
   <section class="panel">
     <h2>Proyecto</h2>
     {% if projects %}
-      <form method="get" action="{% url 'private-advisories' %}">
+      <form class="inline-form" method="get" action="{% url 'private-advisories' %}">
+        <div class="form-field">
         <label for="private-advisory-project">Proyecto autorizado</label>
         <select id="private-advisory-project" name="project_id">
           {% for project in projects %}
@@ -23,7 +18,8 @@
             </option>
           {% endfor %}
         </select>
-        <button type="submit">Abrir</button>
+        </div>
+        <button class="button button--primary" type="submit">Abrir</button>
       </form>
     {% else %}
       <p>No tienes proyectos con acceso a avisos privados.</p>
@@ -31,25 +27,26 @@
   </section>
 
   {% if selected_project %}
+    <div class="content-tabs" data-tabs data-tab-key="private-advisories" data-tabs-label="Gestión de avisos privados">
     {% if can_manage %}
-      <section class="panel">
+      <section class="panel" data-tab-panel data-tab-title="Crear aviso" data-tab-icon="icon-file" data-card-help="Registra un aviso privado para este proyecto. La confirmación es obligatoria y su contenido solo es visible dentro del ámbito autorizado.">
         <h2>Crear aviso en {{ selected_project.name }}</h2>
         <form method="post" action="{% url 'private-advisories' %}?project_id={{ selected_project.pk }}">
           {% csrf_token %}
           <input type="hidden" name="project_id" value="{{ selected_project.pk }}">
-          {{ create_form.as_p }}
-          <button type="submit">Crear aviso privado</button>
+          {% include "web/partials/form_fields.html" with form=create_form only %}
+          <button class="button button--primary" type="submit">Crear aviso privado</button>
         </form>
       </section>
     {% endif %}
 
-    <section class="panel">
+    <section class="panel" data-tab-panel data-tab-title="Avisos del proyecto" data-tab-icon="icon-lock" data-card-help="Consulta los avisos privados visibles del proyecto y sus revisiones. Los usuarios autorizados pueden crear nuevas revisiones.">
       <h2>Avisos del proyecto ({{ advisory_total }})</h2>
       {% if advisory_total > advisory_rows|length %}
         <p>Se muestran los primeros 50 avisos; usa la API paginada para consultar el resto.</p>
       {% endif %}
       {% for advisory in advisory_rows %}
-        <article class="card">
+        <article class="card" data-card-help="Consulta los datos y el historial de este aviso privado. Los usuarios autorizados pueden registrar una nueva revisión.">
           <h3>{{ advisory.advisory_id }} · {{ advisory.current_revision.title }}</h3>
           <p>
             <strong>{{ advisory.current_revision.severity|title }}</strong>
@@ -90,8 +87,8 @@
                 {% csrf_token %}
                 <input type="hidden" name="project_id" value="{{ selected_project.pk }}">
                 <input type="hidden" name="advisory_pk" value="{{ advisory.id }}">
-                {{ advisory.revision_form.as_p }}
-                <button type="submit">Guardar nueva revisión</button>
+                {% include "web/partials/form_fields.html" with form=advisory.revision_form only %}
+                <button class="button button--primary" type="submit">Guardar nueva revisión</button>
               </form>
             </details>
           {% endif %}
@@ -100,5 +97,6 @@
         <p>No hay avisos publicados para este proyecto.</p>
       {% endfor %}
     </section>
+    </div>
   {% endif %}
 {% endblock %}

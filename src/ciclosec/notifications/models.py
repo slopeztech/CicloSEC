@@ -42,7 +42,11 @@ class NotificationRoute(models.Model):
     channel = models.CharField(max_length=16, choices=Channel.choices)
     email_address = models.EmailField(blank=True)
     webhook_url_env = models.CharField(max_length=128, blank=True)
+    webhook_url_secret_provider = models.CharField(max_length=32, blank=True)
+    webhook_url_secret_name = models.CharField(max_length=256, blank=True)
     signing_secret_env = models.CharField(max_length=128, blank=True)
+    signing_secret_provider = models.CharField(max_length=32, blank=True)
+    signing_secret_name = models.CharField(max_length=256, blank=True)
     event_types = models.JSONField(default=list)
     minimum_severity = models.CharField(
         max_length=16,
@@ -88,13 +92,38 @@ class NotificationRoute(models.Model):
                         channel="email",
                         email_address__gt="",
                         webhook_url_env="",
+                        webhook_url_secret_provider="",
+                        webhook_url_secret_name="",
                         signing_secret_env="",
+                        signing_secret_provider="",
+                        signing_secret_name="",
                     )
-                    | Q(
-                        channel="webhook",
-                        email_address="",
-                        webhook_url_env__gt="",
-                        signing_secret_env__gt="",
+                    | (
+                        Q(channel="webhook", email_address="")
+                        & (
+                            Q(
+                                webhook_url_env__gt="",
+                                webhook_url_secret_provider="",
+                                webhook_url_secret_name="",
+                            )
+                            | Q(
+                                webhook_url_env="",
+                                webhook_url_secret_provider__gt="",
+                                webhook_url_secret_name__gt="",
+                            )
+                        )
+                        & (
+                            Q(
+                                signing_secret_env__gt="",
+                                signing_secret_provider="",
+                                signing_secret_name="",
+                            )
+                            | Q(
+                                signing_secret_env="",
+                                signing_secret_provider__gt="",
+                                signing_secret_name__gt="",
+                            )
+                        )
                     )
                 ),
                 name="notification_route_channel_destination",

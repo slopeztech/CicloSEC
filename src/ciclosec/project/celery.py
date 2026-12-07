@@ -19,6 +19,7 @@ app.conf.imports = (
     "ciclosec.intelligence.tasks",
     "ciclosec.inventory.tasks",
     "ciclosec.notifications.tasks",
+    "ciclosec.workflows.tasks",
 )
 
 schedule_entries: tuple[
@@ -72,6 +73,18 @@ def build_beat_schedule(config: CicloSecConfig) -> dict[str, dict[str, object]]:
         "monitor-operational-alerts": {
             "task": "ciclosec.notifications.tasks.monitor_operational_alerts_task",
             "schedule": timedelta(minutes=5),
+        },
+        "cleanup-workflow-reports": {
+            "task": "ciclosec.workflows.tasks.cleanup_workflow_reports_task",
+            "schedule": timedelta(minutes=1),
+        },
+        "process-running-workflows": {
+            "task": "ciclosec.workflows.tasks.process_running_workflows_task",
+            "schedule": timedelta(minutes=1),
+        },
+        "process-due-workflow-schedules": {
+            "task": "ciclosec.workflows.tasks.process_due_workflow_schedules_task",
+            "schedule": timedelta(minutes=1),
         },
     }
     for provider, default_interval, task_name in schedule_entries:

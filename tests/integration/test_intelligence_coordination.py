@@ -23,6 +23,7 @@ from ciclosec.intelligence.models import (
     Vulnerability,
 )
 from ciclosec.intelligence.providers import ProviderSyncError, SyncOutcome
+from ciclosec.web.views import _running_syncs
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -138,6 +139,37 @@ def test_other_providers_can_run_in_parallel():
         release.set()
         thread.join(10)
     assert not errors
+
+
+def test_running_coordinated_task_is_observable_before_commit():
+    entered, release = Event(), Event()
+    errors = []
+
+    @coordinated_provider("nvd")
+    def sync(task):
+        entered.set()
+        assert release.wait(10)
+        return {"status": "succeeded"}
+
+    def run():
+        try:
+            sync(_request(str(uuid4())))
+        except Exception as error:
+            errors.append(error)
+        finally:
+            connections.close_all()
+
+    thread = Thread(target=run)
+    thread.start()
+    try:
+        assert entered.wait(10)
+        assert [item["label"] for item in _running_syncs()] == ["NVD"]
+    finally:
+        release.set()
+        thread.join(15)
+    assert not errors
+    assert not thread.is_alive()
+    assert _running_syncs() == []
 
 
 def test_deadlocked_provider_retries_after_rollback_without_losing_manual_status():
@@ -422,6 +454,41 @@ def test_followup_pending_is_visible_until_publication(monkeypatch):
     callbacks[0]()
     assert len(sent) == 1
     assert ManualSyncRequest.objects.get(task_id=task_id).delivery_error == ""
+
+
+@pytest.mark.parametrize("failure_at", [None, 0, 1])
+def test_all_reevaluation_publications_remain_pending_until_confirmed(monkeypatch, failure_at):
+    task_id = str(uuid4())
+    ManualSyncRequest.objects.create(provider="nvd", task_id=task_id, status="queued")
+    callbacks = []
+    monkeypatch.setattr(coordination.transaction, "on_commit", callbacks.append)
+    monkeypatch.setattr(
+        tasks, "sync_nvd", lambda: SyncOutcome("nvd", "succeeded", 1, coverage_complete=True)
+    )
+    def publish(index):
+        if failure_at == index:
+            raise OperationalError("private broker details")
+
+    monkeypatch.setattr(tasks.reevaluate_findings_task, "delay", lambda: publish(0))
+    monkeypatch.setattr(tasks.reevaluate_security_policies_task, "delay", lambda: publish(1))
+    tasks.sync_nvd_task.push_request(id=task_id, retries=0)
+    try:
+        tasks.sync_nvd_task.run()
+    finally:
+        tasks.sync_nvd_task.pop_request()
+    assert len(callbacks) == 2
+    callbacks[0]()
+    reservation = ManualSyncRequest.objects.get(task_id=task_id)
+    assert reservation.pending_followup_publications == 1
+    assert reservation.delivery_error == (
+        "followup_delivery_uncertain" if failure_at == 0 else "followup_delivery_pending"
+    )
+    callbacks[1]()
+    reservation.refresh_from_db()
+    assert reservation.pending_followup_publications == 0
+    assert reservation.delivery_error == (
+        "followup_delivery_uncertain" if failure_at is not None else ""
+    )
 
 
 def test_retry_recovers_running_claim_after_lost_transaction(monkeypatch):

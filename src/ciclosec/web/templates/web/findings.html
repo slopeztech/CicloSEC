@@ -2,7 +2,7 @@
 {% block title %}Hallazgos · CicloSec{% endblock %}
 {% block content %}
   {% include "web/partials/page_heading.html" with eyebrow="Análisis" title="Hallazgos" description="Explora los resultados y su estado de afectación. Un hallazgo pendiente no es una vulnerabilidad confirmada." only %}
-  <section class="panel data-panel">
+  <section class="panel data-panel" data-card-title="Resultados" data-card-help="Filtra los hallazgos históricos y abre cada resultado para consultar su evidencia, afectación y riesgo.">
     <form class="filter-form" method="get">
       {% include "web/partials/form_fields.html" with form=form only %}
       <button class="button button--primary" type="submit">Filtrar</button>

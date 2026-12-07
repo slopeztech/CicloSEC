@@ -69,6 +69,7 @@ INSTALLED_APPS = [
     "ciclosec.intelligence.apps.IntelligenceConfig",
     "ciclosec.findings.apps.FindingsConfig",
     "ciclosec.notifications.apps.NotificationsConfig",
+    "ciclosec.workflows.apps.WorkflowsConfig",
     "ciclosec.web.apps.WebConfig",
 ]
 

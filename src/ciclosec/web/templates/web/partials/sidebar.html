@@ -1,77 +1,94 @@
-<aside class="sidebar" data-counts-url="{% url 'navigation-counts' %}">
+<aside class="sidebar" id="sidebar" data-counts-url="{% url 'navigation-counts' %}">
   <a class="brand" href="{% url 'dashboard' %}" aria-label="CicloSec, panel">
     <span class="brand-mark" aria-hidden="true">C</span>
     <span class="brand-name">CicloSec</span>
   </a>
+  <button class="sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Plegar menú" title="Plegar menú" hidden>
+    <svg class="icon" aria-hidden="true"><use href="#icon-sidebar"></use></svg><span class="nav-label">Plegar menú</span>
+  </button>
 
   <nav class="sidebar-nav" aria-label="Navegación principal">
     <a class="nav-link{% if active_nav == 'dashboard' %} nav-link--active{% endif %}" href="{% url 'dashboard' %}" {% if active_nav == 'dashboard' %}aria-current="page"{% endif %} aria-label="Panel">
       <svg class="icon" aria-hidden="true"><use href="#icon-dashboard"></use></svg>
       <span class="nav-label">Panel</span>
     </a>
-    <a class="nav-link{% if active_nav == 'trends' %} nav-link--active{% endif %}" href="{% url 'project-trends' %}" {% if active_nav == 'trends' %}aria-current="page"{% endif %} aria-label="Tendencias">
-      <svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>
-      <span class="nav-label">Tendencias</span>
-    </a>
-    <a class="nav-link{% if active_nav == 'assets' %} nav-link--active{% endif %}" href="{% url 'assets' %}" {% if active_nav == 'assets' %}aria-current="page"{% endif %} aria-label="Activos · {{ navigation_counts.assets }} activos registrados" data-count-name="Activos" data-count-description="activos registrados">
-      <svg class="icon" aria-hidden="true"><use href="#icon-box"></use></svg>
-      <span class="nav-label">Activos</span>
-      <span class="nav-badge nav-badge--neutral" data-navigation-count="assets" title="{{ navigation_counts.assets }} activos registrados" aria-hidden="true">{{ navigation_counts.assets }}</span>
-    </a>
-    <a class="nav-link{% if active_nav == 'findings' %} nav-link--active{% endif %}" href="{% url 'findings' %}" {% if active_nav == 'findings' %}aria-current="page"{% endif %} aria-label="Hallazgos · {{ navigation_counts.findings }} hallazgos históricos" data-count-name="Hallazgos" data-count-description="hallazgos históricos">
-      <svg class="icon" aria-hidden="true"><use href="#icon-alert"></use></svg>
-      <span class="nav-label">Hallazgos</span>
-      <span class="nav-badge" data-navigation-count="findings" title="{{ navigation_counts.findings }} hallazgos históricos" aria-hidden="true">{{ navigation_counts.findings }}</span>
-    </a>
-    <a class="nav-link{% if active_nav == 'policies' %} nav-link--active{% endif %}" href="{% url 'policy-reviews' %}" {% if active_nav == 'policies' %}aria-current="page"{% endif %} aria-label="Políticas">
-      <svg class="icon" aria-hidden="true"><use href="#icon-alert"></use></svg>
-      <span class="nav-label">Políticas</span>
-    </a>
-    <a class="nav-link{% if active_nav == 'sbom' %} nav-link--active{% endif %}" href="{% url 'sbom' %}" {% if active_nav == 'sbom' %}aria-current="page"{% endif %} aria-label="SBOM">
-      <svg class="icon" aria-hidden="true"><use href="#icon-layers"></use></svg>
-      <span class="nav-label">SBOM</span>
-    </a>
-    <a class="nav-link{% if active_nav == 'vex' %} nav-link--active{% endif %}" href="{% url 'vex' %}" {% if active_nav == 'vex' %}aria-current="page"{% endif %} aria-label="VEX/VDR">
-      <svg class="icon" aria-hidden="true"><use href="#icon-layers"></use></svg>
-      <span class="nav-label">VEX/VDR</span>
-    </a>
-    <a class="nav-link{% if active_nav == 'history' %} nav-link--active{% endif %}" href="{% url 'history' %}" {% if active_nav == 'history' %}aria-current="page"{% endif %} aria-label="Historial · {{ navigation_counts.running_scans }} escaneos en ejecución" data-count-name="Historial" data-count-description="escaneos en ejecución">
-      <svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>
-      <span class="nav-label">Historial</span>
-      <span class="nav-badge nav-badge--running" data-navigation-count="running_scans" title="{{ navigation_counts.running_scans }} escaneos en ejecución" aria-hidden="true"{% if not navigation_counts.running_scans %} hidden{% endif %}>{{ navigation_counts.running_scans }}</span>
-    </a>
-    <a class="nav-link{% if active_nav == 'reports' %} nav-link--active{% endif %}" href="{% url 'reports' %}" {% if active_nav == 'reports' %}aria-current="page"{% endif %} aria-label="Informes · {{ navigation_counts.reports }} informes visibles" data-count-name="Informes" data-count-description="informes visibles">
-      <svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>
-      <span class="nav-label">Informes</span>
-      <span class="nav-badge nav-badge--neutral" data-navigation-count="reports" title="{{ navigation_counts.reports }} informes visibles" aria-hidden="true">{{ navigation_counts.reports }}</span>
-    </a>
-    <a class="nav-link{% if active_nav == 'intelligence' %} nav-link--active{% endif %}" href="{% url 'intelligence' %}" {% if active_nav == 'intelligence' %}aria-current="page"{% endif %} aria-label="Inteligencia">
-      <svg class="icon" aria-hidden="true"><use href="#icon-intelligence"></use></svg>
-      <span class="nav-label">Inteligencia</span>
-    </a>
-    <a class="nav-link{% if active_nav == 'private-advisories' %} nav-link--active{% endif %}" href="{% url 'private-advisories' %}" {% if active_nav == 'private-advisories' %}aria-current="page"{% endif %} aria-label="Avisos privados">
-      <svg class="icon" aria-hidden="true"><use href="#icon-alert"></use></svg>
-      <span class="nav-label">Avisos privados</span>
-    </a>
-    <a class="nav-link{% if active_nav == 'integrations' %} nav-link--active{% endif %}" href="{% url 'integrations' %}" {% if active_nav == 'integrations' %}aria-current="page"{% endif %} aria-label="API y MCP">
-      <svg class="icon" aria-hidden="true"><use href="#icon-code"></use></svg>
-      <span class="nav-label">API y MCP</span>
-    </a>
-    {% if user.is_superuser %}
-      <a class="nav-link{% if active_nav == 'portfolio' %} nav-link--active{% endif %}" href="{% url 'portfolio' %}" {% if active_nav == 'portfolio' %}aria-current="page"{% endif %} aria-label="Portafolio">
-        <svg class="icon" aria-hidden="true"><use href="#icon-layers"></use></svg>
-        <span class="nav-label">Portafolio</span>
+    <div class="nav-group">
+      <p class="nav-group-label">Operación</p>
+      <a class="nav-link{% if active_nav == 'assets' %} nav-link--active{% endif %}" href="{% url 'assets' %}" {% if active_nav == 'assets' %}aria-current="page"{% endif %} aria-label="Activos · {{ navigation_counts.assets }} activos registrados" data-count-name="Activos" data-count-description="activos registrados">
+        <svg class="icon" aria-hidden="true"><use href="#icon-box"></use></svg>
+        <span class="nav-label">Activos</span>
+        <span class="nav-badge nav-badge--neutral" data-navigation-count="assets" title="{{ navigation_counts.assets }} activos registrados" aria-hidden="true">{{ navigation_counts.assets }}</span>
       </a>
-      <a class="nav-link{% if active_nav == 'settings' %} nav-link--active{% endif %}" href="{% url 'settings' %}" {% if active_nav == 'settings' %}aria-current="page"{% endif %} aria-label="Configuración">
+      <a class="nav-link{% if active_nav == 'findings' %} nav-link--active{% endif %}" href="{% url 'findings' %}" {% if active_nav == 'findings' %}aria-current="page"{% endif %} aria-label="Hallazgos · {{ navigation_counts.findings }} hallazgos históricos" data-count-name="Hallazgos" data-count-description="hallazgos históricos">
+        <svg class="icon" aria-hidden="true"><use href="#icon-alert"></use></svg>
+        <span class="nav-label">Hallazgos</span>
+        <span class="nav-badge" data-navigation-count="findings" title="{{ navigation_counts.findings }} hallazgos históricos" aria-hidden="true">{{ navigation_counts.findings }}</span>
+      </a>
+      <a class="nav-link{% if active_nav == 'history' %} nav-link--active{% endif %}" href="{% url 'history' %}" {% if active_nav == 'history' %}aria-current="page"{% endif %} aria-label="Historial · {{ navigation_counts.running_scans }} escaneos en ejecución" data-count-name="Historial" data-count-description="escaneos en ejecución">
+        <svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>
+        <span class="nav-label">Historial</span>
+        <span class="nav-badge nav-badge--running" data-navigation-count="running_scans" title="{{ navigation_counts.running_scans }} escaneos en ejecución" aria-hidden="true"{% if not navigation_counts.running_scans %} hidden{% endif %}>{{ navigation_counts.running_scans }}</span>
+      </a>
+    </div>
+    <div class="nav-group">
+      <p class="nav-group-label">Análisis</p>
+      <a class="nav-link{% if active_nav == 'intelligence' %} nav-link--active{% endif %}" href="{% url 'intelligence' %}" {% if active_nav == 'intelligence' %}aria-current="page"{% endif %} aria-label="Inteligencia">
+        <svg class="icon" aria-hidden="true"><use href="#icon-intelligence"></use></svg>
+        <span class="nav-label">Inteligencia</span>
+      </a>
+      <a class="nav-link{% if active_nav == 'sbom' %} nav-link--active{% endif %}" href="{% url 'sbom' %}" {% if active_nav == 'sbom' %}aria-current="page"{% endif %} aria-label="SBOM">
+        <svg class="icon" aria-hidden="true"><use href="#icon-package"></use></svg>
+        <span class="nav-label">SBOM</span>
+      </a>
+      <a class="nav-link{% if active_nav == 'vex' %} nav-link--active{% endif %}" href="{% url 'vex' %}" {% if active_nav == 'vex' %}aria-current="page"{% endif %} aria-label="VEX/VDR">
+        <svg class="icon" aria-hidden="true"><use href="#icon-verified"></use></svg>
+        <span class="nav-label">VEX/VDR</span>
+      </a>
+      <a class="nav-link{% if active_nav == 'policies' %} nav-link--active{% endif %}" href="{% url 'policy-reviews' %}" {% if active_nav == 'policies' %}aria-current="page"{% endif %} aria-label="Políticas">
+        <svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>
+        <span class="nav-label">Políticas</span>
+      </a>
+      <a class="nav-link{% if active_nav == 'trends' %} nav-link--active{% endif %}" href="{% url 'project-trends' %}" {% if active_nav == 'trends' %}aria-current="page"{% endif %} aria-label="Tendencias">
+        <svg class="icon" aria-hidden="true"><use href="#icon-chart"></use></svg>
+        <span class="nav-label">Tendencias</span>
+      </a>
+      <a class="nav-link{% if active_nav == 'reports' %} nav-link--active{% endif %}" href="{% url 'reports' %}" {% if active_nav == 'reports' %}aria-current="page"{% endif %} aria-label="Informes · {{ navigation_counts.reports }} informes visibles" data-count-name="Informes" data-count-description="informes visibles">
+        <svg class="icon" aria-hidden="true"><use href="#icon-file"></use></svg>
+        <span class="nav-label">Informes</span>
+        <span class="nav-badge nav-badge--neutral" data-navigation-count="reports" title="{{ navigation_counts.reports }} informes visibles" aria-hidden="true">{{ navigation_counts.reports }}</span>
+      </a>
+      <a class="nav-link{% if active_nav == 'private-advisories' %} nav-link--active{% endif %}" href="{% url 'private-advisories' %}" {% if active_nav == 'private-advisories' %}aria-current="page"{% endif %} aria-label="Avisos privados">
+        <svg class="icon" aria-hidden="true"><use href="#icon-lock"></use></svg>
+        <span class="nav-label">Avisos privados</span>
+      </a>
+    </div>
+    <div class="nav-group">
+      <p class="nav-group-label">Integraciones</p>
+      <a class="nav-link{% if active_nav == 'integrations' %} nav-link--active{% endif %}" href="{% url 'integrations' %}" {% if active_nav == 'integrations' %}aria-current="page"{% endif %} aria-label="API y MCP">
         <svg class="icon" aria-hidden="true"><use href="#icon-code"></use></svg>
-        <span class="nav-label">Configuración</span>
+        <span class="nav-label">API y MCP</span>
       </a>
+    </div>
+    {% if user.is_superuser %}
+      <div class="nav-group">
+        <p class="nav-group-label">Administración</p>
+        <a class="nav-link{% if active_nav == 'workflows' %} nav-link--active{% endif %}" href="{% url 'workflows' %}" {% if active_nav == 'workflows' %}aria-current="page"{% endif %} aria-label="Flujos">
+          <svg class="icon" aria-hidden="true"><use href="#icon-flow"></use></svg>
+          <span class="nav-label">Flujos</span>
+        </a>
+        <a class="nav-link{% if active_nav == 'portfolio' %} nav-link--active{% endif %}" href="{% url 'portfolio' %}" {% if active_nav == 'portfolio' %}aria-current="page"{% endif %} aria-label="Portafolio">
+          <svg class="icon" aria-hidden="true"><use href="#icon-briefcase"></use></svg>
+          <span class="nav-label">Portafolio</span>
+        </a>
+        <a class="nav-link{% if active_nav == 'settings' %} nav-link--active{% endif %}" href="{% url 'settings' %}" {% if active_nav == 'settings' %}aria-current="page"{% endif %} aria-label="Configuración">
+          <svg class="icon" aria-hidden="true"><use href="#icon-settings"></use></svg>
+          <span class="nav-label">Configuración</span>
+        </a>
+      </div>
     {% endif %}
   </nav>
 
   <div class="sidebar-bottom">
-    <p class="sidebar-counts-status" id="navigation-counts-status" role="status" hidden>Contadores sin actualizar; se reintentará.</p>
-    <p class="sidebar-note">Solo activos autorizados. Datos y escaneos locales.</p>
     <form method="post" action="{% url 'logout' %}">
       {% csrf_token %}
       <button class="nav-link logout-button" type="submit" aria-label="Cerrar sesión">

@@ -2,7 +2,8 @@
 {% block title %}Portafolio · CicloSec{% endblock %}
 {% block content %}
   {% include "web/partials/page_heading.html" with eyebrow="Administración" title="Portafolio" description="Organiza proyectos, versiones, etiquetas y permisos. Los cambios requieren confirmación y quedan auditados." only %}
-  <section class="panel">
+  <div class="content-tabs" data-tabs data-tab-key="portfolio-sections" data-tabs-label="Secciones del portafolio">
+  <section class="panel" data-tab-panel data-tab-title="Crear proyecto" data-tab-icon="icon-briefcase">
     <h2>Crear proyecto</h2>
     <form method="post" class="filter-form">
       {% csrf_token %}
@@ -11,11 +12,13 @@
       <button class="button button--primary" type="submit">Crear proyecto</button>
     </form>
   </section>
-  <section class="panel">
+  <section class="panel" data-tab-panel data-tab-title="Proyectos" data-tab-icon="icon-briefcase">
     <h2>Proyectos</h2>
     {% for row in project_rows %}
-      <article class="panel">
+      <article class="panel" data-card-help="Administra los datos, versiones, etiquetas y permisos de este proyecto. Los cambios requieren confirmación y quedan auditados.">
         <h3>{{ row.project.name }}{% if row.project.archived %} · Archivado{% endif %}</h3>
+        <div class="content-tabs content-tabs--project" data-tabs data-tab-key="portfolio-project-{{ row.project.pk }}" data-tabs-label="Gestión de {{ row.project.name }}">
+        <section class="project-tab" data-tab-panel data-tab-title="General" data-tab-icon="icon-settings">
         <form method="post" class="filter-form">
           {% csrf_token %}
           <input type="hidden" name="action" value="update_project">
@@ -23,7 +26,8 @@
           {% include "web/partials/form_fields.html" with form=row.edit_form only %}
           <button class="button button--secondary" type="submit">Guardar proyecto</button>
         </form>
-
+        </section>
+        <section class="project-tab" data-tab-panel data-tab-title="Versiones" data-tab-icon="icon-package">
         <h4>Versiones</h4>
         {% for version_row in row.version_rows %}
           <form method="post" class="filter-form">
@@ -42,7 +46,8 @@
           {% include "web/partials/form_fields.html" with form=row.version_form only %}
           <button class="button button--secondary" type="submit">Añadir versión</button>
         </form>
-
+        </section>
+        <section class="project-tab" data-tab-panel data-tab-title="Etiquetas" data-tab-icon="icon-file">
         <h4>Etiquetas</h4>
         <ul class="field-help">
           {% for tag in row.project.tags.all %}
@@ -71,7 +76,8 @@
           {% include "web/partials/form_fields.html" with form=row.tag_form only %}
           <button class="button button--secondary" type="submit">Asignar etiqueta</button>
         </form>
-
+        </section>
+        <section class="project-tab" data-tab-panel data-tab-title="Permisos" data-tab-icon="icon-lock">
         <h4>Permisos de grupo</h4>
         <ul class="field-help">
           {% for grant in row.grants %}
@@ -102,12 +108,14 @@
           {% include "web/partials/form_fields.html" with form=row.grant_form only %}
           <button class="button button--secondary" type="submit">Guardar permisos de grupo</button>
         </form>
+        </section>
+        </div>
       </article>
     {% empty %}
       <p class="empty-state">No hay proyectos creados.</p>
     {% endfor %}
   </section>
-  <section class="panel">
+  <section class="panel" data-tab-panel data-tab-title="Etiquetas globales" data-tab-icon="icon-file">
     <h2>Etiquetas globales</h2>
     {% for tag_row in tag_rows %}
       <form method="post" class="filter-form">
@@ -137,7 +145,7 @@
       <button class="button button--secondary" type="submit">Crear etiqueta</button>
     </form>
   </section>
-  <section class="panel">
+  <section class="panel" data-tab-panel data-tab-title="Asignar activos" data-tab-icon="icon-box">
     <h2>Asignar activos a proyectos</h2>
     <p class="field-help">Un activo con historial de escaneos no se puede mover de proyecto. Los activos sin proyecto solo son visibles para superadministradores cuando el aislamiento esté activo.</p>
     <form method="post" class="filter-form">
@@ -159,7 +167,7 @@
       </table>
     </div>
   </section>
-  <section class="panel">
+  <section class="panel" data-tab-panel data-tab-title="Clasificar escaneos" data-tab-icon="icon-chart">
     <h2>Clasificar escaneos históricos</h2>
     <p class="field-help">Solo se muestran los 50 escaneos recientes sin versión asignada cuyos activos tienen proyecto.</p>
     {% for row in scan_rows %}
@@ -174,4 +182,5 @@
       <p class="field-help">No hay escaneos recientes pendientes de clasificación.</p>
     {% endfor %}
   </section>
+  </div>
 {% endblock %}

@@ -4,7 +4,16 @@ from django.contrib.auth import views as auth_views
 from django.urls import path
 
 from ciclosec.scans.report_http import reports_delete, reports_page, reports_render
-from ciclosec.web import pages, policies, portfolio, private_advisories, sbom_imports, trends, vex
+from ciclosec.web import (
+    pages,
+    policies,
+    portfolio,
+    private_advisories,
+    sbom_imports,
+    trends,
+    vex,
+    workflows,
+)
 from ciclosec.web.api import DashboardSummaryView
 from ciclosec.web.live import live_events
 from ciclosec.web.navigation import navigation_counts
@@ -81,5 +90,25 @@ urlpatterns = [
     path("integrations/", pages.integrations, name="integrations"),
     path("settings/", pages.configuration, name="settings"),
     path("portfolio/", portfolio.portfolio, name="portfolio"),
+    path("workflows/", workflows.workflows_page, name="workflows"),
+    path("workflows/new/", workflows.workflow_edit, name="workflow-create"),
+    path("workflows/<int:pk>/edit/", workflows.workflow_edit, name="workflow-edit"),
+    path("workflows/<int:pk>/run/", workflows.workflow_run, name="workflow-run"),
+    path("workflows/<int:pk>/schedule/", workflows.workflow_schedule, name="workflow-schedule"),
+    path(
+        "workflows/<int:pk>/approve-ci/",
+        workflows.workflow_approve_ci,
+        name="workflow-approve-ci",
+    ),
+    path(
+        "workflows/runs/<int:run_id>/steps/<str:step_id>/uncertain/",
+        workflows.workflow_mark_uncertain,
+        name="workflow-mark-uncertain",
+    ),
+    path(
+        "workflows/runs/<int:run_id>/reports/<str:step_id>/",
+        workflows.workflow_report,
+        name="workflow-report",
+    ),
     path("trends/", trends.project_trends, name="project-trends"),
 ]

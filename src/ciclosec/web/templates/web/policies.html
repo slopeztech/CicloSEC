@@ -2,7 +2,8 @@
 {% block title %}Políticas · CicloSec{% endblock %}
 {% block content %}
   {% include "web/partials/page_heading.html" with eyebrow="Gobierno de dependencias" title="Políticas y gates CI" description="Revisa evaluaciones versionadas. Los datos desconocidos y escaneos parciales no se convierten en aprobaciones." only %}
-  <section class="panel">
+  <div class="content-tabs" data-tabs data-tab-key="policy-sections" data-tabs-label="Secciones de políticas">
+  <section class="panel" data-tab-panel data-tab-title="Evaluar escaneo" data-tab-icon="icon-shield">
     <h2>Evaluar un escaneo</h2>
     <p class="field-help">La evaluación es idempotente para la misma versión de política y evidencia. Los cambios de reglas crean una versión nueva.</p>
     <form method="post" class="filter-form">
@@ -25,7 +26,7 @@
       <p class="field-help"><a href="{% url 'admin:index' %}">Consultar políticas y resultados en el admin</a>; los cambios administrativos se realizan mediante la API.</p>
     {% endif %}
   </section>
-  <section class="panel data-panel">
+  <section class="panel data-panel" data-tab-panel data-tab-title="Violaciones y revisiones" data-tab-icon="icon-alert">
     <h2>Violaciones y revisiones</h2>
     <p class="field-help">La revisión humana queda asociada al resultado de regla y no altera el resultado técnico de la evaluación.</p>
     <div class="table-wrap">
@@ -80,7 +81,7 @@
       </table>
     </div>
   </section>
-  <section class="panel data-panel">
+  <section class="panel data-panel" data-tab-panel data-tab-title="Evaluaciones recientes" data-tab-icon="icon-history">
     <h2>Evaluaciones recientes</h2>
     <p class="field-help">`fail` y `warn` representan reglas activadas; `unknown` indica evidencia insuficiente. La columna de ejecución separa un escaneo parcial del resultado de cumplimiento.</p>
     <div class="table-wrap">
@@ -116,4 +117,5 @@
       </table>
     </div>
   </section>
+  </div>
 {% endblock %}

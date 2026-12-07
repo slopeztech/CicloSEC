@@ -57,7 +57,19 @@ class NotificationRouteInput(serializers.Serializer[dict[str, Any]]):
     channel = serializers.ChoiceField(choices=NotificationRoute.Channel.choices)
     email_address = serializers.CharField(max_length=254, required=False, allow_blank=True)
     webhook_url_env = serializers.CharField(max_length=128, required=False, allow_blank=True)
+    webhook_url_secret_provider = serializers.CharField(
+        max_length=32, required=False, allow_blank=True
+    )
+    webhook_url_secret_name = serializers.CharField(
+        max_length=256, required=False, allow_blank=True
+    )
     signing_secret_env = serializers.CharField(max_length=128, required=False, allow_blank=True)
+    signing_secret_provider = serializers.CharField(
+        max_length=32, required=False, allow_blank=True
+    )
+    signing_secret_name = serializers.CharField(
+        max_length=256, required=False, allow_blank=True
+    )
     event_types = serializers.ListField(
         child=serializers.ChoiceField(choices=NotificationRoute.EventType.choices),
         allow_empty=False,
@@ -88,7 +100,11 @@ def _route_json(route: NotificationRoute) -> dict[str, object]:
         "channel": route.channel,
         "email_address": route.email_address,
         "webhook_url_env": route.webhook_url_env,
+        "webhook_url_secret_provider": route.webhook_url_secret_provider,
+        "webhook_url_secret_name": route.webhook_url_secret_name,
         "signing_secret_env": route.signing_secret_env,
+        "signing_secret_provider": route.signing_secret_provider,
+        "signing_secret_name": route.signing_secret_name,
         "event_types": route.event_types,
         "minimum_severity": route.minimum_severity,
         "summary_interval": route.summary_interval,

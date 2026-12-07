@@ -13,7 +13,7 @@ from datetime import timedelta
 from urllib.parse import urlsplit
 
 from django.conf import settings
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.mail import EmailMessage
 from django.core.validators import validate_email
 from django.db import connection, transaction
@@ -81,7 +81,11 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
 
 def _webhook_target(route: NotificationRoute) -> tuple[str, str, str, bytes]:
     try:
-        raw_url = resolve_environment_value(route.webhook_url_env)
+        raw_url = _resolve_route_secret(
+            route.webhook_url_secret_provider,
+            route.webhook_url_secret_name,
+            route.webhook_url_env,
+        )
         parts = urlsplit(raw_url)
         hostname = parts.hostname
         if (
@@ -119,7 +123,11 @@ def _webhook_target(route: NotificationRoute) -> tuple[str, str, str, bytes]:
                 validated.append(validate_address(address))
             except ValueError:
                 raise NotificationDeliveryError("webhook_address_blocked") from None
-        secret = resolve_environment_value(route.signing_secret_env).encode("utf-8")
+        secret = _resolve_route_secret(
+            route.signing_secret_provider,
+            route.signing_secret_name,
+            route.signing_secret_env,
+        ).encode("utf-8")
         if len(secret) < 32:
             raise NotificationDeliveryError("webhook_signing_secret_invalid")
         path = parts.path or "/"
@@ -132,6 +140,20 @@ def _webhook_target(route: NotificationRoute) -> tuple[str, str, str, bytes]:
         raise NotificationDeliveryError("webhook_configuration_missing") from None
     except (UnicodeError, ValueError):
         raise NotificationDeliveryError("webhook_url_invalid") from None
+
+
+def _resolve_route_secret(provider: str, name: str, environment_name: str) -> str:
+    if provider:
+        try:
+            from ciclosec.workflows.secret_actions import (
+                WorkflowSecretError,
+                resolve_secret_value,
+            )
+
+            return resolve_secret_value(provider, name)
+        except (WorkflowSecretError, PermissionDenied, ValidationError, ConfigurationError):
+            raise NotificationDeliveryError("webhook_configuration_missing") from None
+    return resolve_environment_value(environment_name)
 
 
 def _payload(event: NotificationEvent) -> bytes:

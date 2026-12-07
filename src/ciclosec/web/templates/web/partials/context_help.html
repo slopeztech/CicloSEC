@@ -1,0 +1,48 @@
+<h2>Ayuda · {% if request.resolver_match.url_name == 'asset-create' or request.resolver_match.url_name == 'asset-edit' %}Editor de activos{% elif request.resolver_match.url_name == 'web-asset-detail' %}Detalle del activo{% elif request.resolver_match.url_name == 'web-finding-detail' %}Detalle del hallazgo{% elif request.resolver_match.url_name == 'web-scan-detail' %}Detalle del escaneo{% elif request.resolver_match.url_name == 'intelligence-provider' %}Proveedor de inteligencia{% elif request.resolver_match.url_name == 'sbom-imports' %}Importaciones SBOM{% elif request.resolver_match.url_name == 'workflow-create' or request.resolver_match.url_name == 'workflow-edit' %}Editor de flujos{% elif active_nav == 'dashboard' %}Panel{% elif active_nav == 'assets' %}Activos{% elif active_nav == 'findings' %}Hallazgos{% elif active_nav == 'history' %}Historial{% elif active_nav == 'intelligence' %}Inteligencia{% elif active_nav == 'sbom' %}SBOM{% elif active_nav == 'vex' %}VEX / VDR{% elif active_nav == 'policies' %}Políticas{% elif active_nav == 'trends' %}Tendencias{% elif active_nav == 'reports' %}Informes{% elif active_nav == 'private-advisories' %}Avisos privados{% elif active_nav == 'integrations' %}API y MCP{% elif active_nav == 'workflows' %}Flujos{% elif active_nav == 'portfolio' %}Portafolio{% elif active_nav == 'settings' %}Configuración{% else %}CicloSec{% endif %}</h2>
+{% if request.resolver_match.url_name == 'asset-create' or request.resolver_match.url_name == 'asset-edit' %}
+  <p>Configura el activo y su fuente autorizada. Guarda los cambios antes de ejecutar análisis; las opciones dependen del tipo de activo.</p>
+{% elif request.resolver_match.url_name == 'web-asset-detail' %}
+  <p>Consulta configuración, inventario y actividad. Según el tipo y tus permisos, edita el activo, verifica su propiedad, autoriza el alcance IP o programa escaneos.</p>
+{% elif request.resolver_match.url_name == 'web-finding-detail' %}
+  <p>Examina evidencia, afectación y riesgo. Si tienes permisos, registra una decisión humana y consulta su historial.</p>
+{% elif request.resolver_match.url_name == 'web-scan-detail' %}
+  <p>Revisa estado, cobertura y resultados del escaneo. Una ejecución parcial o fallida no representa cobertura completa.</p>
+{% elif request.resolver_match.url_name == 'intelligence-provider' %}
+  <p>Consulta la frescura, cobertura, avisos e historial de esta fuente. La cobertura parcial o sin verificar no implica un catálogo completo.</p>
+{% elif request.resolver_match.url_name == 'sbom-imports' %}
+  <p>Importa inventarios SBOM JSON y consulta su estado; puedes cancelar importaciones pendientes o descargar el original cuando esté disponible.</p>
+{% elif request.resolver_match.url_name == 'workflow-create' or request.resolver_match.url_name == 'workflow-edit' %}
+  <p>Añade acciones, dependencias y condiciones; revisa la vista previa y guarda el flujo. No escribas secretos en la definición.</p>
+{% elif active_nav == 'dashboard' %}
+  <p>Revisa cobertura, prioridades históricas, actividad y frescura de fuentes. Usa las pestañas de detalle para explorar activos, hallazgos, historial, CVE e integración. Los filtros de la URL solo afectan a los resultados indicados.</p>
+{% elif active_nav == 'assets' %}
+  <p>Consulta los activos autorizados y abre sus detalles. Los usuarios autorizados pueden registrar, editar y solicitar escaneos.</p>
+{% elif active_nav == 'findings' %}
+  <p>Filtra los resultados por activo, severidad y afectación. Abre un hallazgo para revisar su evidencia y las decisiones aplicables.</p>
+{% elif active_nav == 'history' %}
+  <p>Consulta los escaneos y su estado; abre una ejecución para ver cobertura y resultados. Las tareas pendientes pueden cancelarse si tienes permiso.</p>
+{% elif active_nav == 'intelligence' %}
+  <p>Revisa el estado, la cobertura y las sincronizaciones de cada proveedor. Si tienes permiso, selecciona fuentes y confirma una actualización; solicitarla no significa que haya terminado.</p>
+{% elif active_nav == 'sbom' %}
+  <p>Selecciona un activo o escaneo para explorar componentes, servicios y licencias. Accede a importaciones para añadir un SBOM JSON.</p>
+{% elif active_nav == 'vex' %}
+  <p>Importa evidencia firmada, gestiona emisores confiables, revisa afirmaciones y exporta las selecciones aprobadas según tus permisos.</p>
+{% elif active_nav == 'policies' %}
+  <p>Evalúa escaneos, consulta violaciones y revisiones y examina evaluaciones recientes. Los datos desconocidos o parciales no equivalen a una aprobación.</p>
+{% elif active_nav == 'trends' %}
+  <p>Elige proyecto y versión para consultar instantáneas y su gráfica. Si tienes permiso, captura métricas; selecciona dos instantáneas para comparar su evolución.</p>
+{% elif active_nav == 'reports' %}
+  <p>Genera informes de un escaneo o de un activo y período. Consulta el historial para abrir o eliminar informes disponibles según tus permisos.</p>
+{% elif active_nav == 'private-advisories' %}
+  <p>Selecciona un proyecto para consultar sus avisos privados. Los usuarios autorizados pueden crear y gestionar avisos y sus revisiones.</p>
+{% elif active_nav == 'integrations' %}
+  <p>Consulta los puntos de acceso API y las herramientas MCP. Las operaciones disponibles dependen de la configuración y las autorizaciones.</p>
+{% elif active_nav == 'workflows' %}
+  <p>Crea o edita flujos, ejecuta acciones y consulta sus pasos y resultados. Gestiona programación y autorizaciones CI cuando corresponda.</p>
+{% elif active_nav == 'portfolio' %}
+  <p>Organiza proyectos, versiones, etiquetas y permisos; asigna activos y clasifica escaneos históricos. Los cambios requieren confirmación y quedan auditados.</p>
+{% elif active_nav == 'settings' %}
+  <p>Revisa el estado operativo y configura opciones, programación de inteligencia e integraciones disponibles. Solo los superadministradores pueden acceder.</p>
+{% else %}
+  <p>Usa el menú para navegar por los activos, resultados y opciones disponibles según tus permisos.</p>
+{% endif %}

@@ -85,6 +85,32 @@ def test_navigation_counts_require_active_authentication(client: Client) -> None
     assert client.get("/api/navigation-counts/").status_code in {302, 403}
 
 
+def test_status_bar_keeps_flash_messages_outside_live_replacement(client: Client) -> None:
+    user = get_user_model().objects.create_user(username="status-operator", is_staff=True)
+    client.force_login(user)
+
+    response = client.post("/intelligence/update/", follow=True)
+    html = response.content.decode()
+
+    assert response.status_code == 200
+    assert html.index("</main>") < html.index("Confirma que deseas consultar las fuentes externas.")
+    assert 'class="status-bar"' in html
+    assert html.count('id="page-live-status"') == 1
+    assert html.count('id="navigation-counts-status"') == 1
+
+
+def test_dashboard_live_status_is_in_status_bar(client: Client) -> None:
+    user = get_user_model().objects.create_user(username="status-reader")
+    client.force_login(user)
+
+    response = client.get("/")
+    html = response.content.decode()
+
+    assert response.status_code == 200
+    assert html.index("</main>") < html.index('id="dashboard-live-sync"')
+    assert html.count('id="dashboard-live-feedback"') == 1
+
+
 def test_dashboard_redirects_anonymous_users_to_login(client: Client) -> None:
     response = client.get("/")
 
@@ -265,6 +291,35 @@ def test_intelligence_dashboard_exposes_uncertain_followup(client: Client) -> No
     assert "envío posterior sin confirmar" in response.content.decode()
 
 
+def test_intelligence_providers_are_displayed_in_tables(client: Client) -> None:
+    client.force_login(get_user_model().objects.create_user(username="table-admin", is_staff=True))
+    ManualSyncRequest.objects.create(
+        provider="nvd", task_id=uuid4(), status=ManualSyncRequest.Status.RUNNING
+    )
+    response = client.get("/intelligence/")
+    html = response.content.decode()
+    assert html.count('class="data-table provider-table"') == 2
+    assert 'status-pill status--running' in html
+    assert 'data-tab-key="intelligence-providers"' not in html
+    assert 'data-tab-key="intelligence-manual"' not in html
+
+
+@pytest.mark.parametrize(
+    ("path", "heading"),
+    [("/", "Ayuda · Panel"), ("/intelligence/", "Ayuda · Inteligencia"),
+     ("/trends/", "Ayuda · Tendencias")],
+)
+def test_page_help_is_specific_and_sidebar_can_be_toggled(
+    client: Client, path: str, heading: str
+) -> None:
+    client.force_login(get_user_model().objects.create_user(username="help-reader"))
+    html = client.get(path).content.decode()
+    assert heading in html
+    assert 'class="context-help-panel"' in html
+    assert 'class="sidebar-toggle"' in html
+    assert "Solo activos autorizados. Datos y escaneos locales." not in html
+
+
 def test_intelligence_dashboard_does_not_hide_unexpected_errors(
     client: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -356,6 +411,38 @@ def test_dashboard_severity_chart_uses_filtered_vulnerability_counts(client: Cli
         "unknown": 0,
     }
     assert response.context["coverage_percent"] == 100
+    assert response.context["severity_total"] == 5
+    slices = {row["key"]: row for row in response.context["severity_rows"]}
+    assert slices["critical"]["share"] == "20.0000"
+    assert slices["high"]["share"] == "40.0000"
+    assert slices["medium"]["offset"] == "60.0000"
+
+
+def test_dashboard_metrics_identify_filtered_findings_and_empty_coverage(client: Client) -> None:
+    user = get_user_model().objects.create_user(username="metrics-user")
+    client.force_login(user)
+    empty = client.get("/").content.decode()
+    coverage = empty.split('class="home-coverage"', 1)[1].split("</article>", 1)[0]
+    assert "<span>—</span>" in coverage
+    assert ">0<span> / 0</span>" in coverage
+    assert "No hay activos habilitados para calcular la cobertura" in empty
+
+    asset = Asset.objects.create(name="metrics-asset", kind=Asset.Kind.REPOSITORY)
+    other = Asset.objects.create(name="other-asset", kind=Asset.Kind.REPOSITORY)
+    for index, owner in enumerate((asset, other)):
+        scan = ScanRun.objects.create(asset=owner, scanner_name="test")
+        Finding.objects.create(
+            scan_run=scan, asset=owner, source=Finding.Source.OSV_SCANNER,
+            kind=Finding.Kind.VULNERABILITY, fingerprint=f"{index:064x}",
+        )
+    response = client.get("/", {"asset_id": asset.pk}, HTTP_X_CICLOSEC_LIVE="dashboard")
+    html = response.content.decode()
+    assets = html.split("<h2>Activos visibles</h2>", 1)[1].split("</article>", 1)[0]
+    findings = html.split("<h2>Hallazgos históricos</h2>", 1)[1].split("</article>", 1)[0]
+    assert '>2</strong>' in assets
+    assert '>1</strong>' in findings
+    assert "no necesariamente vigentes" in findings
+    assert 'data-tab-key="dashboard-details"' in html
 
 
 def test_dashboard_and_api_show_unverified_and_changed_sources(client: Client) -> None:
@@ -623,6 +710,7 @@ def test_dashboard_live_refresh_returns_only_the_server_rendered_panels(
     assert response.status_code == 200
     assert b'id="dashboard-live-content"' in response.content
     assert b'id="running-title"' in response.content
+    assert b"web/dashboard-home.css?v=20261207-3" in response.content
     assert b"<html" not in response.content
 
 
@@ -641,6 +729,17 @@ def test_running_panel_excludes_queued_and_finished_work(client: Client) -> None
     assert f"/history/{running.pk}/".encode() in response.content
     assert b"running-scanner" in response.content
     assert b"queued-scanner" not in response.content
+
+
+def test_running_panel_includes_manual_reservations_without_double_counting(client: Client) -> None:
+    client.force_login(get_user_model().objects.create_user(username="manual-running-user"))
+    SyncRun.objects.create(provider="nvd", mode="incremental", status="running")
+    ManualSyncRequest.objects.create(provider="nvd", task_id=uuid4(), status="running")
+    ManualSyncRequest.objects.create(provider="epss", task_id=uuid4(), status="running")
+    ManualSyncRequest.objects.create(provider="osv", task_id=uuid4(), status="queued")
+    response = client.get("/", HTTP_X_CICLOSEC_LIVE="dashboard")
+    assert response.context["active_sync_count"] == 2
+    assert {item["label"] for item in response.context["active_syncs"]} == {"NVD", "FIRST EPSS"}
 
 
 def test_dashboard_shows_actionable_historical_risks_and_recent_local_cves(client: Client) -> None:

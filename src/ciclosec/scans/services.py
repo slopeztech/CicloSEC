@@ -38,11 +38,13 @@ SCAN_AUDIT_MESSAGES = {
         "API": "Requested scan via API",
         "dashboard": "Requested scan via dashboard",
         "MCP": "Requested scan via MCP",
+        "workflow": "Requested scan via workflow",
     },
     CHANGE: {
         "API": "Cancelled queued scan via API",
         "dashboard": "Cancelled queued scan via dashboard",
         "MCP": "Cancelled queued scan via MCP",
+        "workflow": "Cancelled queued scan via workflow",
     },
 }
 SCHEDULE_AUDIT_MESSAGES = {
@@ -84,7 +86,7 @@ def record_scan_action(
     scan: ScanRun,
     actor_id: int | None,
     operation: Literal["request", "cancel", "cancel_ip", "cancel_web"],
-    channel: Literal["API", "dashboard", "MCP"],
+    channel: Literal["API", "dashboard", "MCP", "workflow"],
 ) -> None:
     """Record a scan action in the caller's transaction without scan details."""
     action = _SCAN_AUDIT_ACTIONS[operation]
@@ -307,19 +309,22 @@ def lock_scan_capacity_gate() -> None:
     ScanConcurrencyGate.objects.select_for_update().get(pk=1)
 
 
-def validate_scan_asset(asset: Asset) -> Asset:
+def validate_scan_asset(
+    asset: Asset, *, repository_credential_override: bool = False
+) -> Asset:
     """Validate the registered source used by manual scan requests."""
     if not asset.enabled:
         raise ScanAssetInvalid("Only enabled assets can be scanned.")
     if asset.kind == Asset.Kind.REPOSITORY:
         if not hasattr(asset, "repository"):
             raise ScanAssetInvalid("Repository source configuration is required before scanning.")
-        try:
-            settings.CICLOSEC_CONFIG.github.credential_name(asset.repository.credential_env)
-        except GitHubCredentialNotAuthorized:
-            raise ScanAssetInvalid(
-                "The repository credential variable is not authorized by local configuration."
-            ) from None
+        if not repository_credential_override:
+            try:
+                settings.CICLOSEC_CONFIG.github.credential_name(asset.repository.credential_env)
+            except GitHubCredentialNotAuthorized:
+                raise ScanAssetInvalid(
+                    "The repository credential variable is not authorized by local configuration."
+                ) from None
         return asset
     if asset.kind == Asset.Kind.CONTAINER_IMAGE:
         try:
@@ -421,10 +426,14 @@ def create_scan_for_locked_asset(asset: Asset) -> ScanRun:
 
 
 def reserve_manual_scan_for_locked_asset(
-    asset: Asset, *, actor_id: int | None, channel: Literal["API", "dashboard", "MCP"]
+    asset: Asset,
+    *,
+    actor_id: int | None,
+    channel: Literal["API", "dashboard", "MCP", "workflow"],
+    repository_credential_override: bool = False,
 ) -> ScanRun:
     """Validate, admit and audit a manual scan in the caller's transaction."""
-    validate_scan_asset(asset)
+    validate_scan_asset(asset, repository_credential_override=repository_credential_override)
     scan = create_scan_for_locked_asset(asset)
     record_scan_action(scan=scan, actor_id=actor_id, operation="request", channel=channel)
     return scan

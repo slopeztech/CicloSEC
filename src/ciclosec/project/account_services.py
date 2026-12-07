@@ -26,7 +26,7 @@ from ciclosec.project.admin import (
 )
 from ciclosec.scans.models import ReportAuditEntry
 
-Channel = Literal["API", "MCP"]
+Channel = Literal["API", "MCP", "WORKFLOW"]
 
 
 def _lock_admin(actor_id: int, channel: Channel) -> None:

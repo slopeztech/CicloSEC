@@ -10,6 +10,7 @@ from functools import partial
 from pathlib import Path
 
 from django.conf import settings
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
 
@@ -265,6 +266,9 @@ def _record_failure(scan_run: ScanRun, message: str, code: ScanRun.Diagnostic) -
 
 def _start_scan(scan_run_id: int, *, kind: str | tuple[str, ...], scanner_name: str) -> ScanRun:
     with transaction.atomic():
+        from ciclosec.workflows.scan_actions import authorize_scan_start
+
+        authorized, workflow_project_id = authorize_scan_start(scan_run_id)
         scan_run = ScanRun.objects.select_for_update().get(pk=scan_run_id)
         if scan_run.status != ScanRun.Status.QUEUED:
             if scan_run.status in ScanRun.Status.values:
@@ -272,7 +276,14 @@ def _start_scan(scan_run_id: int, *, kind: str | tuple[str, ...], scanner_name: 
             raise ScannerExecutionError("Only queued scans can be started")
         asset = Asset.objects.select_for_update().get(pk=scan_run.asset_id)
         scan_run.asset = asset
-        if not asset.enabled:
+        if not authorized or (
+            workflow_project_id is not None and asset.project_id != workflow_project_id
+        ):
+            scan_run.status = ScanRun.Status.CANCELLED
+            scan_run.finished_at = timezone.now()
+            scan_run.error_summary = "Workflow scan authorization is no longer valid."
+            scan_run.save(update_fields=["status", "finished_at", "error_summary"])
+        elif not asset.enabled:
             _record_failure(
                 scan_run,
                 "Asset is disabled; scan was not started",
@@ -307,6 +318,33 @@ def _record_repository_source(scan_run: ScanRun, repository: Repository) -> None
         },
     }
     scan_run.save(update_fields=["metadata"])
+
+
+def _workflow_repository_token(scan_run_id: int) -> str | None:
+    from ciclosec.workflows.definitions import ScanStep, WorkflowDefinition
+    from ciclosec.workflows.models import WorkflowScanAttempt
+    from ciclosec.workflows.secret_actions import (
+        WorkflowSecretError,
+        resolve_secret_value,
+    )
+
+    attempt = (
+        WorkflowScanAttempt.objects.select_related("step__run__version")
+        .filter(scan_id=scan_run_id)
+        .first()
+    )
+    if attempt is None:
+        return None
+    definition = WorkflowDefinition.model_validate(attempt.step.run.version.definition)
+    step = next(step for step in definition.steps if step.id == attempt.step.step_id)
+    if not isinstance(step, ScanStep) or step.credential_secret_provider is None:
+        return None
+    try:
+        return resolve_secret_value(
+            step.credential_secret_provider, step.credential_secret_name or ""
+        )
+    except (WorkflowSecretError, PermissionDenied, ValidationError, ConfigurationError):
+        raise ScannerExecutionError("Workflow repository credential is unavailable") from None
 
 
 def _create_scan_directory(scan_run: ScanRun, *, kind: str) -> Path | None:
@@ -378,11 +416,14 @@ def scan_repository_checkout(scan_run: ScanRun, root: Path) -> ScanRun:
 
 
 def _scan_repository_checkout(
-    scan_run: ScanRun, root: Path, repository: Repository | None
+    scan_run: ScanRun,
+    root: Path,
+    repository: Repository | None,
+    credential_token: str | None = None,
 ) -> ScanRun:
     if not _repository_scanners_authorized(scan_run):
         return scan_run
-    if repository is not None:
+    if repository is not None and credential_token is None:
         try:
             settings.CICLOSEC_CONFIG.github.credential_name(repository.credential_env)
         except GitHubCredentialNotAuthorized:
@@ -609,10 +650,13 @@ def _scan_repository_checkout(
         if not _repository_scanners_authorized(scan_run):
             return scan_run
         try:
-            credential_name = settings.CICLOSEC_CONFIG.github.credential_name(
-                repository.credential_env
-            )
-            token = resolve_environment_value(credential_name)
+            if credential_token is None:
+                credential_name = settings.CICLOSEC_CONFIG.github.credential_name(
+                    repository.credential_env
+                )
+                token = resolve_environment_value(credential_name)
+            else:
+                token = credential_token
             if not _repository_scanners_authorized(scan_run):
                 return scan_run
             alerts = list_dependabot_alerts(
@@ -802,8 +846,12 @@ def scan_registered_repository(scan_run_id: int) -> ScanRun:
     if not _repository_scanners_authorized(scan_run):
         return scan_run
     try:
-        credential_name = settings.CICLOSEC_CONFIG.github.credential_name(repository.credential_env)
-        token = resolve_environment_value(credential_name)
+        token = _workflow_repository_token(scan_run_id)
+        if token is None:
+            credential_name = settings.CICLOSEC_CONFIG.github.credential_name(
+                repository.credential_env
+            )
+            token = resolve_environment_value(credential_name)
     except GitHubCredentialNotAuthorized:
         _record_failure(
             scan_run,
@@ -815,6 +863,13 @@ def scan_registered_repository(scan_run_id: int) -> ScanRun:
         _record_failure(
             scan_run,
             "Repository credential is unavailable in the worker environment.",
+            ScanRun.Diagnostic.CREDENTIAL_MISSING,
+        )
+        return scan_run
+    except ScannerExecutionError:
+        _record_failure(
+            scan_run,
+            "Workflow repository credential is unavailable.",
             ScanRun.Diagnostic.CREDENTIAL_MISSING,
         )
         return scan_run
@@ -845,7 +900,9 @@ def scan_registered_repository(scan_run_id: int) -> ScanRun:
         "repository_resolved_commit": checkout.resolved_commit,
     }
     scan_run.save(update_fields=["metadata"])
-    return _scan_repository_checkout(scan_run, checkout.root, repository)
+    return _scan_repository_checkout(
+        scan_run, checkout.root, repository, credential_token=token
+    )
 
 
 def scan_registered_container_image(scan_run_id: int) -> ScanRun:

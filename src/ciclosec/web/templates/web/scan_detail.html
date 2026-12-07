@@ -3,7 +3,7 @@
 {% block content %}
   <a class="back-link" href="{% url 'history' %}">← Historial de escaneos</a>
   {% include "web/partials/page_heading.html" with eyebrow="Detalle del escaneo" title=scan.asset.name description="Estado y cobertura de esta ejecución." only %}
-  <section class="panel">
+  <section class="panel" data-card-help="Revisa el estado, la cobertura y las fuentes de resultados de esta ejecución. Un resultado parcial no equivale a cobertura completa.">
     <h2>Escaneo #{{ scan.pk }}</h2>
     <dl class="detail-list">
       <div><dt>Activo</dt><dd><a href="{% url 'web-asset-detail' scan.asset_id %}">{{ scan.asset.name }}</a></dd></div>

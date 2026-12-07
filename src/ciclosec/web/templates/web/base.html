@@ -6,7 +6,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
     <title>{% block title %}CicloSec{% endblock %}</title>
-    <link rel="stylesheet" href="{% static 'web/dashboard.css' %}">
+    <link rel="stylesheet" href="{% static 'web/dashboard.css' %}?v=20261207-5">
+    {% block extra_styles %}{% endblock %}
   </head>
   <body>
     <a class="skip-link" href="#main-content">Saltar al contenido principal</a>
@@ -26,20 +27,43 @@
           </div>
         </header>
         <main class="page-content" id="main-content" tabindex="-1">
-          {% if active_nav != "dashboard" %}
-            <p id="page-live-status" class="field-help" role="status">Conectando actualización en directo…</p>
-          {% endif %}
-          <div id="page-live-content">
-          {% for message in messages %}
-            <div class="notice notice--{{ message.tags }}" role="status">{{ message }}</div>
-          {% endfor %}
+          <div id="{% block live_content_id %}page-live-content{% endblock %}">
           {% block content %}{% endblock %}
           </div>
           <footer class="page-footer">CicloSec · Análisis local de activos autorizados</footer>
         </main>
       </div>
     </div>
-    <script src="{% static 'web/live-updates.js' %}" defer></script>
+    <aside class="status-bar" aria-label="Estado y notificaciones">
+      <div class="status-bar__connection">
+        <span class="status-bar__dot" aria-hidden="true"></span>
+        {% if active_nav == "dashboard" and summary %}
+          <span id="dashboard-live-sync" aria-live="off">Conectando actualización en directo…</span>
+        {% else %}
+          <span id="page-live-status" role="status">Conectando actualización en directo…</span>
+        {% endif %}
+      </div>
+      <div class="status-bar__messages">
+        <span id="navigation-counts-status" class="status-bar__message status-bar__message--warning" role="status" hidden>Contadores sin actualizar; se reintentará.</span>
+        {% if active_nav == "dashboard" and summary %}
+          <span id="dashboard-live-feedback" class="notice notice--info" role="status" aria-live="polite" hidden></span>
+        {% endif %}
+        {% for message in messages %}
+          <div class="status-bar__message status-bar__message--{{ message.tags }}" role="{% if message.tags == 'error' %}alert{% else %}status{% endif %}">
+            <span>{{ message }}</span>
+            <button type="button" class="status-bar__dismiss" data-dismiss-notice aria-label="Cerrar notificación" hidden>×</button>
+          </div>
+        {% endfor %}
+      </div>
+      <details class="context-help-panel">
+        <summary class="context-help-panel__toggle"><svg class="icon" aria-hidden="true"><use href="#icon-help"></use></svg> Ayuda</summary>
+        <div class="context-help-panel__content" aria-label="Ayuda de esta página">
+          {% include "web/partials/context_help.html" %}
+        </div>
+      </details>
+    </aside>
+    <script src="{% static 'web/dashboard-ui.js' %}?v=20261207-6" defer></script>
+    {% block live_updates %}<script src="{% static 'web/live-updates.js' %}?v=20261207-3" defer></script>{% endblock %}
     {% block scripts %}{% endblock %}
   </body>
 </html>

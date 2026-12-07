@@ -2,7 +2,8 @@
 {% block title %}Informes · CicloSec{% endblock %}
 {% block content %}
   {% include "web/partials/page_heading.html" with eyebrow="Resultados" title="Informes" description="Genera un informe para un escaneo o para un activo y período." only %}
-  <section class="panel">
+  <div class="content-tabs" data-tabs data-tab-key="report-sections" data-tabs-label="Secciones de informes">
+  <section class="panel" data-tab-panel data-tab-title="Generar informe" data-tab-icon="icon-file">
     <h2>Generar informe</h2>
     <p>Selecciona un escaneo o un activo, no ambos. Las fechas solo se aplican a informes de activo; el límite final es exclusivo.</p>
     <p class="field-help">Las fechas sin zona se interpretan en la zona configurada del servidor: {{ report_timezone }}. Las horas ambiguas o inexistentes por cambios de horario se rechazan.</p>
@@ -12,7 +13,7 @@
       <button class="button button--primary" type="submit">Generar informe</button>
     </form>
   </section>
-  <section class="panel" aria-labelledby="report-history-title">
+  <section class="panel" aria-labelledby="report-history-title" data-tab-panel data-tab-title="Historial" data-tab-icon="icon-history">
     <div class="section-heading">
       <div>
         <p class="eyebrow">Actividad de informes</p>
@@ -57,4 +58,5 @@
       </nav>
     {% endif %}
   </section>
+  </div>
 {% endblock %}

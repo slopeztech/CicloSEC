@@ -1,17 +1,13 @@
 {% extends "web/base.html" %}
 {% block title %}Tendencias · CicloSec{% endblock %}
 {% block content %}
-  <section class="page-header">
-    <div>
-      <p class="eyebrow">Métricas históricas</p>
-      <h1>Tendencias por proyecto</h1>
-      <p class="field-help">Solo se guardan observaciones capturadas; no se reconstruye historia anterior.</p>
-    </div>
-  </section>
+  {% include "web/partials/page_heading.html" with eyebrow="Métricas históricas" title="Tendencias por proyecto" description="Solo se guardan observaciones capturadas; no se reconstruye historia anterior." only %}
 
-  <section class="panel">
+  <section class="panel" data-card-help="Elige un proyecto autorizado y, opcionalmente, una versión para consultar su historial de métricas.">
     <h2>Proyecto y versión</h2>
-    <form method="get" action="{% url 'project-trends' %}">
+    {% if projects %}
+    <form class="inline-form" method="get" action="{% url 'project-trends' %}">
+      <div class="form-field">
       <label for="trend-project">Proyecto autorizado</label>
       <select id="trend-project" name="project_id">
         {% for project in projects %}
@@ -20,11 +16,16 @@
           </option>
         {% endfor %}
       </select>
-      <button type="submit">Abrir proyecto</button>
+      </div>
+      <button class="button button--primary" type="submit">Abrir proyecto</button>
     </form>
+    {% else %}
+      <p class="empty-state">No hay proyectos disponibles. Necesitas acceso a un proyecto para consultar sus tendencias.</p>
+    {% endif %}
     {% if selected_project %}
-      <form method="get" action="{% url 'project-trends' %}">
+      <form class="inline-form" method="get" action="{% url 'project-trends' %}">
         <input type="hidden" name="project_id" value="{{ selected_project.pk }}">
+        <div class="form-field">
         <label for="trend-version">Versión de proyecto</label>
         <select id="trend-version" name="project_version_id">
           <option value="">Todas las versiones</option>
@@ -34,32 +35,33 @@
             </option>
           {% endfor %}
         </select>
-        <button type="submit">Filtrar historial</button>
+        </div>
+        <button class="button button--quiet" type="submit">Filtrar historial</button>
       </form>
     {% endif %}
   </section>
 
   {% if selected_project %}
     {% if can_capture %}
-      <section class="panel">
+      <section class="panel" data-card-help="Captura métricas a partir del último escaneo observado por activo en el proyecto y versión seleccionados.">
         <h2>Capturar instantánea</h2>
         <p>Se calculará con el último escaneo observado por activo dentro del alcance seleccionado.</p>
-        <form method="post" action="{% url 'project-trends' %}?project_id={{ selected_project.pk }}{% if selected_version_id %}&amp;project_version_id={{ selected_version_id }}{% endif %}">
+        <form class="inline-form" method="post" action="{% url 'project-trends' %}?project_id={{ selected_project.pk }}{% if selected_version_id %}&amp;project_version_id={{ selected_version_id }}{% endif %}">
           {% csrf_token %}
           <input type="hidden" name="project_id" value="{{ selected_project.pk }}">
           {% if selected_version_id %}
             <input type="hidden" name="project_version_id" value="{{ selected_version_id }}">
           {% endif %}
-          <label>
+          <label class="confirmation">
             <input type="checkbox" name="confirm" required>
             Confirmo crear una nueva instantánea histórica.
           </label>
-          <button type="submit">Capturar métricas</button>
+          <button class="button button--primary" type="submit">Capturar métricas</button>
         </form>
       </section>
     {% endif %}
 
-    <section class="panel">
+    <section class="panel" data-card-help="Consulta y compara las instantáneas capturadas en este alcance; la historia anterior a la primera captura no se reconstruye.">
       <h2>Historial de {{ selected_project.name }} ({{ snapshot_total }})</h2>
       {% if snapshot_total %}
         <p>
@@ -71,8 +73,13 @@
         </p>
       {% endif %}
       {% if snapshots %}
+        <figure class="trend-chart" data-line-chart data-chart-column="3" data-chart-label="Vulnerabilidades" data-chart-order="newest-first">
+          <figcaption>Vulnerabilidades por instantánea visible</figcaption>
+          <div class="trend-chart__canvas" data-chart-output></div>
+          <p class="field-help" data-chart-fallback>La serie visual se genera a partir de la tabla de instantáneas que aparece debajo.</p>
+        </figure>
         <div class="table-wrap">
-          <table>
+          <table class="data-table" data-table-no-sort="true">
             <thead>
               <tr>
                 <th scope="col">Capturada</th>
@@ -101,7 +108,8 @@
           </table>
         </div>
 
-        <form method="get" action="{% url 'project-trends' %}">
+        <h3>Comparar instantáneas</h3>
+        <form class="inline-form" method="get" action="{% url 'project-trends' %}">
           <input type="hidden" name="project_id" value="{{ selected_project.pk }}">
           {% if offset %}
             <input type="hidden" name="offset" value="{{ offset }}">
@@ -109,7 +117,7 @@
           {% if selected_version_id %}
             <input type="hidden" name="project_version_id" value="{{ selected_version_id }}">
           {% endif %}
-          <h3>Comparar instantáneas</h3>
+          <div class="form-field">
           <label for="snapshot-before">Anterior</label>
           <select id="snapshot-before" name="before_id" required>
             <option value=""{% if not before_id %} selected{% endif %} disabled>
@@ -121,6 +129,8 @@
               </option>
             {% endfor %}
           </select>
+          </div>
+          <div class="form-field">
           <label for="snapshot-after">Posterior</label>
           <select id="snapshot-after" name="after_id" required>
             <option value=""{% if not after_id %} selected{% endif %} disabled>
@@ -132,7 +142,8 @@
               </option>
             {% endfor %}
           </select>
-          <button type="submit">Comparar</button>
+          </div>
+          <button class="button button--quiet" type="submit">Comparar</button>
         </form>
         {% if comparison %}
           <h3>Diferencia numérica (posterior − anterior)</h3>

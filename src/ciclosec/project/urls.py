@@ -102,6 +102,7 @@ from ciclosec.scans.report_http import (
     ReportHistoryDetailAPIView,
     ReportHistoryListAPIView,
 )
+from ciclosec.workflows.ci_api import CIWorkflowReportView, CIWorkflowRunsView, CIWorkflowRunView
 
 router = DefaultRouter()
 router.register("assets", AssetViewSet)
@@ -131,6 +132,21 @@ POST /api/findings/364/decision/
 
 
 urlpatterns = [
+    path(
+        "api/ci/projects/<int:project_id>/workflow-runs/",
+        CIWorkflowRunsView.as_view(),
+        name="api-ci-workflow-runs",
+    ),
+    path(
+        "api/ci/projects/<int:project_id>/workflow-runs/<int:run_id>/",
+        CIWorkflowRunView.as_view(),
+        name="api-ci-workflow-run",
+    ),
+    path(
+        "api/ci/projects/<int:project_id>/workflow-runs/<int:run_id>/reports/<str:step_id>/",
+        CIWorkflowReportView.as_view(),
+        name="api-ci-workflow-report",
+    ),
     path("admin/", admin_site.urls),
     path("", include("ciclosec.web.urls")),
     path("api/intelligence/sync/", ManualSyncView.as_view(), name="intelligence-sync"),

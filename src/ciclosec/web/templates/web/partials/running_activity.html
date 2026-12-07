@@ -3,7 +3,7 @@
     <div><p class="eyebrow">Actividad</p><h2 id="running-title">En ejecución</h2></div>
     <a class="text-link" href="{% url 'history' %}">Ver historial →</a>
   </div>
-  <p class="field-help">Estados registrados de todos los activos y proveedores, sin filtros. No incluyen tareas en cola; un estado en ejecución puede quedar desactualizado si un proceso se interrumpe.</p>
+  <p class="field-help">Actividad de los activos visibles y proveedores, sin filtros. No incluye tareas en cola; los estados registrados pueden quedar desactualizados si un proceso se interrumpe.</p>
   <div class="running-grid">
     <div>
       <h3>Escaneos ({{ active_scan_count }})</h3>
@@ -18,7 +18,7 @@
       <h3>Sincronizaciones ({{ active_sync_count }})</h3>
       <ul class="activity-list">
         {% for sync in active_syncs %}
-          <li class="activity-item">{{ sync.get_provider_display }} · desde {{ sync.started_at|date:"SHORT_DATETIME_FORMAT" }}</li>
+          <li class="activity-item">{{ sync.label }} · desde {{ sync.started_at|date:"SHORT_DATETIME_FORMAT" }}</li>
         {% empty %}<li class="empty-state">No hay sincronizaciones registradas en ejecución.</li>{% endfor %}
       </ul>
       {% if active_sync_count > 5 %}<p class="field-help">Se muestran las cinco más recientes.</p>{% endif %}

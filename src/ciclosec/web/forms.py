@@ -72,6 +72,8 @@ SETTINGS_OPTIONS = {
     "mcp.allow_configuration": ("Autorizar configuración desde MCP", "bool"),
     "mcp.allow_account_management": ("Autorizar gestión de cuentas desde MCP", "bool"),
     "mcp.allow_portfolio_management": ("Autorizar gestión del portafolio desde MCP", "bool"),
+    "mcp.allow_workflow_execution": ("Autorizar ejecución de flujos desde MCP", "bool"),
+    "mcp.allow_policy_evaluation": ("Autorizar evaluación de políticas en flujos MCP", "bool"),
     "mcp.allow_scan_cancellation": ("Autorizar cancelación de escaneos desde MCP", "bool"),
     "mcp.allow_asset_management": ("Autorizar gestión de activos desde MCP", "bool"),
     "mcp.allow_target_authorization": ("Autorizar verificación y autorización desde MCP", "bool"),
@@ -158,6 +160,12 @@ SETTINGS_HELP = {
     "mcp.allow_portfolio_management": (
         "Permite gestionar proyectos, versiones, etiquetas, asignaciones y permisos "
         "del portafolio mediante MCP con credenciales de superadministrador."
+    ),
+    "mcp.allow_workflow_execution": (
+        "Permite ejecutar flujos desde MCP; cada acción necesita además su permiso MCP."
+    ),
+    "mcp.allow_policy_evaluation": (
+        "Permite evaluar políticas desde pasos de flujos MCP autorizados."
     ),
     "mcp.allow_scan_cancellation": (
         "Permite solicitar cancelaciones auditadas desde MCP con credenciales de operador."

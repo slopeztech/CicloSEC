@@ -25,7 +25,7 @@
             <a href="{% url 'sbom-import-original' job.pk %}">Descargar original</a>
           {% elif job.status == "accepted" or job.status == "processing" %}
             <form method="post" action="{% url 'sbom-import-cancel' job.pk %}">
-              {% csrf_token %}<button type="submit" name="confirm" value="true">Cancelar</button>
+              {% csrf_token %}<button class="button button--quiet" type="submit" name="confirm" value="true">Cancelar</button>
             </form>
           {% endif %}
         </td>

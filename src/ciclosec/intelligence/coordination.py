@@ -12,6 +12,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from celery.exceptions import Reject, Retry
 from django.db import DatabaseError, connection, transaction
+from django.db.models import Case, F, Value, When
 from django.utils import timezone
 from kombu.exceptions import KombuError
 from redis.exceptions import RedisError
@@ -64,6 +65,8 @@ def coordinated_provider(provider: str) -> Callable[[Callable[..., Any]], Callab
                 raise RuntimeError("Intelligence workers require PostgreSQL coordination.")
             if not isinstance(task_id, str) or not 1 <= len(task_id) <= 255:
                 raise ValueError("Invalid intelligence task ID.")
+            from ciclosec.workflows.intelligence_actions import authorize_intelligence_task
+
             attempt = task.request.retries
             deferred_error = None
             result = None
@@ -75,9 +78,16 @@ def coordinated_provider(provider: str) -> Callable[[Callable[..., Any]], Callab
                             "SELECT pg_advisory_xact_lock(%s, %s)",
                             [LOCK_NAMESPACE, PROVIDER_LOCKS[provider]],
                         )
+                    if not authorize_intelligence_task(task_id, provider):
+                        return {"provider": provider, "status": "failed"}
                     lookup = {"provider": provider, "task_id": task_id, "attempt": attempt}
                     if ProviderTaskAttempt.objects.filter(**lookup).exists():
                         return {"provider": provider, "status": "duplicate"}
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            "SELECT set_config('application_name', %s, true)",
+                            [f"ciclosec:intelligence:{provider}"],
+                        )
                     lock_context = PROVIDER_LOCK_HELD.set(True)
                     try:
                         try:
@@ -98,6 +108,11 @@ def coordinated_provider(provider: str) -> Callable[[Callable[..., Any]], Callab
                     try:
                         manual_id = _manual_task_id(task_id)
                         if manual_id is not None:
+                            from ciclosec.workflows.intelligence_actions import (
+                                workflow_reservation_task_id,
+                            )
+
+                            manual_id = workflow_reservation_task_id(manual_id)
                             ManualSyncRequest.objects.filter(
                                 task_id=manual_id,
                                 attempt=attempt,
@@ -142,8 +157,21 @@ def publish_after_commit(
         kwargs["task_id"] = str(uuid5(NAMESPACE_URL, f"ciclosec:{task_id}:{task.request.retries}"))
     manual_id = _manual_task_id(task_id)
     if manual_id is not None:
+        from ciclosec.workflows.intelligence_actions import (
+            advance_intelligence_delivery,
+            workflow_reservation_task_id,
+        )
+
+        if action == "continuation":
+            advance_intelligence_delivery(manual_id, UUID(kwargs["task_id"]))
+        manual_id = workflow_reservation_task_id(manual_id)
         ManualSyncRequest.objects.filter(task_id=manual_id).update(
-            delivery_error="followup_delivery_pending", updated_at=timezone.now()
+            delivery_error=Case(
+                When(delivery_error="", then=Value("followup_delivery_pending")),
+                default=F("delivery_error"),
+            ),
+            pending_followup_publications=F("pending_followup_publications") + 1,
+            updated_at=timezone.now(),
         )
 
     def publish() -> None:
@@ -158,17 +186,30 @@ def publish_after_commit(
                 payload["delivery_error"] = "followup_delivery_uncertain"
             if manual_id is not None:
                 try:
-                    ManualSyncRequest.objects.filter(task_id=manual_id).update(
-                        delivery_error="followup_delivery_uncertain", updated_at=timezone.now()
+                    ManualSyncRequest.objects.filter(
+                        task_id=manual_id, pending_followup_publications__gt=0
+                    ).update(
+                        delivery_error="followup_delivery_uncertain",
+                        pending_followup_publications=F("pending_followup_publications") - 1,
+                        updated_at=timezone.now(),
                     )
                 except DatabaseError:
                     logger.error("Could not record intelligence delivery warning")
         else:
             if manual_id is not None:
                 try:
-                    ManualSyncRequest.objects.filter(
-                        task_id=manual_id, delivery_error="followup_delivery_pending"
-                    ).update(delivery_error="", updated_at=timezone.now())
+                    with transaction.atomic():
+                        ManualSyncRequest.objects.filter(
+                            task_id=manual_id, pending_followup_publications__gt=0
+                        ).update(
+                            pending_followup_publications=F("pending_followup_publications") - 1,
+                            updated_at=timezone.now(),
+                        )
+                        ManualSyncRequest.objects.filter(
+                            task_id=manual_id,
+                            delivery_error="followup_delivery_pending",
+                            pending_followup_publications=0,
+                        ).update(delivery_error="", updated_at=timezone.now())
                 except DatabaseError:
                     logger.error("Could not record intelligence delivery confirmation")
 

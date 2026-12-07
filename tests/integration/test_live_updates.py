@@ -12,6 +12,9 @@ from django.utils import timezone
 
 from ciclosec.assets.models import Asset
 from ciclosec.scans.models import ReportHistoryEntry
+from ciclosec.workflows.execution import create_run
+from ciclosec.workflows.models import WorkflowReportArtifact
+from ciclosec.workflows.services import save_workflow
 
 
 @pytest.mark.django_db(transaction=True)
@@ -51,6 +54,45 @@ def test_postgres_notifications_follow_commit_and_cover_bulk_updates() -> None:
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("configuration_state")
+def test_workflow_changes_emit_notifications_only_after_commit() -> None:
+    if connection.vendor != "postgresql":
+        pytest.skip("PostgreSQL notifications require PostgreSQL")
+    from ciclosec.assets.models import Project
+
+    user = get_user_model().objects.create_superuser(username="live-workflows")
+    project = Project.objects.create(name="Live workflows")
+    asset = Asset.objects.create(name="Live asset", kind=Asset.Kind.REPOSITORY, project=project)
+    workflow = save_workflow(
+        actor_id=user.pk,
+        project_id=project.pk,
+        alias="live-test",
+        name="Live test",
+        definition={"steps": [{"id": "report", "action": "report", "asset_id": asset.pk}]},
+    )
+    run = create_run(actor_id=user.pk, workflow_id=workflow.pk)
+    step = run.steps.get()
+    with psycopg.connect(**connection.get_connection_params(), autocommit=True) as listener:
+        listener.execute("LISTEN ciclosec_dashboard")
+        try:
+            with transaction.atomic():
+                run.steps.filter(pk=step.pk).update(attempts=1)
+                raise ValueError("rollback")
+        except ValueError:
+            pass
+        assert not list(listener.notifies(timeout=0.1, stop_after=1))
+        run.steps.filter(pk=step.pk).update(attempts=1)
+        assert len(list(listener.notifies(timeout=2, stop_after=1))) == 1
+        WorkflowReportArtifact.objects.create(
+            step=step, asset=asset, format="json", content=b"{}", expires_at=timezone.now()
+        )
+        assert len(list(listener.notifies(timeout=2, stop_after=1))) == 1
+        type(run).objects.filter(pk=run.pk).update(status="succeeded")
+        assert len(list(listener.notifies(timeout=2, stop_after=1))) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("configuration_state")
 def test_authenticated_asgi_stream_emits_committed_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -64,14 +106,32 @@ def test_authenticated_asgi_stream_emits_committed_changes(
         f"@{database['HOST']}:{database['PORT']}/{database['NAME']}"
     )
     monkeypatch.setattr(live, "resolve_environment_value", lambda _: url)
-    monkeypatch.setattr(live, "STREAM_SECONDS", 1)
+    monkeypatch.setattr(live, "STREAM_SECONDS", 5)
     client = AsyncClient()
-    user = get_user_model().objects.create_user(username="live-stream")
+    user = get_user_model().objects.create_superuser(username="live-stream")
     client.force_login(user)
+    from ciclosec.assets.models import Project
+
+    project = Project.objects.create(name="Stream workflow")
+    asset = Asset.objects.create(name="Stream asset", kind=Asset.Kind.REPOSITORY, project=project)
+    workflow = save_workflow(
+        actor_id=user.pk,
+        project_id=project.pk,
+        alias="stream-test",
+        name="Stream test",
+        definition={"steps": [{"id": "report", "action": "report", "asset_id": asset.pk}]},
+    )
+    run = create_run(actor_id=user.pk, workflow_id=workflow.pk)
 
     def create_asset() -> None:
         try:
             Asset.objects.create(name="live event fixture", kind=Asset.Kind.REPOSITORY)
+        finally:
+            connections.close_all()
+
+    def update_workflow() -> None:
+        try:
+            run.steps.update(attempts=1)
         finally:
             connections.close_all()
 
@@ -82,6 +142,8 @@ def test_authenticated_asgi_stream_emits_committed_changes(
         stream = response.streaming_content
         assert b"event: ready" in await anext(stream)
         await sync_to_async(create_asset)()
+        assert b"event: changed" in await asyncio.wait_for(anext(stream), 5)
+        await sync_to_async(update_workflow)()
         assert b"event: changed" in await asyncio.wait_for(anext(stream), 5)
         trailing = []
         async for _ in stream:

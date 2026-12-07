@@ -40,7 +40,11 @@ def _route() -> SimpleNamespace:
     return SimpleNamespace(
         channel="webhook",
         webhook_url_env="CICLOSEC_TEST_WEBHOOK_URL",
+        webhook_url_secret_provider="",
+        webhook_url_secret_name="",
         signing_secret_env="CICLOSEC_TEST_WEBHOOK_SECRET",
+        signing_secret_provider="",
+        signing_secret_name="",
     )
 
 
@@ -88,6 +92,44 @@ def test_webhook_pins_public_dns_and_signs_the_exact_payload(monkeypatch):
     assert payload["event_id"] == 42
     assert headers["X-CicloSec-Signature"] == f"sha256={expected_signature}"
     assert headers["X-CicloSec-Event-Id"] == "42"
+
+
+def test_webhook_resolves_url_and_signing_secret_from_authorized_store(monkeypatch):
+    route = _route()
+    route.webhook_url_env = ""
+    route.webhook_url_secret_provider = "hashicorp_vault"
+    route.webhook_url_secret_name = "notifications/url"
+    route.signing_secret_env = ""
+    route.signing_secret_provider = "aws_secrets_manager"
+    route.signing_secret_name = "notifications/signing-key"
+    resolved = []
+
+    def resolve(provider: str, name: str) -> str:
+        resolved.append((provider, name))
+        return (
+            "https://hooks.example.com/events"
+            if name.endswith("/url")
+            else "s" * 40
+        )
+
+    monkeypatch.setattr(
+        "ciclosec.workflows.secret_actions.resolve_secret_value", resolve
+    )
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))
+        ],
+    )
+    hostname, address, path, secret = delivery._webhook_target(route)
+
+    assert (hostname, address, path) == ("hooks.example.com", "8.8.8.8", "/events")
+    assert secret == b"s" * 40
+    assert resolved == [
+        ("hashicorp_vault", "notifications/url"),
+        ("aws_secrets_manager", "notifications/signing-key"),
+    ]
 
 
 @pytest.mark.parametrize(

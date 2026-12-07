@@ -17,7 +17,9 @@ from ciclosec.assets.models import CIIdentity, Project
 from ciclosec.assets.portfolio import _audit, _lock_administrator
 from ciclosec.common.models import ConfigurationState
 
-CIAction = Literal["import_sbom", "import_vex", "export_sbom", "evaluate_policy"]
+CIAction = Literal[
+    "import_sbom", "import_vex", "export_sbom", "evaluate_policy", "execute_workflow"
+]
 _TOKEN = re.compile(r"csec_([0-9a-f]{32})_([A-Za-z0-9_-]{43})\Z")
 
 
@@ -33,23 +35,52 @@ def _validate_expiry(expires_at: datetime) -> None:
 
 @transaction.atomic
 def create_ci_identity(
-    *, actor_id: int, project_id: int, name: str, expires_at: datetime,
-    can_import_sbom: bool, can_export_sbom: bool, can_evaluate_policy: bool = False,
+    *,
+    actor_id: int,
+    project_id: int,
+    name: str,
+    expires_at: datetime,
+    can_import_sbom: bool,
+    can_export_sbom: bool,
+    can_evaluate_policy: bool = False,
     can_import_vex: bool = False,
+    can_execute_workflows: bool = False,
+    can_create_workflow_users: bool = False,
+    can_manage_workflow_users: bool = False,
+    can_manage_workflow_secrets: bool = False,
 ) -> tuple[CIIdentity, str]:
     _lock_administrator(actor_id)
     _validate_expiry(expires_at)
+    if can_create_workflow_users and not can_execute_workflows:
+        raise ValidationError({"permissions": "Account creation requires workflow execution."})
+    if can_manage_workflow_users and not can_execute_workflows:
+        raise ValidationError({"permissions": "Account management requires workflow execution."})
+    if can_manage_workflow_secrets and not can_execute_workflows:
+        raise ValidationError({"permissions": "Secret management requires workflow execution."})
     if not (
-        can_import_sbom or can_import_vex or can_export_sbom or can_evaluate_policy
+        can_import_sbom
+        or can_import_vex
+        or can_export_sbom
+        or can_evaluate_policy
+        or can_execute_workflows
     ):
         raise ValidationError({"permissions": "At least one CI permission is required."})
     project = Project.objects.get(pk=project_id)
     if project.archived:
         raise ValidationError({"project": "The project is archived."})
     identity = CIIdentity(
-        project=project, created_by_id=actor_id, name=name.strip(), expires_at=expires_at,
-        can_import_sbom=can_import_sbom, can_export_sbom=can_export_sbom,
-        can_import_vex=can_import_vex, can_evaluate_policy=can_evaluate_policy,
+        project=project,
+        created_by_id=actor_id,
+        name=name.strip(),
+        expires_at=expires_at,
+        can_import_sbom=can_import_sbom,
+        can_export_sbom=can_export_sbom,
+        can_import_vex=can_import_vex,
+        can_evaluate_policy=can_evaluate_policy,
+        can_execute_workflows=can_execute_workflows,
+        can_create_workflow_users=can_create_workflow_users,
+        can_manage_workflow_users=can_manage_workflow_users,
+        can_manage_workflow_secrets=can_manage_workflow_secrets,
     )
     token, identity.secret_sha256 = _new_secret(identity.pk)
     identity.full_clean()
@@ -101,17 +132,25 @@ def authenticate_ci_identity(token: str, project_id: int, action: CIAction) -> C
 
 
 def lock_ci_identity(
-    identity_id: uuid.UUID, project_id: int, action: CIAction, *, revision: int | None = None,
+    identity_id: uuid.UUID,
+    project_id: int,
+    action: CIAction,
+    *,
+    revision: int | None = None,
 ) -> CIIdentity:
     """Revalidate a previously authenticated identity for an accepted job."""
     if not connection.in_atomic_block:
         raise transaction.TransactionManagementError("An enclosing transaction is required.")
     ConfigurationState.objects.select_for_update().get(pk=1)
-    identity = CIIdentity.objects.select_for_update().select_related("project").filter(
-        pk=identity_id
-    ).first()
+    identity = (
+        CIIdentity.objects.select_for_update()
+        .select_related("project")
+        .filter(pk=identity_id)
+        .first()
+    )
     if (
-        identity is None or identity.revoked_at is not None
+        identity is None
+        or identity.revoked_at is not None
         or identity.expires_at <= timezone.now()
         or (revision is not None and revision != identity.credential_revision)
         or identity.project_id != project_id
@@ -120,7 +159,9 @@ def lock_ci_identity(
         or (action == "import_vex" and not identity.can_import_vex)
         or (action == "export_sbom" and not identity.can_export_sbom)
         or (action == "evaluate_policy" and not identity.can_evaluate_policy)
-        or action not in ("import_sbom", "import_vex", "export_sbom", "evaluate_policy")
+        or (action == "execute_workflow" and not identity.can_execute_workflows)
+        or action
+        not in ("import_sbom", "import_vex", "export_sbom", "evaluate_policy", "execute_workflow")
     ):
         raise PermissionDenied("Invalid or unauthorized CI credential.")
     return identity

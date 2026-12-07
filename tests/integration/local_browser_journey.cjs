@@ -31,6 +31,75 @@ async function login(page, username, password) {
     await page.getByRole("alert").waitFor();
     await login(page, process.env.CICLOSEC_TEST_LOCAL_ADMIN, process.env.CICLOSEC_TEST_LOCAL_ADMIN_PASSWORD);
     await page.waitForURL(`${origin}/`);
+    const cardHelp = page.locator(".card-header .card-help").first();
+    await cardHelp.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await cardHelp.evaluate(element => element.open), true);
+    assert.ok(await cardHelp.locator(".card-help__content").isVisible());
+    await page.keyboard.press("Enter");
+    assert.equal(await cardHelp.evaluate(element => element.open), false);
+
+    const nativeHelp = page.locator(".home-metric .card-help").first();
+    const statusHelp = page.locator(".context-help-panel");
+    await nativeHelp.locator("summary").click();
+    await cardHelp.locator("summary").click();
+    await page.waitForFunction(() => document.querySelectorAll("details.card-help[open]").length === 1);
+    assert.equal(await nativeHelp.evaluate(element => element.open), false);
+    await statusHelp.locator("summary").click();
+    await page.waitForFunction(() => !document.querySelector("details.card-help[open]"));
+    assert.equal(await statusHelp.evaluate(element => element.open), true);
+    await nativeHelp.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => !document.querySelector(".context-help-panel").open);
+
+    const footers = page.locator(".home-focus-grid > .panel > footer.card-footer");
+    assert.equal(await footers.count(), 2);
+    const footerBoxes = await footers.evaluateAll(elements => elements.map(element => {
+      const card = element.parentElement.getBoundingClientRect();
+      const footer = element.getBoundingClientRect();
+      return { bottomInset: card.bottom - footer.bottom, height: footer.height };
+    }));
+    assert.ok(Math.abs(footerBoxes[0].bottomInset - footerBoxes[1].bottomInset) < 1);
+    assert.ok(Math.abs(footerBoxes[0].height - footerBoxes[1].height) < 1);
+    const emptyIcon = page.locator(".home-priority-empty__icon");
+    if (await emptyIcon.count()) {
+      const centered = await emptyIcon.evaluate(element => {
+        const icon = element.getBoundingClientRect();
+        const container = element.parentElement.getBoundingClientRect();
+        return Math.abs((icon.left + icon.right - container.left - container.right) / 2) < 1;
+      });
+      assert.equal(centered, true);
+    }
+
+    await page.goto(`${origin}/#findings`);
+    assert.equal(await page.getByRole("tab", { name: "Hallazgos", exact: true }).getAttribute("aria-selected"), "true");
+    await page.getByRole("tab", { name: "Historial", exact: true }).click();
+    await page.locator(".quick-filter").focus();
+    await page.locator('link[href*="dashboard-home.css"]').evaluate(element => element.remove());
+    await page.evaluate(() => {
+      window.previousDashboard = document.getElementById("dashboard-live-content");
+      document.dispatchEvent(new Event("ciclosec:changed"));
+    });
+    await page.waitForFunction(() => {
+      const current = document.getElementById("dashboard-live-content");
+      return current !== window.previousDashboard &&
+        current.querySelector('[data-tab-key="dashboard-details"] [role="tab"][aria-selected="true"]') &&
+        getComputedStyle(current.querySelector(".home-metrics")).display === "grid";
+    });
+    assert.equal(await page.getByRole("tab", { name: "Historial", exact: true }).getAttribute("aria-selected"), "true");
+    assert.ok(await page.locator("#running-title").locator("..").locator("..").locator(".card-help").count());
+    await page.locator(".home-metric .card-help summary").first().click();
+    await page.locator(".home-focus-grid .card-help summary").first().click();
+    await page.waitForFunction(() => document.querySelectorAll("details.card-help[open]").length === 1);
+
+    await page.goto(`${origin}/workflows/new/`);
+    await page.getByRole("button", { name: "Añadir paso" }).click();
+    assert.equal(await page.locator(".workflow-step").count(), 2);
+    const removeStep = page.locator(".workflow-step").last().getByRole("button", { name: "Quitar paso" });
+    assert.equal(await removeStep.evaluate(element => Boolean(element.closest(".card-footer"))), true);
+    await removeStep.click();
+    assert.equal(await page.locator(".workflow-step").count(), 1);
+
     const name = `L4 synthetic ${randomUUID()}`;
     await page.goto(`${origin}/assets/new/?kind=container_image`);
     await page.locator("#id_name").fill(name);

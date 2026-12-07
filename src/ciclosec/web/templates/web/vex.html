@@ -4,7 +4,8 @@
   {% include "web/partials/page_heading.html" with eyebrow="Interoperabilidad" title="VEX / VDR" description="Importa declaraciones CycloneDX firmadas, revísalas como evidencia independiente y exporta selecciones aprobadas." only %}
   <p class="field-help">La importación exige una firma JSF válida y una clave pública allowlisted para el proyecto. Las afirmaciones importadas no cambian el triaje local. Las exportaciones se generan sin firma.</p>
 
-  <section class="panel data-panel">
+  <div class="content-tabs" data-tabs data-tab-key="vex-sections" data-tabs-label="Secciones VEX y VDR">
+  <section class="panel data-panel" data-tab-panel data-tab-title="Importar evidencia" data-tab-icon="icon-file">
     <h2>Importar evidencia firmada</h2>
     <form method="post" action="{% url 'vex-import' %}" enctype="multipart/form-data">
       {% csrf_token %}
@@ -14,7 +15,7 @@
   </section>
 
   {% if issuer_form %}
-    <section class="panel data-panel">
+    <section class="panel data-panel" data-tab-panel data-tab-title="Emisores confiables" data-tab-icon="icon-lock">
       <h2>Emisores confiables por proyecto</h2>
       <p class="field-help">Solo se guarda la clave pública. Usa un keyId JSF único por proyecto y revoca las claves retiradas.</p>
       <form method="post" action="{% url 'vex-issuer-add' %}">
@@ -45,7 +46,7 @@
     </section>
   {% endif %}
 
-  <section class="panel data-panel">
+  <section class="panel data-panel" data-tab-panel data-tab-title="Documentos recibidos" data-tab-icon="icon-package">
     <h2>Documentos recibidos</h2>
     <div class="table-wrap"><table class="data-table">
       <thead><tr><th>Proyecto / versión</th><th>Emisor</th><th>Perfil</th><th>Versión</th><th>Firma</th><th>Afirmaciones</th><th>Checksum</th></tr></thead>
@@ -64,7 +65,7 @@
     </table></div>
   </section>
 
-  <section class="panel data-panel">
+  <section class="panel data-panel" data-tab-panel data-tab-title="Afirmaciones" data-tab-icon="icon-verified">
     <h2>Afirmaciones</h2>
     <p class="field-help">Un conflicto indica estados incompatibles para el mismo CVE y paquete. Resolver una revisión aquí solo clasifica la evidencia; no aprueba ni cierra un hallazgo local.</p>
     <div class="table-wrap"><table class="data-table">
@@ -99,7 +100,7 @@
     </table></div>
   </section>
 
-  <section class="panel data-panel">
+  <section class="panel data-panel" data-tab-panel data-tab-title="Exportar selección" data-tab-icon="icon-arrow">
     <h2>Exportar selección</h2>
     <p class="field-help">Solo se exportan afirmaciones aceptadas, sin conflictos y de la versión elegida. El archivo generado no contiene la firma del proveedor ni una firma CicloSec.</p>
     <form method="post" action="{% url 'vex-export' %}">
@@ -108,4 +109,5 @@
       <button class="button button--primary" type="submit">Descargar VEX/VDR</button>
     </form>
   </section>
+  </div>
 {% endblock %}
