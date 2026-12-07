@@ -78,6 +78,16 @@ notifications:
   channels:
     - type: console
 
+access:
+  # Enable only after project isolation has been validated across all channels.
+  project_isolation_enabled: false
+
+vex:
+  # CycloneDX VEX/VDR versions accepted by the installed schema validator.
+  allowed_spec_versions: ["1.4", "1.5", "1.6", "1.7"]
+  max_document_bytes: 5242880
+  max_statements: 10000
+
 mcp:
   enabled: false
   transport: stdio
@@ -93,6 +103,8 @@ mcp:
   allow_configuration: false
   # Separately authorizes superuser account and group management through MCP.
   allow_account_management: false
+  # Separately authorizes superuser project, grant, tag, and version management through MCP.
+  allow_portfolio_management: false
   # Allows confirmed cancellation of queued and supported running scans.
   allow_scan_cancellation: false
   # Allows confirmed asset/source changes; deletion additionally requires a superuser.
@@ -103,3 +115,11 @@ mcp:
   allow_scan_scheduling: false
   # OpenAPI uploads use only the trusted host's configured file path.
   allow_openapi_management: false
+  # Requires a superuser and reads the SBOM only from the trusted host path.
+  allow_sbom_import: false
+  # Separately permits returning sensitive SBOM originals through MCP.
+  allow_sbom_export: false
+  # Requires an allowlisted verified JSF signature for VEX/VDR imports.
+  allow_vex_import: false
+  # Exports only explicitly selected, reviewed evidence and is unsigned.
+  allow_vex_export: false

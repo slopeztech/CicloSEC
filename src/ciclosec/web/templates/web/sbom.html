@@ -2,6 +2,8 @@
 {% block title %}SBOM · CicloSec{% endblock %}
 {% block content %}
   {% include "web/partials/page_heading.html" with eyebrow="Inventario de software" title="SBOM" description="Consulta los componentes normalizados del último inventario o de un escaneo concreto." only %}
+  {% if request.user.is_superuser %}<p><a href="{% url 'sbom-imports' %}">Administrar importaciones SBOM</a></p>{% endif %}
+  {% if request.user.is_superuser %}<p><a href="{% url 'admin:inventory_licensegroup_changelist' %}">Administrar grupos de licencias</a></p>{% endif %}
   <section class="panel data-panel">
     <form class="filter-form" method="get">
       {% include "web/partials/form_fields.html" with form=form only %}
@@ -10,6 +12,7 @@
     {% if result %}
       {% if result.sbom_format %}
         <p class="panel-subtitle">{{ result.sbom_format|upper }} · Escaneo #{{ result.scan_run_id }} · {{ result.total }} componentes · Generado {{ result.sbom_generated_at|date:"DATETIME_FORMAT" }}</p>
+        {% if can_export_licenses %}<p><a href="{% url 'api-inventory-licenses-export' %}?asset_id={{ result.asset_id }}{% if result.scan_run_id %}&amp;scan_run_id={{ result.scan_run_id }}{% endif %}">Descargar CSV de licencias</a></p>{% endif %}
         {% if result.source_status == 'matched' %}
           <p class="field-help">La referencia coincide con la fuente registrada; el contenido de una rama o etiqueta puede haber cambiado.</p>
         {% elif result.source_status == 'changed' %}
@@ -25,6 +28,46 @@
           </tr>{% empty %}<tr><td class="empty-state" colspan="5">El SBOM existe, pero no contiene componentes. Esto no demuestra que el activo no tenga dependencias.</td></tr>{% endfor %}</tbody>
         </table></div>
         {% include "web/partials/pagination.html" with pagination=pagination label="Paginación del SBOM" only %}
+        <h2>Servicios declarados</h2>
+        {% if service_inventory %}
+          <p class="panel-subtitle">{{ service_inventory.total }} servicios{% if service_inventory.total > service_inventory.items|length %} · Se muestran los primeros {{ service_inventory.items|length }}{% endif %}</p>
+          <div class="table-wrap"><table class="data-table">
+            <thead><tr><th>Servicio</th><th>Proveedor</th><th>Versión</th><th>Autenticado</th><th>Frontera de confianza</th><th>Endpoints</th><th>Flujos de datos</th></tr></thead>
+            <tbody>{% for service in service_inventory.items %}<tr>
+              <td class="asset-name">{{ service.name }}{% if service.group %}<br>{{ service.group }}{% endif %}{% if service.description %}<br>{{ service.description }}{% endif %}</td>
+              <td>{{ service.provider_name|default:"—" }}</td>
+              <td>{{ service.version|default:"—" }}</td>
+              <td>{{ service.authenticated|yesno:"Sí,No,Desconocido" }}</td>
+              <td>{{ service.x_trust_boundary|yesno:"Sí,No,Desconocida" }}</td>
+              <td>
+                {% if service.endpoints_redacted %}{{ service.endpoint_count }} ocultos{% if can_export_licenses %}<br><a href="/api/inventory/services/?asset_id={{ result.asset_id }}{% if result.scan_run_id %}&amp;scan_run_id={{ result.scan_run_id }}{% endif %}&amp;include_endpoints=true">Consultar URLs</a>{% endif %}{% else %}{% for endpoint in service.endpoints %}{{ endpoint }}{% if not forloop.last %}<br>{% endif %}{% empty %}—{% endfor %}{% endif %}
+              </td>
+              <td>{% for flow in service.data_flows %}{{ flow.classification|default:"Sin clasificación" }} · {{ flow.flow|default:"flujo sin especificar" }}{% if not forloop.last %}<br>{% endif %}{% empty %}—{% endfor %}</td>
+            </tr>{% empty %}<tr><td class="empty-state" colspan="7">El SBOM existe, pero no declara servicios.</td></tr>{% endfor %}</tbody>
+          </table></div>
+        {% endif %}
+        <h2>Declaraciones de licencia</h2>
+        {% if license_catalog %}<p class="field-help">Catálogo SPDX {{ license_catalog.spdx_version }} · {{ license_catalog.attribution }}</p>{% endif %}
+        {% if licenses %}
+          <div class="table-wrap"><table class="data-table">
+            <thead><tr><th>Componente</th><th>Expresión</th><th>Estado</th><th>Procedencia</th><th>Ubicación</th><th>Catálogo</th></tr></thead>
+            <tbody>{% for component in licenses.items %}
+              {% for declaration in component.declarations %}
+                <tr>
+                  <td class="asset-name">{{ component.name }}{% if component.version %} {{ component.version }}{% endif %}</td>
+                  <td>{{ declaration.normalized_expression|default:"—" }}</td>
+                  <td>{{ declaration.status }}</td>
+                  <td>{{ declaration.provenance }}</td>
+                  <td>{{ declaration.source_location }}</td>
+                  <td>SPDX {{ declaration.catalog.spdx_version }} · {{ declaration.catalog.attribution }}</td>
+                </tr>
+              {% empty %}
+                <tr><td class="asset-name">{{ component.name }}</td><td>—</td><td>unknown</td><td colspan="3">No existe evidencia de declaración para este componente.</td></tr>
+              {% endfor %}
+            {% empty %}<tr><td class="empty-state" colspan="6">No hay declaraciones de licencia para esta página.</td></tr>{% endfor %}</tbody>
+          </table></div>
+          <p class="field-help">La clasificación describe el análisis de sintaxis e identificadores; no constituye una conclusión jurídica.</p>
+        {% endif %}
       {% else %}
         <p class="empty-state">No existe un SBOM para la selección indicada.</p>
       {% endif %}

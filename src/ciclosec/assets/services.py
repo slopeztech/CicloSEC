@@ -11,6 +11,7 @@ from django.db import transaction
 from django.db.models import Model, OuterRef, Subquery
 from django.utils import timezone
 
+from ciclosec.assets.access import visible_assets
 from ciclosec.assets.models import Asset, ContainerImage, Repository
 from ciclosec.common.config import duration_seconds
 from ciclosec.common.settings_service import get_effective_config
@@ -132,9 +133,10 @@ def update_container_image_source(
 def list_assets(
     *, limit: int, offset: int, asset_id: int | None = None,
     kind: str | None = None, enabled: bool | None = None, search: str | None = None,
+    actor_id: int | None = None,
 ) -> dict[str, Any]:
     """Return a bounded page of registered asset metadata."""
-    assets = Asset.objects.order_by("name", "id")
+    assets = visible_assets(actor_id).order_by("name", "id")
     if asset_id is not None:
         assets = assets.filter(pk=asset_id)
     if kind is not None:
@@ -277,13 +279,16 @@ def scan_source_status_for_asset(*, asset: Asset, metadata: object) -> SourceSta
     return _source_coverage_status(data, metadata)
 
 
-def get_asset_coverage(*, now: datetime | None = None) -> dict[str, Any]:
+def get_asset_coverage(
+    *, now: datetime | None = None, actor_id: int | None = None,
+) -> dict[str, Any]:
     """Summarize the latest scan state for enabled, registered assets."""
     latest_runs = ScanRun.objects.filter(asset_id=OuterRef("pk")).order_by(
         "-created_at",
         "-pk",
     )
-    assets = Asset.objects.filter(enabled=True).annotate(
+    scoped_assets = visible_assets(actor_id)
+    assets = scoped_assets.filter(enabled=True).annotate(
         latest_status=Subquery(latest_runs.values("status")[:1]),
         latest_created_at=Subquery(latest_runs.values("created_at")[:1]),
         latest_finished_at=Subquery(latest_runs.values("finished_at")[:1]),
@@ -351,9 +356,9 @@ def get_asset_coverage(*, now: datetime | None = None) -> dict[str, Any]:
 
     return {
         "scope": "enabled_registered_assets",
-        "total_registered": Asset.objects.count(),
+        "total_registered": scoped_assets.count(),
         "enabled_total": enabled_total,
-        "disabled_total": Asset.objects.filter(enabled=False).count(),
+        "disabled_total": scoped_assets.filter(enabled=False).count(),
         "counts": counts,
         "freshness_windows_seconds": freshness_windows,
     }

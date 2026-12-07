@@ -23,6 +23,7 @@ from ciclosec.intelligence.models import (
     VulnerabilityAlias,
 )
 from ciclosec.intelligence.services import get_source_freshness
+from ciclosec.notifications.models import NotificationEvent, NotificationRoute
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "intelligence"
 pytestmark = pytest.mark.django_db
@@ -282,6 +283,7 @@ def epss_response(cve_ids: list[str]) -> bytes:
     ],
 )
 @pytest.mark.parametrize("had_success", [False, True])
+@pytest.mark.usefixtures("configuration_state")
 def test_provider_failure_does_not_persist_exception_text(
     monkeypatch: pytest.MonkeyPatch,
     provider: str,
@@ -319,6 +321,11 @@ def test_provider_failure_does_not_persist_exception_text(
     assert run.records_failed == 1
     assert run.cursor_after == checkpoint
     assert run.error_summary == expected_error
+    assert NotificationEvent.objects.filter(
+        event_type=NotificationRoute.EventType.PROVIDER_FAILURE,
+        project__isnull=True,
+        dedupe_key=f"provider-failure:{run.pk}",
+    ).exists()
     freshness = get_source_freshness(provider)
     assert freshness.status == expected_status
     assert freshness.last_error == expected_error

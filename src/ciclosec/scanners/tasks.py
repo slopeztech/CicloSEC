@@ -10,7 +10,8 @@ from celery import shared_task
 from celery.exceptions import Reject
 
 from ciclosec.common.settings_service import get_effective_config
-from ciclosec.findings.models import Finding
+from ciclosec.findings.models import Finding, SecurityPolicy
+from ciclosec.findings.tasks import evaluate_security_policy_scan_task
 from ciclosec.scanners.services import (
     ScanAlreadyClaimed,
     ScanCapacityExceeded,
@@ -50,6 +51,12 @@ def _run_scan(task: Any, scan_run_id: int, scanner: Callable[[int], ScanRun]) ->
         ScanRun.Status.FAILED,
         ScanRun.Status.CANCELLED,
     }
+    if (
+        scan_run.status in terminal_statuses
+        and scan_run.status != ScanRun.Status.CANCELLED
+        and SecurityPolicy.objects.filter(enabled=True).exists()
+    ):
+        evaluate_security_policy_scan_task.delay(scan_run.pk)
     notification_config = get_effective_config().notifications
     if (
         disposition == "claimed"

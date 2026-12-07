@@ -4,12 +4,14 @@ from typing import Any
 
 from django import forms
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.db.models import Count, Exists, F, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.http import HttpRequest, HttpResponse, QueryDict
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 
+from ciclosec.assets.access import visible_findings, visible_scans
 from ciclosec.assets.models import Asset
 from ciclosec.common.settings_service import get_effective_config
 from ciclosec.findings.models import Finding, FindingDecision, RiskAssessment
@@ -89,10 +91,13 @@ _INSIGHT_LIMIT = 5
 
 
 def _dashboard_insights(
-    *, asset_id: int | None, affected_status: str | None, sources: list[dict[str, Any]]
+    *, actor_id: int | None, asset_id: int | None, affected_status: str | None,
+    sources: list[dict[str, Any]],
 ) -> dict[str, Any]:
     urgent = (
-        Finding.objects.select_related("asset", "risk_assessment")
+        visible_findings(
+            actor_id, queryset=Finding.objects.select_related("asset", "risk_assessment")
+        )
         .filter(
             risk_assessment__level__in=[RiskAssessment.Level.HIGH, RiskAssessment.Level.CRITICAL]
         )
@@ -106,9 +111,12 @@ def _dashboard_insights(
     if affected_status:
         urgent = urgent.filter(affected_status=affected_status)
 
-    related_findings = Finding.objects.filter(
-        Q(vulnerability_id=OuterRef("root_id"))
-        | Q(vulnerability__merged_into_id=OuterRef("root_id"))
+    related_findings = visible_findings(
+        actor_id,
+        queryset=Finding.objects.filter(
+            Q(vulnerability_id=OuterRef("root_id"))
+            | Q(vulnerability__merged_into_id=OuterRef("root_id"))
+        ),
     ).order_by("-created_at", "-id")
     advisories = AdvisoryRecord.objects.filter(
         Q(vulnerability_id=OuterRef("root_id"))
@@ -194,11 +202,14 @@ def _page_navigation(
 
 def _finding_severity_rows(
     *,
+    actor_id: int | None,
     asset_id: int | None,
     affected_status: str | None,
 ) -> list[dict[str, int | str]]:
     """Count vulnerability severities for the active dashboard filters."""
-    findings = Finding.objects.filter(kind=Finding.Kind.VULNERABILITY)
+    findings = visible_findings(
+        actor_id, queryset=Finding.objects.filter(kind=Finding.Kind.VULNERABILITY)
+    )
     if asset_id is not None:
         findings = findings.filter(asset_id=asset_id)
     if affected_status is not None:
@@ -224,6 +235,7 @@ def _finding_severity_rows(
 
 @never_cache
 @login_required
+@transaction.atomic
 def dashboard(request: HttpRequest) -> HttpResponse:
     """Render a read-only overview and reject malformed filters visibly."""
     filter_form = DashboardFilterForm(request.GET)
@@ -236,6 +248,7 @@ def dashboard(request: HttpRequest) -> HttpResponse:
         )
 
     summary = get_dashboard_summary(
+        actor_id=request.user.pk,
         asset_id=filter_form.cleaned_data["asset_id"],
         affected_status=filter_form.cleaned_data["affected_status"] or None,
         assets_page=filter_form.cleaned_data["assets_page"] or 1,
@@ -246,7 +259,9 @@ def dashboard(request: HttpRequest) -> HttpResponse:
     coverage_counts = coverage["counts"]
     enabled_total = coverage["enabled_total"]
     execution = get_effective_config().scanning.execution
-    active_scans = ScanRun.objects.filter(status=ScanRun.Status.RUNNING)
+    active_scans = visible_scans(
+        request.user.pk, queryset=ScanRun.objects.filter(status=ScanRun.Status.RUNNING)
+    )
     active_syncs = SyncRun.objects.filter(status=SyncRun.Status.RUNNING)
     context = {
         "active_nav": "dashboard",
@@ -257,6 +272,7 @@ def dashboard(request: HttpRequest) -> HttpResponse:
         "active_syncs": active_syncs.order_by("-started_at", "-pk")[:5],
         "active_sync_count": active_syncs.count(),
         **_dashboard_insights(
+            actor_id=request.user.pk,
             asset_id=filter_form.cleaned_data["asset_id"],
             affected_status=filter_form.cleaned_data["affected_status"] or None,
             sources=summary["sources"],
@@ -273,6 +289,7 @@ def dashboard(request: HttpRequest) -> HttpResponse:
             round(coverage_counts["current"] * 100 / enabled_total) if enabled_total else 0
         ),
         "severity_rows": _finding_severity_rows(
+            actor_id=request.user.pk,
             asset_id=filter_form.cleaned_data["asset_id"],
             affected_status=filter_form.cleaned_data["affected_status"] or None,
         ),

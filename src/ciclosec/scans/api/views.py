@@ -17,9 +17,10 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 
+from ciclosec.assets.access import visible_scans
 from ciclosec.assets.models import Asset
 from ciclosec.common.api_pagination import LimitOffsetListMixin
-from ciclosec.common.permissions import OperatorOrReadOnly, lock_active_operator
+from ciclosec.common.permissions import ProjectOperatorOrReadOnly, lock_project_operator
 from ciclosec.common.settings_service import effective_config
 from ciclosec.scanners.tasks import (
     scan_container_image_task,
@@ -57,7 +58,7 @@ class ScanRunViewSet(
 
     queryset = ScanRun.objects.select_related("asset").all()
     serializer_class = ScanRunSerializer
-    permission_classes = [OperatorOrReadOnly]
+    permission_classes = [ProjectOperatorOrReadOnly]
     http_method_names = ["get", "post", "head", "options"]
 
     def filter_queryset(self, queryset: Any) -> Any:
@@ -72,10 +73,16 @@ class ScanRunViewSet(
             queryset = queryset.filter(status=scan_status)
         return queryset.order_by("-created_at", "-id")
 
+    def get_queryset(self) -> Any:
+        queryset = super().get_queryset()
+        if not self.request.user.is_authenticated or self.request.user.pk is None:
+            return queryset.none()
+        return visible_scans(self.request.user.pk, queryset=queryset)
+
     @action(detail=False, methods=["get"], url_path="queue-status")
     @method_decorator(never_cache)
     def queue_status(self, request: Request) -> Response:
-        return Response(get_scan_queue_status())
+        return Response(get_scan_queue_status(actor_id=request.user.pk))
 
     def create(
         self,
@@ -90,10 +97,9 @@ class ScanRunViewSet(
         serializer.is_valid(raise_exception=True)
         dispatch_failed = False
         with transaction.atomic():
-            lock_active_operator(request.user)
-            asset = get_object_or_404(
-                Asset.objects.select_for_update(), pk=serializer.validated_data["asset"].pk
-            )
+            asset_id = serializer.validated_data["asset"].pk
+            lock_project_operator(request.user, asset_id)
+            asset = get_object_or_404(Asset.objects.select_for_update(), pk=asset_id)
             try:
                 scan_run = reserve_manual_scan_for_locked_asset(
                     asset, actor_id=request.user.pk, channel=audit_channel

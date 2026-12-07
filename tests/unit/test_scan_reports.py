@@ -14,6 +14,8 @@ from pypdf import PdfReader
 
 from ciclosec.assets.models import Asset
 from ciclosec.findings.models import Finding
+from ciclosec.inventory.models import SBOMDocument
+from ciclosec.inventory.sbom import ingest_sbom
 from ciclosec.scans.models import PortObservation, ScanRun
 from ciclosec.scans.report_presentation import advisory_url
 from ciclosec.scans.report_renderers import MAX_REPORT_BYTES, _spreadsheet_safe, render_report
@@ -24,13 +26,22 @@ from ciclosec.scans.reports import MAX_FINDINGS, MAX_SCANS, ReportError, build_r
 def test_report_redacts_untrusted_data_and_renders_all_formats() -> None:
     asset = Asset.objects.create(name="sensitive asset", kind=Asset.Kind.REPOSITORY)
     scan = ScanRun.objects.create(
-        asset=asset, scanner_name="private source", status=ScanRun.Status.PARTIAL,
-        error_summary="secret error", warnings=["secret warning"],
+        asset=asset,
+        scanner_name="private source",
+        status=ScanRun.Status.PARTIAL,
+        error_summary="secret error",
+        warnings=["secret warning"],
     )
     finding = Finding.objects.create(
-        asset=asset, scan_run=scan, fingerprint="f" * 64, kind=Finding.Kind.SECRET,
-        source=Finding.Source.TRIVY, severity="high", title="secret title",
-        source_path="private/source", evidence={"secret": "sensitive evidence"},
+        asset=asset,
+        scan_run=scan,
+        fingerprint="f" * 64,
+        kind=Finding.Kind.SECRET,
+        source=Finding.Source.TRIVY,
+        severity="high",
+        title="secret title",
+        source_path="private/source",
+        evidence={"secret": "sensitive evidence"},
         external_id="CVE-2025-1234",
     )
     report = build_report(scan_id=scan.pk)
@@ -43,7 +54,7 @@ def test_report_redacts_untrusted_data_and_renders_all_formats() -> None:
         data = render_report(report, format)  # type: ignore[arg-type]
         assert data
         assert b"sensitive evidence" not in data
-    assert json.loads(render_report(report, "json"))["schema_version"] == "1.3"
+    assert json.loads(render_report(report, "json"))["schema_version"] == "1.5"
     sarif = json.loads(render_report(report, "sarif"))
     assert sarif["version"] == "2.1.0"
     assert sarif["runs"][0]["results"][0]["properties"]["id"] == finding.pk
@@ -60,6 +71,41 @@ def test_report_redacts_untrusted_data_and_renders_all_formats() -> None:
 
 
 @pytest.mark.django_db
+def test_license_evidence_is_opt_in_and_rendered_without_legal_conclusions() -> None:
+    fixture = Path(__file__).parents[1] / "fixtures" / "sbom" / "cyclonedx-1.7.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    payload["components"][0]["licenses"] = [{"license": {"id": "MIT"}}]
+    asset = Asset.objects.create(name="licensed report", kind=Asset.Kind.REPOSITORY)
+    scan = ScanRun.objects.create(
+        asset=asset, scanner_name="fixture-scanner", status=ScanRun.Status.SUCCEEDED
+    )
+    ingest_sbom(scan, SBOMDocument.Format.CYCLONEDX, payload)
+
+    default = build_report(scan_id=scan.pk)
+    detailed = build_report(scan_id=scan.pk, include_licenses=True)
+    assert default.license_declarations == []
+    assert detailed.license_declarations[0].normalized_expression == "MIT"
+    assert detailed.license_declarations[0].status == "valid"
+    for format in ("html", "pdf", "json", "csv", "xlsx", "markdown", "sarif"):
+        output = render_report(detailed, format)  # type: ignore[arg-type]
+        if format == "pdf":
+            content = "".join(page.extract_text() for page in PdfReader(io.BytesIO(output)).pages)
+        elif format == "xlsx":
+            workbook = load_workbook(io.BytesIO(output), data_only=True)
+            content = " ".join(
+                str(cell.value)
+                for row in workbook.active.iter_rows()
+                for cell in row
+                if cell.value is not None
+            )
+        else:
+            content = output.decode("utf-8")
+        assert "MIT" in content
+    assert detailed.license_assessment_notice is not None
+    assert "no es una conclusión jurídica" in detailed.license_assessment_notice
+
+
+@pytest.mark.django_db
 def test_report_includes_safe_diagnostics_in_all_formats() -> None:
     asset = Asset.objects.create(name="web", kind=Asset.Kind.DOMAIN)
     scan = ScanRun.objects.create(
@@ -67,9 +113,7 @@ def test_report_includes_safe_diagnostics_in_all_formats() -> None:
         scanner_name="web-posture",
         status=ScanRun.Status.PARTIAL,
         error_summary="raw private error",
-        metadata={
-            "diagnostic_codes": [ScanRun.Diagnostic.WEB_PROBE_UNAVAILABLE, "private-secret"]
-        },
+        metadata={"diagnostic_codes": [ScanRun.Diagnostic.WEB_PROBE_UNAVAILABLE, "private-secret"]},
     )
     report = build_report(scan_id=scan.pk)
     message = report.scans[0].diagnostic_messages[0]
@@ -99,7 +143,9 @@ def test_report_and_mcp_include_sanitized_scanner_coverage_in_every_format() -> 
 
     asset = Asset.objects.create(name="repo", kind=Asset.Kind.REPOSITORY)
     scan = ScanRun.objects.create(
-        asset=asset, scanner_name="repository-security", status="partial",
+        asset=asset,
+        scanner_name="repository-security",
+        status="partial",
         metadata={
             "source_results": {
                 "trivy": {"status": "available", "finding_count": 3},
@@ -108,8 +154,11 @@ def test_report_and_mcp_include_sanitized_scanner_coverage_in_every_format() -> 
             },
             "scanner_executions": {
                 "trivy": {
-                    "status": "available", "finding_count": 3, "duration_ms": 123,
-                    "version": "trivy 1.2.3", "diagnostic": "private-secret",
+                    "status": "available",
+                    "finding_count": 3,
+                    "duration_ms": 123,
+                    "version": "trivy 1.2.3",
+                    "diagnostic": "private-secret",
                     "arbitrary": "private-secret",
                 },
             },
@@ -118,7 +167,10 @@ def test_report_and_mcp_include_sanitized_scanner_coverage_in_every_format() -> 
     report = build_report(scan_id=scan.pk)
     source = next(item for item in report.scans[0].sources if item.source == "trivy")
     assert (source.status, source.finding_count, source.duration_ms, source.version) == (
-        "available", 3, 123, "1.2.3",
+        "available",
+        3,
+        123,
+        "1.2.3",
     )
     assert source.diagnostic is None
     assert any(item.source == "unknown" for item in report.scans[0].sources)
@@ -152,27 +204,44 @@ def test_report_and_mcp_include_sanitized_scanner_coverage_in_every_format() -> 
 def test_report_evidence_requires_opt_in_and_never_exports_raw_or_secret_evidence() -> None:
     asset = Asset.objects.create(name="repo", kind=Asset.Kind.REPOSITORY)
     scan = ScanRun.objects.create(asset=asset, scanner_name="repository-security")
-    evidence = {"correlation": {"evidence": [{
-        "provider": "osv", "source_status": "current", "package_matches": True,
-        "version_result": False, "scope_incomplete": False, "package": "private-package",
-        "advisory_id": "private-secret", "raw": "private-secret",
-    }]}}
+    evidence = {
+        "correlation": {
+            "evidence": [
+                {
+                    "provider": "osv",
+                    "source_status": "current",
+                    "package_matches": True,
+                    "version_result": False,
+                    "scope_incomplete": False,
+                    "package": "private-package",
+                    "advisory_id": "private-secret",
+                    "raw": "private-secret",
+                }
+            ]
+        }
+    }
     vulnerability = Finding.objects.create(
-        asset=asset, scan_run=scan, fingerprint="a" * 64, kind=Finding.Kind.VULNERABILITY,
-        source=Finding.Source.OSV_SCANNER, evidence=evidence,
+        asset=asset,
+        scan_run=scan,
+        fingerprint="a" * 64,
+        kind=Finding.Kind.VULNERABILITY,
+        source=Finding.Source.OSV_SCANNER,
+        evidence=evidence,
     )
     Finding.objects.create(
-        asset=asset, scan_run=scan, fingerprint="b" * 64, kind=Finding.Kind.SECRET,
-        source=Finding.Source.GITLEAKS, evidence=evidence,
+        asset=asset,
+        scan_run=scan,
+        fingerprint="b" * 64,
+        kind=Finding.Kind.SECRET,
+        source=Finding.Source.GITLEAKS,
+        evidence=evidence,
     )
     assert build_report(scan_id=scan.pk).findings[0].correlation_evidence == []
     report = build_report(scan_id=scan.pk, include_evidence=True)
     item = next(item for item in report.findings if item.id == vulnerability.pk)
     assert item.correlation_evidence[0].provider == "osv"
     assert item.correlation_evidence[0].package_matches is True
-    assert all(
-        not item.correlation_evidence for item in report.findings if item.kind == "secret"
-    )
+    assert all(not item.correlation_evidence for item in report.findings if item.kind == "secret")
     for format in ("html", "markdown", "json", "csv", "sarif"):
         data = render_report(report, format).decode()  # type: ignore[arg-type]
         key = r"package\_matches" if format == "markdown" else "package_matches"
@@ -195,8 +264,12 @@ def test_invalid_correlation_evidence_is_rejected_when_requested(entries: object
     asset = Asset.objects.create(name="repo", kind=Asset.Kind.REPOSITORY)
     scan = ScanRun.objects.create(asset=asset, scanner_name="repository-security")
     Finding.objects.create(
-        asset=asset, scan_run=scan, fingerprint="a" * 64, kind=Finding.Kind.VULNERABILITY,
-        source=Finding.Source.OSV_SCANNER, evidence={"correlation": {"evidence": entries}},
+        asset=asset,
+        scan_run=scan,
+        fingerprint="a" * 64,
+        kind=Finding.Kind.VULNERABILITY,
+        source=Finding.Source.OSV_SCANNER,
+        evidence={"correlation": {"evidence": entries}},
     )
     assert build_report(scan_id=scan.pk).findings[0].correlation_evidence == []
     with pytest.raises(ReportError, match="Invalid correlation evidence"):
@@ -208,8 +281,13 @@ def test_report_includes_tcp_observations_in_every_format() -> None:
     asset = Asset.objects.create(name="ip", kind=Asset.Kind.IP_ADDRESS)
     scan = ScanRun.objects.create(asset=asset, scanner_name="tcp-inventory", status="partial")
     PortObservation.objects.create(
-        scan_run=scan, port=443, state="open", service="https",
-        product="=unsafe<script>", version="1.2", detection="probed",
+        scan_run=scan,
+        port=443,
+        state="open",
+        service="https",
+        product="=unsafe<script>",
+        version="1.2",
+        detection="probed",
     )
     other = ScanRun.objects.create(asset=asset, scanner_name="tcp-inventory")
     PortObservation.objects.create(scan_run=other, port=22, state="closed")
@@ -263,29 +341,43 @@ def test_empty_tcp_report_does_not_imply_closed_ports() -> None:
 def test_report_includes_safe_web_checks_and_rejects_unknown_content() -> None:
     asset = Asset.objects.create(name="web", kind=Asset.Kind.WEB_SERVICE)
     scan = ScanRun.objects.create(
-        asset=asset, scanner_name="web-posture", status="partial",
-        metadata={"web_checks": {
-            "http": {"status": "available", "value": {"status": 200}},
-            "dns_a": {"status": "unavailable", "value": None},
-            "dns_spf": {"status": "available", "value": {"count": 1}},
-            "dns_dmarc": {"status": "available", "value": {"count": 0}},
-            "tls": {"status": "available", "value": {
-                "verified": True, "expires_at": "2027-01-01T00:00:00+00:00",
-                "remaining_seconds": 200, "negotiated_version": "TLSv1.3",
-            }},
-        }},
+        asset=asset,
+        scanner_name="web-posture",
+        status="partial",
+        metadata={
+            "web_checks": {
+                "http": {"status": "available", "value": {"status": 200}},
+                "dns_a": {"status": "unavailable", "value": None},
+                "dns_spf": {"status": "available", "value": {"count": 1}},
+                "dns_dmarc": {"status": "available", "value": {"count": 0}},
+                "tls": {
+                    "status": "available",
+                    "value": {
+                        "verified": True,
+                        "expires_at": "2027-01-01T00:00:00+00:00",
+                        "remaining_seconds": 200,
+                        "negotiated_version": "TLSv1.3",
+                    },
+                },
+            }
+        },
     )
     report = build_report(scan_id=scan.pk)
     assert {check.name: check.status for check in report.web_checks} == {
-        "http": "available", "dns_a": "unavailable", "tls": "available",
-        "dns_spf": "available", "dns_dmarc": "available",
+        "http": "available",
+        "dns_a": "unavailable",
+        "tls": "available",
+        "dns_spf": "available",
+        "dns_dmarc": "available",
     }
     for format in ("json", "sarif", "csv", "xlsx", "html", "markdown", "pdf"):
         content = render_report(report, format)  # type: ignore[arg-type]
         if format == "xlsx":
             text = " ".join(
-                str(cell.value) for row in load_workbook(io.BytesIO(content)).active
-                for cell in row if cell.value is not None
+                str(cell.value)
+                for row in load_workbook(io.BytesIO(content)).active
+                for cell in row
+                if cell.value is not None
             )
         elif format == "pdf":
             text = "".join(page.extract_text() for page in PdfReader(io.BytesIO(content)).pages)
@@ -323,17 +415,26 @@ def test_actual_record_limits_are_inclusive() -> None:
     extra_scan = ScanRun.objects.create(asset=asset, scanner_name="fixture")
     with pytest.raises(ReportError, match="Too many scans"):
         build_report(asset_id=asset.pk)
-    Finding.objects.bulk_create([
-        Finding(
-            asset=asset, scan_run=extra_scan, fingerprint=f"{index:064x}",
-            kind=Finding.Kind.VULNERABILITY, source=Finding.Source.TRIVY,
-        )
-        for index in range(MAX_FINDINGS)
-    ], batch_size=500)
+    Finding.objects.bulk_create(
+        [
+            Finding(
+                asset=asset,
+                scan_run=extra_scan,
+                fingerprint=f"{index:064x}",
+                kind=Finding.Kind.VULNERABILITY,
+                source=Finding.Source.TRIVY,
+            )
+            for index in range(MAX_FINDINGS)
+        ],
+        batch_size=500,
+    )
     assert len(build_report(scan_id=extra_scan.pk).findings) == MAX_FINDINGS
     Finding.objects.create(
-        asset=asset, scan_run=extra_scan, fingerprint=f"{MAX_FINDINGS:064x}",
-        kind=Finding.Kind.VULNERABILITY, source=Finding.Source.TRIVY,
+        asset=asset,
+        scan_run=extra_scan,
+        fingerprint=f"{MAX_FINDINGS:064x}",
+        kind=Finding.Kind.VULNERABILITY,
+        source=Finding.Source.TRIVY,
     )
     with pytest.raises(ReportError, match="Too many findings"):
         build_report(scan_id=extra_scan.pk)
@@ -345,9 +446,13 @@ def test_asset_report_filters_period_and_affected_status() -> None:
     scan = ScanRun.objects.create(asset=asset, scanner_name="fixture")
     for index, status in enumerate(("confirmed", "potential")):
         Finding.objects.create(
-            asset=asset, scan_run=scan, fingerprint=str(index) * 64,
-            kind=Finding.Kind.VULNERABILITY, source=Finding.Source.TRIVY,
-            affected_status=status, external_id="sensitive-untrusted-id",
+            asset=asset,
+            scan_run=scan,
+            fingerprint=str(index) * 64,
+            kind=Finding.Kind.VULNERABILITY,
+            source=Finding.Source.TRIVY,
+            affected_status=status,
+            external_id="sensitive-untrusted-id",
         )
     report = build_report(
         asset_id=asset.pk,
@@ -377,7 +482,10 @@ def test_spreadsheet_and_html_renderers_escape_untrusted_strings() -> None:
     asset = Asset.objects.create(name="fixture", kind=Asset.Kind.REPOSITORY)
     scan = ScanRun.objects.create(asset=asset, scanner_name="fixture")
     Finding.objects.create(
-        asset=asset, scan_run=scan, fingerprint="f" * 64, kind=Finding.Kind.VULNERABILITY,
+        asset=asset,
+        scan_run=scan,
+        fingerprint="f" * 64,
+        kind=Finding.Kind.VULNERABILITY,
         source=Finding.Source.TRIVY,
     )
     report = build_report(scan_id=scan.pk)
@@ -405,8 +513,13 @@ def test_sarif_against_external_schema() -> None:
         asset=asset, scanner_name="fixture", status=ScanRun.Status.PARTIAL
     )
     Finding.objects.create(
-        asset=asset, scan_run=scan, fingerprint="f" * 64, kind=Finding.Kind.VULNERABILITY,
-        source=Finding.Source.TRIVY, severity="high", external_id="CVE-2025-1234",
+        asset=asset,
+        scan_run=scan,
+        fingerprint="f" * 64,
+        kind=Finding.Kind.VULNERABILITY,
+        source=Finding.Source.TRIVY,
+        severity="high",
+        external_id="CVE-2025-1234",
     )
     PortObservation.objects.create(scan_run=scan, port=443, state="open", service="https")
     schema = json.loads(Path(schema_path).read_text(encoding="utf-8"))
@@ -432,7 +545,10 @@ def test_actual_output_byte_limit_is_inclusive() -> None:
     asset = Asset.objects.create(name="fixture", kind=Asset.Kind.REPOSITORY)
     scan = ScanRun.objects.create(asset=asset, scanner_name="fixture")
     Finding.objects.create(
-        asset=asset, scan_run=scan, fingerprint="f" * 64, kind=Finding.Kind.VULNERABILITY,
+        asset=asset,
+        scan_run=scan,
+        fingerprint="f" * 64,
+        kind=Finding.Kind.VULNERABILITY,
         source=Finding.Source.TRIVY,
     )
     report = build_report(scan_id=scan.pk)
@@ -457,13 +573,24 @@ def test_human_reports_show_safe_optional_package_details_and_guidance() -> None
         asset=asset, scanner_name="fixture", status=ScanRun.Status.PARTIAL
     )
     Finding.objects.create(
-        asset=asset, scan_run=scan, fingerprint="a" * 64, kind=Finding.Kind.VULNERABILITY,
-        source=Finding.Source.TRIVY, severity="critical", affected_status="potential",
-        external_id="CVE-2025-1234", package_name="=private|<pkg>", package_version="1.2",
+        asset=asset,
+        scan_run=scan,
+        fingerprint="a" * 64,
+        kind=Finding.Kind.VULNERABILITY,
+        source=Finding.Source.TRIVY,
+        severity="critical",
+        affected_status="potential",
+        external_id="CVE-2025-1234",
+        package_name="=private|<pkg>",
+        package_version="1.2",
     )
     Finding.objects.create(
-        asset=asset, scan_run=scan, fingerprint="b" * 64, kind=Finding.Kind.SECRET,
-        source=Finding.Source.TRIVY, package_name="SECRET-NEVER-EXPORTED",
+        asset=asset,
+        scan_run=scan,
+        fingerprint="b" * 64,
+        kind=Finding.Kind.SECRET,
+        source=Finding.Source.TRIVY,
+        package_name="SECRET-NEVER-EXPORTED",
     )
     default = build_report(scan_id=scan.pk)
     detailed = build_report(scan_id=scan.pk, include_packages=True)
@@ -494,7 +621,8 @@ def test_human_reports_show_safe_optional_package_details_and_guidance() -> None
     assert "SECRET-NEVER-EXPORTED" not in text
     links = [
         annotation.get_object().get("/A", {}).get("/URI")
-        for page in reader.pages for annotation in page.get("/Annots", [])
+        for page in reader.pages
+        for annotation in page.get("/Annots", [])
     ]
     assert "https://nvd.nist.gov/vuln/detail/CVE-2025-1234" in links
 
@@ -504,8 +632,13 @@ def test_optional_package_text_handles_controls_and_markup() -> None:
     asset = Asset.objects.create(name="fixture", kind=Asset.Kind.REPOSITORY)
     scan = ScanRun.objects.create(asset=asset, scanner_name="fixture")
     Finding.objects.create(
-        asset=asset, scan_run=scan, fingerprint="c" * 64, kind=Finding.Kind.VULNERABILITY,
-        source=Finding.Source.TRIVY, package_name="<script>|bad\x01text例", package_version="=1+1",
+        asset=asset,
+        scan_run=scan,
+        fingerprint="c" * 64,
+        kind=Finding.Kind.VULNERABILITY,
+        source=Finding.Source.TRIVY,
+        package_name="<script>|bad\x01text例",
+        package_version="=1+1",
     )
     report = build_report(scan_id=scan.pk, include_packages=True)
     assert b"<script>" not in render_report(report, "html")
@@ -525,17 +658,24 @@ def test_empty_and_multipage_reports_and_safe_advisory_urls() -> None:
     assert "No hay escaneos" in render_report(empty, "html").decode()
     assert "cero hallazgos" in render_report(empty, "markdown").decode()
     scan = ScanRun.objects.create(asset=asset, scanner_name="fixture")
-    findings = Finding.objects.bulk_create([
-        Finding(
-            asset=asset, scan_run=scan, fingerprint=f"{index:064x}",
-            kind=Finding.Kind.VULNERABILITY, source=Finding.Source.TRIVY,
-            external_id="CVE-2025-1234",
-        )
-        for index in range(100)
-    ])
+    findings = Finding.objects.bulk_create(
+        [
+            Finding(
+                asset=asset,
+                scan_run=scan,
+                fingerprint=f"{index:064x}",
+                kind=Finding.Kind.VULNERABILITY,
+                source=Finding.Source.TRIVY,
+                external_id="CVE-2025-1234",
+            )
+            for index in range(100)
+        ]
+    )
     reader = PdfReader(io.BytesIO(render_report(build_report(scan_id=scan.pk), "pdf")))
     assert len(reader.pages) > 1
     assert f"#{findings[-1].pk}" in "".join(page.extract_text() for page in reader.pages)
     assert advisory_url("CVE-2025-1234/evil") is None
     assert advisory_url("javascript:alert(1)") is None
-    assert advisory_url("GHSA-2345-6789-cfgh") == "https://github.com/advisories/GHSA-2345-6789-CFGH"
+    assert (
+        advisory_url("GHSA-2345-6789-cfgh") == "https://github.com/advisories/GHSA-2345-6789-CFGH"
+    )

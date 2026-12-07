@@ -39,4 +39,4 @@ class DashboardSummaryView(APIView):
     def get(self, request: Request) -> Response:
         query = DashboardQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
-        return Response(get_dashboard_summary(**query.validated_data))
+        return Response(get_dashboard_summary(actor_id=request.user.pk, **query.validated_data))

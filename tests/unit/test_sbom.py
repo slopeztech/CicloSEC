@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from ciclosec.inventory import sbom as sbom_module
 from ciclosec.inventory.models import SBOMDocument
 from ciclosec.inventory.sbom import (
     SBOMValidationError,
@@ -12,6 +13,21 @@ from ciclosec.inventory.sbom import (
 )
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "sbom"
+
+
+def test_oversized_raw_bytes_are_rejected_before_utf8_decoding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sbom_module, "MAX_SBOM_SIZE_BYTES", 4)
+    with pytest.raises(SBOMValidationError, match="maximum permitted size"):
+        parse_sbom(SBOMDocument.Format.CYCLONEDX, b"\xff" * 5)
+
+
+def test_excessive_json_nesting_is_rejected_without_a_runtime_error() -> None:
+    depth = 10_000
+    payload = '{"nested":' + "[" * depth + "0" + "]" * depth + "}"
+    with pytest.raises(SBOMValidationError, match="nesting"):
+        parse_sbom(SBOMDocument.Format.CYCLONEDX, payload)
 
 
 @pytest.mark.parametrize(
@@ -61,6 +77,29 @@ def test_invalid_purl_is_rejected() -> None:
     payload["components"][0]["purl"] = "not-a-package-url"
 
     with pytest.raises(SBOMValidationError, match="package URL"):
+        parse_sbom(SBOMDocument.Format.CYCLONEDX, payload)
+
+
+def test_component_fields_must_fit_persistence_limits() -> None:
+    payload = json.loads((FIXTURES / "cyclonedx-1.7.json").read_text(encoding="utf-8"))
+    payload["components"][0]["name"] = "x" * 513
+    with pytest.raises(SBOMValidationError, match="storage limit"):
+        parse_sbom(SBOMDocument.Format.CYCLONEDX, payload)
+
+
+def test_self_referential_component_dependency_is_rejected() -> None:
+    payload = json.loads((FIXTURES / "cyclonedx-1.7.json").read_text(encoding="utf-8"))
+    for dependency in payload["dependencies"]:
+        if dependency["ref"] == "pkg-werkzeug":
+            dependency["dependsOn"] = ["pkg-werkzeug"]
+    with pytest.raises(SBOMValidationError, match="cannot reference itself"):
+        parse_sbom(SBOMDocument.Format.CYCLONEDX, payload)
+
+
+def test_duplicate_dependency_references_are_rejected() -> None:
+    payload = json.loads((FIXTURES / "cyclonedx-1.7.json").read_text(encoding="utf-8"))
+    payload["dependencies"].append({"ref": "pkg-werkzeug", "dependsOn": ["pkg-flask"]})
+    with pytest.raises(SBOMValidationError, match="duplicate dependency references"):
         parse_sbom(SBOMDocument.Format.CYCLONEDX, payload)
 
 

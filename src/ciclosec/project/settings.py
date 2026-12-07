@@ -14,6 +14,14 @@ from ciclosec.common.config import (
     resolve_environment_value,
 )
 
+
+def _environment_flag(name: str, default: bool) -> bool:
+    value = os.environ.get(name, str(default)).casefold()
+    if value not in {"true", "false"}:
+        raise ConfigurationError(f"{name} must be true or false")
+    return value == "true"
+
+
 BASE_DIR = Path(__file__).resolve().parents[3]
 load_dotenv(BASE_DIR / ".env")
 
@@ -60,6 +68,7 @@ INSTALLED_APPS = [
     "ciclosec.inventory.apps.InventoryConfig",
     "ciclosec.intelligence.apps.IntelligenceConfig",
     "ciclosec.findings.apps.FindingsConfig",
+    "ciclosec.notifications.apps.NotificationsConfig",
     "ciclosec.web.apps.WebConfig",
 ]
 
@@ -127,3 +136,15 @@ CELERY_BROKER_URL = celery_broker_url
 CELERY_RESULT_BACKEND = celery_result_backend_url
 CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_ACKS_LATE = True
+
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_HOST = os.environ.get("CICLOSEC_SMTP_HOST", "")
+EMAIL_PORT = int(os.environ.get("CICLOSEC_SMTP_PORT", "587"))
+EMAIL_HOST_USER = os.environ.get("CICLOSEC_SMTP_USERNAME", "")
+EMAIL_HOST_PASSWORD = os.environ.get("CICLOSEC_SMTP_PASSWORD", "")
+EMAIL_USE_TLS = _environment_flag("CICLOSEC_SMTP_USE_TLS", True)
+EMAIL_USE_SSL = _environment_flag("CICLOSEC_SMTP_USE_SSL", False)
+if EMAIL_USE_TLS and EMAIL_USE_SSL:
+    raise ConfigurationError("Configure SMTP STARTTLS or SSL, not both.")
+EMAIL_TIMEOUT = 5
+DEFAULT_FROM_EMAIL = os.environ.get("CICLOSEC_NOTIFICATION_FROM_EMAIL", "")

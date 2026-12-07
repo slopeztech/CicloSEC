@@ -21,11 +21,17 @@ from ciclosec.common.config import (
 )
 from ciclosec.common.settings_service import get_effective_config
 from ciclosec.findings.models import Finding
-from ciclosec.findings.services import CorrelationError, reevaluate_findings
+from ciclosec.findings.services import (
+    CorrelationError,
+    ensure_finding_identity,
+    reevaluate_findings,
+)
 from ciclosec.intelligence.merging import MergeConflict, lock_alias_roots, root_id
 from ciclosec.intelligence.models import Vulnerability, VulnerabilityAlias
 from ciclosec.inventory.models import ComponentOccurrence
 from ciclosec.inventory.sbom import SBOMValidationError, ingest_sbom, parse_sbom
+from ciclosec.notifications.models import NotificationRoute
+from ciclosec.notifications.services import notification_severity, record_event
 from ciclosec.scanners.adapters import (
     FindingScanResult,
     NormalizedFinding,
@@ -136,7 +142,32 @@ def persist_findings(
                     },
                 },
             )
-            del finding
+            identity = ensure_finding_identity(finding)
+            if (
+                was_created
+                and item.kind == Finding.Kind.VULNERABILITY
+                and scan_run.asset.project_id is not None
+            ):
+                canonical_id = (
+                    item.external_id
+                    or (vulnerability.canonical_id if vulnerability is not None else "")
+                )
+                record_event(
+                    event_type=NotificationRoute.EventType.NEW_VULNERABILITY,
+                    dedupe_key=(
+                        f"new-vulnerability:{identity.pk}"
+                        if identity is not None
+                        else f"new-finding:{finding.pk}"
+                    ),
+                    project_id=scan_run.asset.project_id,
+                    severity=notification_severity(item.severity),
+                    payload={
+                        "finding_id": finding.pk,
+                        "asset_id": scan_run.asset_id,
+                        "scan_run_id": scan_run.pk,
+                        "vulnerability_id": canonical_id,
+                    },
+                )
             created += int(was_created)
     return created
 

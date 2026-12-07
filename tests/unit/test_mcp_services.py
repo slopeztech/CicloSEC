@@ -462,10 +462,10 @@ def test_finding_source_status_does_not_add_queries_per_row(django_assert_num_qu
     client = APIClient()
     client.force_authenticate(user=user)
 
-    with django_assert_num_queries(3):
+    with django_assert_num_queries(5):
         response = list_findings()
     assert len(response.items) == 3
-    with django_assert_num_queries(2):
+    with django_assert_num_queries(5):
         api_response = client.get("/api/findings/")
     assert api_response.status_code == 200
     assert len(api_response.data) == 3

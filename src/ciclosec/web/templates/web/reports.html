@@ -36,7 +36,7 @@
                 {% if entry.end %}<div class="field-help">Hasta {{ entry.end|date:"SHORT_DATETIME_FORMAT" }} (exclusivo)</div>{% endif %}
                 {% if entry.affected_status %}<div class="field-help">Afectación: {{ entry.affected_status }}</div>{% endif %}
               </td>
-              <td>{{ entry.format|upper }}{% if entry.include_packages %} · paquetes{% endif %}{% if entry.include_evidence %} · evidencia{% endif %}</td>
+              <td>{{ entry.format|upper }}{% if entry.include_packages %} · paquetes{% endif %}{% if entry.include_evidence %} · evidencia{% endif %}{% if entry.include_project_metrics %} · tendencias{% endif %}</td>
               <td><div class="report-history-actions">
                 <a class="button button--secondary" href="{% url 'report-render' %}?{{ row.regenerate_query }}">Regenerar</a>
                 <form method="post" action="{% url 'report-delete' entry.pk %}">{% csrf_token %}<button class="button button--quiet" type="submit">Eliminar</button></form>

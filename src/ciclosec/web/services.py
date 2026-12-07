@@ -17,6 +17,7 @@ FINDING_PAGE_SIZE = 10
 
 def get_dashboard_summary(
     *,
+    actor_id: int | None = None,
     asset_id: int | None = None,
     affected_status: str | None = None,
     assets_page: int = 1,
@@ -42,21 +43,24 @@ def get_dashboard_summary(
         )
 
     return {
-        "coverage": asset_services.get_asset_coverage(),
+        "coverage": asset_services.get_asset_coverage(actor_id=actor_id),
         "assets": asset_services.list_assets(
             limit=ASSET_PAGE_SIZE,
             offset=(assets_page - 1) * ASSET_PAGE_SIZE,
+            actor_id=actor_id,
         ),
         "scans": scan_services.list_scan_history(
             asset_id=asset_id,
             limit=SCAN_PAGE_SIZE,
             offset=(scans_page - 1) * SCAN_PAGE_SIZE,
+            actor_id=actor_id,
         ),
         "findings": finding_services.list_finding_summaries(
             asset_id=asset_id,
             affected_status=affected_status,
             limit=FINDING_PAGE_SIZE,
             offset=(findings_page - 1) * FINDING_PAGE_SIZE,
+            actor_id=actor_id,
         ),
         "sources": sources,
     }

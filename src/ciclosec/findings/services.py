@@ -2,37 +2,53 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
+from collections import defaultdict
 from collections.abc import Iterable, Mapping
+from datetime import datetime, timedelta
 from typing import Any
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import F, Prefetch, Q, QuerySet
+from django.db.models import Exists, F, OuterRef, Prefetch, Q, QuerySet, Subquery
 from django.utils import timezone
 from packageurl import PackageURL
+from rest_framework.exceptions import PermissionDenied as DRFPermissionDenied
 
+from ciclosec.assets.access import project_isolation_enabled, visible_assets, visible_findings
 from ciclosec.assets.services import scan_source_status_for_asset
+from ciclosec.common.permissions import lock_project_operator
 from ciclosec.common.settings_service import lock_mcp_permission
 from ciclosec.findings.models import (
     Finding,
     FindingDecision,
     FindingDecisionEvent,
+    FindingIdentity,
+    PolicyViolationReview,
+    PolicyViolationReviewEvent,
     RiskAssessment,
+    SecurityPolicyViolation,
 )
-from ciclosec.intelligence.merging import MergeConflict, lock_alias_roots, root_id
+from ciclosec.intelligence.merging import MergeConflict, group_ids, lock_alias_roots, root_id
 from ciclosec.intelligence.models import (
     AdvisoryRecord,
     IntelligenceSource,
+    PrivateAdvisoryRevision,
     Vulnerability,
     VulnerabilityAlias,
 )
 from ciclosec.intelligence.providers import DISTRIBUTION_OSV_ECOSYSTEMS
+from ciclosec.intelligence.versioning import compare_distribution_versions
+from ciclosec.inventory.models import Component, ComponentOccurrence
+from ciclosec.notifications.models import NotificationEvent, NotificationRoute
+from ciclosec.notifications.services import record_event
 
 RISK_POLICY_VERSION = "risk-v1"
 MAX_CORRELATION_EVIDENCE = 50
+MAX_REVIEW_EXPIRY = timedelta(days=1825)
 _NUMERIC_VERSION = re.compile(r"^[vV]?([0-9]+(?:\.[0-9]+)*)(?:\+[A-Za-z0-9.-]+)?$")
 _VERSION_CLAUSE = re.compile(r"^(<=|>=|==|!=|=|<|>)\s*(\S+)$")
 _ECOSYSTEMS = {
@@ -61,11 +77,182 @@ _ECOSYSTEMS = {
     "swifturl": "swift",
     "ubuntu": "deb",
     "pub": "pub",
+    "red hat": "rpm",
+    "redhat": "rpm",
+    "rpm": "rpm",
+    "rhel": "rpm",
 }
 
 
 class CorrelationError(RuntimeError):
     """Persisted intelligence or finding data cannot be correlated safely."""
+
+
+def discover_sbom_findings(*, batch_size: int = 500) -> int:
+    """Create idempotent findings for SBOM occurrences matching active advisories."""
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+        raise ValueError("Batch size must be a positive integer.")
+
+    records = list(
+        AdvisoryRecord.objects.filter(is_active=True)
+        .exclude(vulnerability_id__isnull=True)
+        .select_related("vulnerability")
+        .order_by("pk")
+    )
+    component_index: dict[tuple[str, str], list[int]] = defaultdict(list)
+    component_ecosystems: dict[int, str] = {}
+    component_raw_ecosystems: dict[int, str] = {}
+    component_names: dict[int, str] = {}
+    component_purls: dict[int, str] = {}
+    for component in Component.objects.only(
+        "pk", "ecosystem", "name", "purl"
+    ).iterator(chunk_size=2000):
+        ecosystem = _canonical_ecosystem(component.ecosystem)
+        if ecosystem:
+            component_ecosystems[component.pk] = ecosystem
+            component_raw_ecosystems[component.pk] = component.ecosystem
+            component_names[component.pk] = component.name
+            component_purls[component.pk] = component.purl or ""
+            component_index[
+                (ecosystem, _canonical_package_name(component.name, ecosystem))
+            ].append(component.pk)
+
+    scopes_by_component: dict[
+        int, list[tuple[AdvisoryRecord, str, str, Mapping[str, Any]]]
+    ] = defaultdict(list)
+    for record in records:
+        scopes, _unknown_scopes = _package_scopes([record])
+        for scoped_record, ecosystem, package_name, scope in scopes:
+            canonical_ecosystem = _canonical_ecosystem(ecosystem)
+            if not canonical_ecosystem:
+                continue
+            component_ids = component_index.get(
+                (
+                    canonical_ecosystem,
+                    _canonical_package_name(package_name, canonical_ecosystem),
+                ),
+                [],
+            )
+            if record.provider in DISTRIBUTION_OSV_ECOSYSTEMS:
+                distribution_ecosystems: dict[str, str] = {
+                    AdvisoryRecord.Provider.DEBIAN_OSV: "deb",
+                    AdvisoryRecord.Provider.UBUNTU_OSV: "deb",
+                    AdvisoryRecord.Provider.REDHAT_OSV: "rpm",
+                    AdvisoryRecord.Provider.ALPINE_OSV: "apk",
+                }
+                expected_ecosystem = distribution_ecosystems[record.provider]
+                component_ids = [
+                    component_id
+                    for component_id in component_ids
+                    if component_ecosystems.get(component_id) == expected_ecosystem
+                ]
+            for component_id in component_ids:
+                if (
+                    record.provider in DISTRIBUTION_OSV_ECOSYSTEMS
+                    or _distribution_context(ecosystem) is not None
+                ) and _distribution_package_identity_matches(
+                    component_raw_ecosystems[component_id],
+                    component_names[component_id],
+                    component_purls[component_id],
+                    ecosystem,
+                    package_name,
+                ) is not True:
+                    continue
+                scopes_by_component[component_id].append(
+                    (scoped_record, ecosystem, package_name, scope)
+                )
+
+    if not scopes_by_component:
+        return 0
+
+    root_ids = {
+        root_id(record.vulnerability)
+        for record in records
+        if record.vulnerability_id is not None
+    }
+    vulnerabilities = Vulnerability.objects.in_bulk(root_ids)
+    created = 0
+    occurrences = (
+        ComponentOccurrence.objects.filter(component_id__in=scopes_by_component)
+        .select_related("component", "sbom_document__scan_run__asset")
+        .order_by("pk")
+    )
+    for occurrence in occurrences.iterator(chunk_size=batch_size):
+        candidates: dict[int, set[str]] = defaultdict(set)
+        for record, advisory_ecosystem, advisory_name, scope in scopes_by_component[
+            occurrence.component_id
+        ]:
+            if _package_identity_matches(
+                occurrence.component.ecosystem,
+                occurrence.component.name,
+                advisory_ecosystem,
+                advisory_name,
+            ) is not True:
+                continue
+            version_result, _confidence = _scope_version_result(
+                record, occurrence.version, scope
+            )
+            if version_result is False:
+                continue
+            if record.vulnerability_id is not None:
+                candidates[root_id(record.vulnerability)].add(record.external_id)
+
+        scan = occurrence.sbom_document.scan_run
+        for vulnerability_id, advisory_ids in candidates.items():
+            vulnerability = vulnerabilities.get(vulnerability_id)
+            if vulnerability is None:
+                raise CorrelationError("Advisory references an unavailable vulnerability")
+            if Finding.objects.filter(
+                component_occurrence=occurrence,
+                vulnerability_id__in=group_ids(vulnerability),
+            ).exists():
+                continue
+            fingerprint = hashlib.sha256(
+                f"continuous:{occurrence.pk}:{vulnerability_id}".encode()
+            ).hexdigest()
+            with transaction.atomic():
+                finding, was_created = Finding.objects.get_or_create(
+                    scan_run=scan,
+                    fingerprint=fingerprint,
+                    defaults={
+                        "asset_id": scan.asset_id,
+                        "component_occurrence": occurrence,
+                        "vulnerability": vulnerability,
+                        "source": Finding.Source.CONTINUOUS_INTELLIGENCE,
+                        "kind": Finding.Kind.VULNERABILITY,
+                        "external_id": vulnerability.canonical_id,
+                        "package_name": occurrence.component.name,
+                        "package_version": occurrence.version,
+                        "title": (vulnerability.description or vulnerability.canonical_id)[:1024],
+                        "evidence": {
+                            "detection": {
+                                "method": "continuous_sbom",
+                                "advisory_ids": sorted(advisory_ids),
+                            }
+                        }
+                    },
+                )
+                identity = ensure_finding_identity(finding)
+                project_id = scan.asset.project_id
+                if was_created and project_id is not None:
+                    record_event(
+                        event_type=NotificationRoute.EventType.NEW_VULNERABILITY,
+                        dedupe_key=(
+                            f"new-vulnerability:{identity.pk}"
+                            if identity is not None
+                            else f"new-finding:{finding.pk}"
+                        ),
+                        project_id=project_id,
+                        severity=NotificationEvent.Severity.INFORMATIONAL,
+                        payload={
+                            "finding_id": finding.pk,
+                            "asset_id": scan.asset_id,
+                            "scan_run_id": scan.pk,
+                            "vulnerability_id": vulnerability.canonical_id,
+                        },
+                    )
+            created += int(was_created)
+    return created
 
 
 def _numeric_version(value: str) -> tuple[int, ...] | None:
@@ -115,20 +302,33 @@ def _evaluate_specifier(version: str, expression: str) -> bool | None:
     return True
 
 
-def _evaluate_osv_range(version: str, affected_range: Mapping[str, Any]) -> bool | None:
+def _evaluate_osv_range(
+    version: str,
+    affected_range: Mapping[str, Any],
+    *,
+    ecosystem: str | None = None,
+) -> bool | None:
     range_type = affected_range.get("type")
     events = affected_range.get("events")
-    version_parts = _numeric_version(version)
-    if (
-        range_type != "SEMVER"
-        or not isinstance(events, list)
-        or not events
-        or version_parts is None
-    ):
+    if not isinstance(events, list) or not events:
+        return None
+    if range_type == "SEMVER":
+        if _numeric_version(version) is None:
+            return None
+
+        def compare(left: str, right: str) -> int | None:
+            return _compare_versions(left, right)
+
+    elif range_type == "ECOSYSTEM" and ecosystem:
+
+        def compare(left: str, right: str) -> int | None:
+            return compare_distribution_versions(ecosystem, left, right)
+
+    else:
         return None
 
     interval_open = False
-    lower_bound: tuple[int, ...] | None = None
+    lower_bound: str | None = None
     saw_interval = False
     for event in events:
         if not isinstance(event, dict):
@@ -147,31 +347,38 @@ def _evaluate_osv_range(version: str, affected_range: Mapping[str, Any]) -> bool
                 return None
             interval_open = True
             saw_interval = True
-            lower_bound = None if event_version == "0" else _numeric_version(event_version)
-            if event_version != "0" and lower_bound is None:
+            lower_bound = None if event_version == "0" else event_version
+            if event_version != "0" and compare(event_version, event_version) is None:
                 return None
             continue
         if event_name == "limit" or not interval_open:
             return None
-        upper_bound = _numeric_version(event_version)
-        if upper_bound is None:
+        if compare(event_version, event_version) is None:
             return None
-        lower_matches = lower_bound is None or version_parts >= lower_bound
+        lower_comparison = compare(version, lower_bound) if lower_bound is not None else 0
+        upper_comparison = compare(version, event_version)
+        if lower_comparison is None or upper_comparison is None:
+            return None
+        lower_matches = lower_comparison >= 0
         inclusive_upper = event_name == "last_affected"
-        upper_matches = (
-            version_parts <= upper_bound if inclusive_upper else version_parts < upper_bound
-        )
+        upper_matches = upper_comparison <= 0 if inclusive_upper else upper_comparison < 0
         if lower_matches and upper_matches:
             return True
         interval_open = False
         lower_bound = None
 
     if interval_open:
-        return lower_bound is None or version_parts >= lower_bound
+        lower_comparison = compare(version, lower_bound) if lower_bound is not None else 0
+        return None if lower_comparison is None else lower_comparison >= 0
     return False if saw_interval else None
 
 
-def _evaluate_osv_affected(version: str, affected: Mapping[str, Any]) -> tuple[bool | None, str]:
+def _evaluate_osv_affected(
+    version: str,
+    affected: Mapping[str, Any],
+    *,
+    ecosystem: str | None = None,
+) -> tuple[bool | None, str]:
     versions = affected.get("versions", [])
     ranges = affected.get("ranges", [])
     if not isinstance(versions, list) or not isinstance(ranges, list):
@@ -186,7 +393,7 @@ def _evaluate_osv_affected(version: str, affected: Mapping[str, Any]) -> tuple[b
         if not isinstance(item, dict):
             range_results.append(None)
             continue
-        range_results.append(_evaluate_osv_range(version, item))
+        range_results.append(_evaluate_osv_range(version, item, ecosystem=ecosystem))
     if any(result is True for result in range_results):
         return True, Finding.Confidence.MEDIUM
     if range_results and all(result is False for result in range_results):
@@ -197,7 +404,7 @@ def _evaluate_osv_affected(version: str, affected: Mapping[str, Any]) -> tuple[b
 
 
 def _canonical_ecosystem(value: str) -> str:
-    normalized = value.strip().casefold()
+    normalized = value.strip().casefold().partition(":")[0].strip()
     return _ECOSYSTEMS.get(normalized, "")
 
 
@@ -224,6 +431,95 @@ def _package_identity_matches(
         finding_name,
         local_ecosystem,
     ) == _canonical_package_name(advisory_name, source_ecosystem)
+
+
+def _distribution_context(value: str) -> tuple[str, str | None] | None:
+    normalized = value.strip().casefold().replace("_", "-")
+    prefixes = (
+        ("red hat", "redhat"),
+        ("red-hat", "redhat"),
+        ("redhat", "redhat"),
+        ("rhel", "redhat"),
+        ("debian", "debian"),
+        ("ubuntu", "ubuntu"),
+        ("alpine", "alpine"),
+    )
+    for prefix, family in prefixes:
+        if normalized == prefix:
+            return family, None
+        if normalized.startswith(prefix + ":") or normalized.startswith(prefix + "-"):
+            release = normalized[len(prefix) + 1 :]
+            return family, release or None
+    return None
+
+
+def _distribution_package_identity_matches(
+    local_ecosystem: str,
+    local_name: str,
+    local_purl: str,
+    advisory_ecosystem: str,
+    advisory_name: str,
+) -> bool | None:
+    source_context = _distribution_context(advisory_ecosystem)
+    if source_context is None:
+        return _package_identity_matches(
+            local_ecosystem,
+            local_name,
+            advisory_ecosystem,
+            advisory_name,
+        )
+
+    local_context = _distribution_context(local_ecosystem)
+    purl_type = ""
+    if local_purl:
+        try:
+            package_url = PackageURL.from_string(local_purl)
+        except ValueError:
+            return None
+        purl_type = package_url.type.casefold()
+        qualifiers = package_url.qualifiers or {}
+        distro = qualifiers.get("distro")
+        if isinstance(distro, str):
+            local_context = _distribution_context(distro)
+        if local_context is None and package_url.namespace:
+            local_context = _distribution_context(package_url.namespace)
+
+    source_family, source_release = source_context
+    if source_family in {"debian", "ubuntu"}:
+        expected_purl_type = "deb"
+    elif source_family == "redhat":
+        expected_purl_type = "rpm"
+    else:
+        expected_purl_type = "apk"
+    if purl_type and purl_type != expected_purl_type:
+        return None
+    if local_context is None:
+        return None
+    local_family, local_release = local_context
+    if local_family != source_family:
+        return False
+    if source_release is None or local_release is None:
+        return None
+    if source_release != local_release:
+        if (
+            source_family == "redhat"
+            and source_release.split(".", 1)[0] == local_release.split(".", 1)[0]
+        ):
+            pass
+        else:
+            return False
+    return local_name.strip().casefold() == advisory_name.strip().casefold()
+
+
+def _finding_package_url(finding: Finding) -> str:
+    if finding.component_occurrence is not None:
+        return finding.component_occurrence.component.purl or ""
+    evidence = finding.evidence
+    if isinstance(evidence, dict):
+        package_url = evidence.get("package_url")
+        if isinstance(package_url, str):
+            return package_url
+    return ""
 
 
 def _finding_package(finding: Finding) -> tuple[str, str, str]:
@@ -357,7 +653,15 @@ def _scope_version_result(
         record.provider == AdvisoryRecord.Provider.OSV
         or record.provider in DISTRIBUTION_OSV_ECOSYSTEMS
     ):
-        return _evaluate_osv_affected(version, scope)
+        package = scope.get("package")
+        ecosystem = package.get("ecosystem") if isinstance(package, dict) else None
+        if not isinstance(ecosystem, str) or not ecosystem:
+            ecosystem = DISTRIBUTION_OSV_ECOSYSTEMS.get(record.provider)
+        return _evaluate_osv_affected(
+            version,
+            scope,
+            ecosystem=ecosystem if isinstance(ecosystem, str) else None,
+        )
     expression = scope.get("vulnerable_version_range")
     if not isinstance(expression, str) or not expression:
         return None, Finding.Confidence.LOW
@@ -365,10 +669,80 @@ def _scope_version_result(
     return result, Finding.Confidence.MEDIUM if result is not None else Finding.Confidence.LOW
 
 
+def _private_advisory_results(
+    finding: Finding,
+    revisions: list[PrivateAdvisoryRevision],
+) -> tuple[list[tuple[bool | None, str]], list[dict[str, Any]], bool]:
+    if not revisions:
+        return [], [], False
+    local_ecosystem, local_name, local_version = _finding_package(finding)
+    if not local_name or not _canonical_ecosystem(local_ecosystem):
+        return (
+            [(None, Finding.Confidence.LOW)],
+            [
+                {
+                    "provider": "private_project",
+                    "advisory_id": revision.advisory.advisory_id,
+                    "package": revision.package_name,
+                    "ecosystem": revision.ecosystem,
+                    "package_matches": None,
+                    "version_result": None,
+                    "scope_incomplete": not revision.affected_scope_complete,
+                }
+                for revision in revisions[:MAX_CORRELATION_EVIDENCE]
+            ],
+            True,
+        )
+
+    results: list[tuple[bool | None, str]] = []
+    evidence: list[dict[str, Any]] = []
+    unresolved_identity = False
+    for revision in revisions:
+        package_matches = _package_identity_matches(
+            local_ecosystem,
+            local_name,
+            revision.ecosystem,
+            revision.package_name,
+        )
+        version_result: bool | None = None
+        confidence = Finding.Confidence.LOW
+        if package_matches is None:
+            unresolved_identity = True
+        elif package_matches:
+            versions = revision.affected_versions
+            if not isinstance(versions, list) or any(
+                not isinstance(version, str) for version in versions
+            ):
+                unresolved_identity = True
+            elif local_version and local_version in versions:
+                version_result = True
+                confidence = Finding.Confidence.HIGH
+            elif local_version and revision.affected_scope_complete and versions:
+                version_result = False
+                confidence = Finding.Confidence.HIGH
+            else:
+                unresolved_identity = True
+            results.append((version_result, confidence))
+        if len(evidence) < MAX_CORRELATION_EVIDENCE:
+            evidence.append(
+                {
+                    "provider": "private_project",
+                    "advisory_id": revision.advisory.advisory_id,
+                    "package": revision.package_name,
+                    "ecosystem": revision.ecosystem,
+                    "package_matches": package_matches,
+                    "version_result": version_result,
+                    "scope_incomplete": not revision.affected_scope_complete,
+                }
+            )
+    return results, evidence, unresolved_identity
+
+
 def _evaluate_applicability(
     finding: Finding,
     records: list[AdvisoryRecord],
     source_statuses: Mapping[str, str],
+    private_revisions: list[PrivateAdvisoryRevision] | None = None,
 ) -> tuple[str, str, list[dict[str, Any]]]:
     if finding.kind in {
         Finding.Kind.SECRET,
@@ -389,6 +763,10 @@ def _evaluate_applicability(
 
     scopes, unknown_scope_records = _package_scopes(records)
     unknown_scope = bool(unknown_scope_records)
+    private_results, private_evidence, unresolved_private = _private_advisory_results(
+        finding,
+        private_revisions or [],
+    )
     incomplete_scope_evidence = [
         {
             "provider": record.provider,
@@ -406,16 +784,21 @@ def _evaluate_applicability(
         for record in records
         if record.pk in unknown_scope_records
     ][:MAX_CORRELATION_EVIDENCE]
-    if not scopes:
+    if not scopes and not private_results:
         status = (
             Finding.AffectedStatus.POTENTIAL
-            if unknown_scope
+            if unknown_scope or unresolved_private
             else Finding.AffectedStatus.PENDING_VERIFICATION
         )
-        confidence = Finding.Confidence.LOW if unknown_scope else Finding.Confidence.UNKNOWN
-        return status, confidence, incomplete_scope_evidence
+        confidence = (
+            Finding.Confidence.LOW
+            if unknown_scope or unresolved_private
+            else Finding.Confidence.UNKNOWN
+        )
+        return status, confidence, [*incomplete_scope_evidence, *private_evidence]
 
     local_ecosystem, local_name, local_version = _finding_package(finding)
+    local_purl = _finding_package_url(finding)
     if not local_name or not _canonical_ecosystem(local_ecosystem):
         return (
             Finding.AffectedStatus.POTENTIAL,
@@ -424,18 +807,28 @@ def _evaluate_applicability(
         )
 
     matched_results: list[tuple[bool | None, str]] = []
-    evidence = list(incomplete_scope_evidence)
-    unresolved_identity = unknown_scope
+    evidence = [*incomplete_scope_evidence, *private_evidence]
+    matched_results = list(private_results)
+    unresolved_identity = unknown_scope or unresolved_private
     for record, ecosystem, package_name, scope in scopes:
-        distribution_names = {"deb", "debian", "ubuntu", "apk", "alpine", "rpm", "red hat"}
-        local_family = local_ecosystem.strip().casefold().split(":", 1)[0]
-        source_family = ecosystem.strip().casefold().split(":", 1)[0]
         if (
             record.provider in DISTRIBUTION_OSV_ECOSYSTEMS
-            or local_family in distribution_names
-            or source_family in distribution_names
+            or _distribution_context(local_ecosystem) is not None
+            or _distribution_context(ecosystem) is not None
         ):
-            identity_matches = None
+            if (
+                record.provider in DISTRIBUTION_OSV_ECOSYSTEMS
+                and _distribution_context(ecosystem) is None
+            ):
+                identity_matches = None
+            else:
+                identity_matches = _distribution_package_identity_matches(
+                    local_ecosystem,
+                    local_name,
+                    local_purl,
+                    ecosystem,
+                    package_name,
+                )
         else:
             identity_matches = _package_identity_matches(
                 local_ecosystem,
@@ -709,6 +1102,90 @@ class FindingDecisionError(RuntimeError):
 
 
 @transaction.atomic
+def ensure_finding_identity(finding: Finding) -> FindingIdentity | None:
+    """Attach the exact project/CVE/PURL identity used for review inheritance."""
+    if (
+        finding.kind != Finding.Kind.VULNERABILITY
+        or finding.asset.project_id is None
+        or finding.vulnerability_id is None
+    ):
+        return None
+    component_purl = ""
+    occurrence = finding.component_occurrence
+    if occurrence is not None and occurrence.component.purl is not None:
+        component_purl = occurrence.component.purl
+    elif isinstance(finding.evidence, dict):
+        package_url = finding.evidence.get("package_url")
+        if isinstance(package_url, str):
+            component_purl = package_url
+    if not component_purl:
+        return None
+
+    vulnerability = finding.vulnerability
+    if vulnerability is None:
+        return None
+    canonical_vulnerability = Vulnerability.objects.get(pk=root_id(vulnerability))
+    digest = hashlib.sha256(
+        f"{canonical_vulnerability.canonical_id}\0{component_purl}".encode()
+    ).hexdigest()
+    identity, _created = FindingIdentity.objects.get_or_create(
+        project_id=finding.asset.project_id,
+        identity_sha256=digest,
+        defaults={
+            "canonical_vulnerability_id": canonical_vulnerability.canonical_id,
+            "component_purl": component_purl,
+        },
+    )
+    if (
+        identity.canonical_vulnerability_id != canonical_vulnerability.canonical_id
+        or identity.component_purl != component_purl
+    ):
+        raise CorrelationError("Finding identity digest collision.")
+    if finding.identity_id != identity.pk:
+        Finding.objects.filter(pk=finding.pk).update(identity=identity)
+        finding.identity = identity
+    return identity
+
+
+def effective_finding_decision(finding: Finding) -> FindingDecision | None:
+    """Resolve the latest review for this finding's exact project-scoped identity."""
+    if finding.identity_id is None:
+        return getattr(finding, "decision", None)
+    identity = getattr(finding, "identity", None)
+    cached = getattr(identity, "prefetched_decisions", None)
+    if cached is not None:
+        return cached[0] if cached else None
+    return (
+        FindingDecision.objects.filter(identity_id=finding.identity_id)
+        .select_related("assignee", "decided_by")
+        .order_by("-updated_at", "-pk")
+        .first()
+    )
+
+
+def serialize_finding_decision(
+    decision: FindingDecision, *, finding_id: int,
+) -> dict[str, Any]:
+    is_expired = decision.expires_at is not None and decision.expires_at <= timezone.now()
+    return {
+        "status": decision.status,
+        "effective_status": (
+            FindingDecision.Status.OPEN if is_expired else decision.status
+        ),
+        "assignee_id": decision.assignee_id,
+        "decided_by_id": decision.decided_by_id,
+        "reason": decision.reason,
+        "justification_type": decision.justification_type,
+        "comment": decision.comment,
+        "expires_at": decision.expires_at,
+        "is_expired": is_expired,
+        "is_inherited": decision.finding_id != finding_id,
+        "identity_id": decision.identity_id,
+        "updated_at": decision.updated_at,
+    }
+
+
+@transaction.atomic
 def review_finding(
     *,
     finding_id: int,
@@ -716,6 +1193,9 @@ def review_finding(
     reason: str,
     actor: Any,
     assignee: Any | None = None,
+    justification_type: str = FindingDecision.JustificationType.OTHER,
+    comment: str = "",
+    expires_at: datetime | None = None,
     require_staff: bool = False,
     require_mcp_permission: bool = False,
 ) -> FindingDecision:
@@ -727,20 +1207,37 @@ def review_finding(
         raise FindingDecisionError("A reason is required")
     if status == FindingDecision.Status.ASSIGNED and assignee is None:
         raise FindingDecisionError("An assignee is required")
+    if justification_type not in FindingDecision.JustificationType.values:
+        raise FindingDecisionError("Unsupported human review justification")
+    comment = comment.strip()
+    if len(comment) > 4000:
+        raise FindingDecisionError("Human review comment is too long")
+    if expires_at is not None and (
+        expires_at <= timezone.now()
+        or expires_at > timezone.now() + MAX_REVIEW_EXPIRY
+    ):
+        raise FindingDecisionError("Review expiration must be within five years")
 
     if not actor.is_authenticated or actor.pk is None:
         raise PermissionDenied("An active operator is required.")
     if require_mcp_permission:
         lock_mcp_permission("allow_finding_decisions")
-    role = (
-        Q(is_staff=True)
-        if require_staff or require_mcp_permission
-        else Q(is_staff=True) | Q(is_superuser=True)
-    )
+    asset_id = Finding.objects.values_list("asset_id", flat=True).filter(pk=finding_id).first()
+    if asset_id is None:
+        raise FindingDecisionError("Finding not found")
+    try:
+        lock_project_operator(actor, asset_id)
+    except DRFPermissionDenied as error:
+        raise PermissionDenied("An active operator is required.") from error
+    role = Q(is_active=True)
+    if require_staff or require_mcp_permission:
+        role &= Q(is_staff=True)
+    elif not project_isolation_enabled():
+        role &= Q(is_staff=True) | Q(is_superuser=True)
     authorized_actor = (
         get_user_model()
         .objects.select_for_update()
-        .filter(role, pk=actor.pk, is_active=True)
+        .filter(role, pk=actor.pk)
         .first()
     )
     if authorized_actor is None:
@@ -748,23 +1245,174 @@ def review_finding(
     finding = Finding.objects.select_for_update().filter(pk=finding_id).first()
     if finding is None:
         raise FindingDecisionError("Finding not found")
+    identity = ensure_finding_identity(finding)
+    if identity is not None:
+        identity = FindingIdentity.objects.select_for_update().get(pk=identity.pk)
+    previous_decision = (
+        FindingDecision.objects.filter(identity=identity)
+        .order_by("-updated_at", "-pk")
+        .first()
+        if identity is not None
+        else FindingDecision.objects.filter(finding=finding).first()
+    )
+    previous_is_active = previous_decision is not None and (
+        previous_decision.expires_at is None
+        or previous_decision.expires_at > timezone.now()
+    )
+    if (
+        status == FindingDecision.Status.OPEN
+        and previous_is_active
+        and previous_decision is not None
+        and previous_decision.status != FindingDecision.Status.OPEN
+    ):
+        event_type = FindingDecisionEvent.EventType.REVOCATION
+    elif status in {
+        FindingDecision.Status.ACCEPTED_RISK,
+        FindingDecision.Status.FALSE_POSITIVE,
+        FindingDecision.Status.CLOSED,
+    }:
+        event_type = FindingDecisionEvent.EventType.APPROVAL
+    else:
+        event_type = FindingDecisionEvent.EventType.DECISION
     decision, _ = FindingDecision.objects.update_or_create(
         finding=finding,
         defaults={
+            "identity": identity,
             "status": status,
             "assignee": assignee,
             "decided_by": authorized_actor,
             "reason": reason,
+            "justification_type": justification_type,
+            "comment": comment,
+            "expires_at": expires_at,
         },
     )
     FindingDecisionEvent.objects.create(
         finding=finding,
+        identity=identity,
+        event_type=event_type,
         status=status,
         assignee=assignee,
         actor=authorized_actor,
         reason=reason,
+        justification_type=justification_type,
+        comment=comment,
+        expires_at=expires_at,
     )
     return decision
+
+
+@transaction.atomic
+def review_policy_violation(
+    *,
+    violation_id: int,
+    status: str,
+    reason: str,
+    actor: Any,
+    assignee: Any | None = None,
+    justification_type: str = FindingDecision.JustificationType.OTHER,
+    comment: str = "",
+    expires_at: datetime | None = None,
+    require_staff: bool = False,
+    require_mcp_permission: bool = False,
+) -> PolicyViolationReview:
+    """Record an audited review without changing the technical policy outcome."""
+    if status not in FindingDecision.Status.values:
+        raise FindingDecisionError("Unsupported policy review status")
+    reason = reason.strip()
+    comment = comment.strip()
+    if not reason:
+        raise FindingDecisionError("A reason is required")
+    if status == FindingDecision.Status.ASSIGNED and assignee is None:
+        raise FindingDecisionError("An assignee is required")
+    if justification_type not in FindingDecision.JustificationType.values:
+        raise FindingDecisionError("Unsupported policy review justification")
+    if len(comment) > 4000:
+        raise FindingDecisionError("Policy review comment is too long")
+    if expires_at is not None and (
+        expires_at <= timezone.now()
+        or expires_at > timezone.now() + MAX_REVIEW_EXPIRY
+    ):
+        raise FindingDecisionError("Review expiration must be within five years")
+    if not actor.is_authenticated or actor.pk is None:
+        raise PermissionDenied("An active operator is required.")
+    if require_mcp_permission:
+        lock_mcp_permission("allow_finding_decisions")
+    asset_id = (
+        SecurityPolicyViolation.objects.filter(pk=violation_id)
+        .values_list("evaluation__asset_id", flat=True)
+        .first()
+    )
+    if asset_id is None:
+        raise FindingDecisionError("Policy violation not found")
+    try:
+        lock_project_operator(actor, asset_id)
+    except DRFPermissionDenied as error:
+        raise PermissionDenied("An active operator is required.") from error
+    role = Q(is_active=True)
+    if require_staff or require_mcp_permission:
+        role &= Q(is_staff=True)
+    elif not project_isolation_enabled():
+        role &= Q(is_staff=True) | Q(is_superuser=True)
+    authorized_actor = (
+        get_user_model()
+        .objects.select_for_update()
+        .filter(role, pk=actor.pk)
+        .first()
+    )
+    if authorized_actor is None:
+        raise PermissionDenied("An active operator is required.")
+    violation = (
+        SecurityPolicyViolation.objects.select_for_update()
+        .select_related("evaluation__asset")
+        .filter(pk=violation_id, evaluation__asset_id=asset_id)
+        .first()
+    )
+    if violation is None:
+        raise FindingDecisionError("Policy violation not found")
+    previous = PolicyViolationReview.objects.filter(violation=violation).first()
+    previous_is_active = previous is not None and (
+        previous.expires_at is None or previous.expires_at > timezone.now()
+    )
+    if (
+        status == FindingDecision.Status.OPEN
+        and previous_is_active
+        and previous is not None
+        and previous.status != FindingDecision.Status.OPEN
+    ):
+        event_type = FindingDecisionEvent.EventType.REVOCATION
+    elif status in {
+        FindingDecision.Status.ACCEPTED_RISK,
+        FindingDecision.Status.FALSE_POSITIVE,
+        FindingDecision.Status.CLOSED,
+    }:
+        event_type = FindingDecisionEvent.EventType.APPROVAL
+    else:
+        event_type = FindingDecisionEvent.EventType.DECISION
+    review, _created = PolicyViolationReview.objects.update_or_create(
+        violation=violation,
+        defaults={
+            "status": status,
+            "justification_type": justification_type,
+            "reason": reason,
+            "comment": comment,
+            "assignee": assignee,
+            "decided_by": authorized_actor,
+            "expires_at": expires_at,
+        },
+    )
+    PolicyViolationReviewEvent.objects.create(
+        violation=violation,
+        event_type=event_type,
+        status=status,
+        justification_type=justification_type,
+        reason=reason,
+        comment=comment,
+        assignee=assignee,
+        actor=authorized_actor,
+        expires_at=expires_at,
+    )
+    return review
 
 
 @transaction.atomic
@@ -787,6 +1435,28 @@ def reevaluate_findings(
     if vulnerability_ids is not None:
         findings = findings.filter(vulnerability_id__in=vulnerability_ids)
     source_statuses = dict(IntelligenceSource.objects.values_list("provider", "status"))
+    project_ids = set(
+        findings.exclude(asset__project_id__isnull=True).values_list(
+            "asset__project_id", flat=True
+        )
+    )
+    latest_private_revision = PrivateAdvisoryRevision.objects.filter(
+        advisory_id=OuterRef("advisory_id")
+    ).order_by("-version").values("pk")[:1]
+    private_revisions_by_project: dict[int, list[PrivateAdvisoryRevision]] = defaultdict(list)
+    if project_ids:
+        current_private_revisions = (
+            PrivateAdvisoryRevision.objects.filter(
+                pk=Subquery(latest_private_revision),
+                status=PrivateAdvisoryRevision.Status.PUBLISHED,
+                advisory__project_id__in=project_ids,
+                related_vulnerability__isnull=False,
+            )
+            .select_related("advisory")
+            .order_by("advisory__project_id", "related_vulnerability_id", "pk")
+        )
+        for revision in current_private_revisions:
+            private_revisions_by_project[revision.advisory.project_id].append(revision)
     evaluated_at = timezone.now()
     evaluated = 0
     for finding in findings.iterator(chunk_size=200):
@@ -794,19 +1464,30 @@ def reevaluate_findings(
         if vulnerability is not None and finding.vulnerability_id != vulnerability.pk:
             finding.vulnerability = vulnerability
         records: list[AdvisoryRecord] = []
+        private_revisions: list[PrivateAdvisoryRevision] = []
         if finding.vulnerability is not None:
             root = finding.vulnerability.merged_into or finding.vulnerability
             group = [root, *root.merged_members.all()]
+            group_ids_for_vulnerability = {member.pk for member in group}
             records = [
                 record
                 for member in group
                 for record in member.advisory_records.all()
                 if record.is_active
             ]
+            if finding.asset.project_id is not None:
+                private_revisions = [
+                    revision
+                    for revision in private_revisions_by_project.get(
+                        finding.asset.project_id, []
+                    )
+                    if revision.related_vulnerability_id in group_ids_for_vulnerability
+                ]
         affected_status, confidence, correlation_evidence = _evaluate_applicability(
             finding,
             records,
             source_statuses,
+            private_revisions,
         )
         evidence = finding.evidence
         if not isinstance(evidence, dict):
@@ -850,15 +1531,27 @@ def recent_decision_events_prefetch() -> Prefetch[str, QuerySet[FindingDecisionE
     return Prefetch(
         "decision_events",
         queryset=FindingDecisionEvent.objects.order_by("-created_at", "-id")[:50],
-        to_attr="recent_decision_events",
+        to_attr="recent_finding_decision_events",
     )
 
 
 def recent_decision_events(finding: Finding) -> list[FindingDecisionEvent]:
-    events: list[FindingDecisionEvent] | None = getattr(finding, "recent_decision_events", None)
+    identity = getattr(finding, "identity", None)
+    if identity is not None:
+        events: list[FindingDecisionEvent] | None = getattr(
+            identity, "prefetched_review_events", None
+        )
+        if events is None:
+            return list(identity.review_events.select_related("actor", "assignee").order_by(
+                "-created_at", "-id"
+            )[:50])
+        return [event for event in events if isinstance(event, FindingDecisionEvent)]
+    events = getattr(finding, "recent_finding_decision_events", None)
     if events is None:
-        return list(finding.decision_events.order_by("-created_at", "-id")[:50])
-    return events
+        return list(finding.decision_events.select_related("actor", "assignee").order_by(
+            "-created_at", "-id"
+        )[:50])
+    return [event for event in events if isinstance(event, FindingDecisionEvent)]
 
 
 def list_finding_summaries(
@@ -872,6 +1565,7 @@ def list_finding_summaries(
     search: str | None = None,
     scan_id: int | None = None,
     sort: str = "recent",
+    actor_id: int | None = None,
 ) -> dict[str, Any]:
     """Return bounded, redacted finding and risk summaries."""
     if affected_status is not None and affected_status not in Finding.AffectedStatus.values:
@@ -883,14 +1577,32 @@ def list_finding_summaries(
             "asset__container_image",
             "scan_run",
             "vulnerability",
+            "identity",
             "risk_assessment",
             "decision",
             "decision__assignee",
             "decision__decided_by",
         )
-        .prefetch_related(recent_decision_events_prefetch())
+        .prefetch_related(
+            recent_decision_events_prefetch(),
+            Prefetch(
+                "identity__decisions",
+                queryset=FindingDecision.objects.select_related(
+                    "assignee", "decided_by"
+                ).order_by("-updated_at", "-pk")[:1],
+                to_attr="prefetched_decisions",
+            ),
+            Prefetch(
+                "identity__review_events",
+                queryset=FindingDecisionEvent.objects.select_related(
+                    "actor", "assignee"
+                ).order_by("-created_at", "-id")[:50],
+                to_attr="prefetched_review_events",
+            ),
+        )
         .order_by("-created_at", "-id")
     )
+    findings = visible_findings(actor_id, queryset=findings)
     if asset_id is not None:
         findings = findings.filter(asset_id=asset_id)
     if affected_status is not None:
@@ -943,22 +1655,22 @@ def list_finding_summaries(
                 "explanation": risk_assessment.explanation,
                 "assessed_at": risk_assessment.assessed_at,
             }
-        decision = getattr(finding, "decision", None)
-        decision_summary = None
-        if decision is not None:
-            decision_summary = {
-                "status": decision.status,
-                "assignee_id": decision.assignee_id,
-                "decided_by_id": decision.decided_by_id,
-                "reason": decision.reason,
-                "updated_at": decision.updated_at,
-            }
+        decision = effective_finding_decision(finding)
+        decision_summary = (
+            serialize_finding_decision(decision, finding_id=finding.pk)
+            if decision is not None else None
+        )
         decision_events = [
             {
+                "event_type": event.event_type,
+                "finding_id": event.finding_id,
                 "status": event.status,
                 "assignee_id": event.assignee_id,
                 "actor_id": event.actor_id,
                 "reason": event.reason,
+                "justification_type": event.justification_type,
+                "comment": event.comment,
+                "expires_at": event.expires_at,
                 "created_at": event.created_at,
             }
             for event in recent_decision_events(finding)
@@ -995,6 +1707,126 @@ def list_finding_summaries(
                 "risk_assessment": risk_summary,
                 "decision": decision_summary,
                 "decision_events": decision_events,
+            }
+        )
+    return {"total": total, "limit": limit, "offset": offset, "items": items}
+
+
+@transaction.atomic
+def search_component_impact(
+    *,
+    purl: str | None = None,
+    name: str | None = None,
+    version: str | None = None,
+    vulnerability: str | None = None,
+    limit: int = 25,
+    offset: int = 0,
+    actor_id: int | None = None,
+) -> dict[str, Any]:
+    """Search authorized SBOM occurrences and their matching vulnerability findings."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("Limit must be between 1 and 100.")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValueError("Offset must be non-negative.")
+    filters = {
+        "purl": purl.strip() if purl and purl.strip() else None,
+        "name": name.strip() if name and name.strip() else None,
+        "version": version.strip() if version and version.strip() else None,
+        "vulnerability": (
+            vulnerability.strip() if vulnerability and vulnerability.strip() else None
+        ),
+    }
+    if not any(filters.values()):
+        raise ValueError("At least one component or vulnerability filter is required.")
+    if any(value is not None and len(value) > 512 for value in filters.values()):
+        raise ValueError("Search filters cannot exceed 512 characters.")
+
+    visible_asset_ids = visible_assets(actor_id).values("pk")
+    occurrences = (
+        ComponentOccurrence.objects.filter(
+            sbom_document__scan_run__asset_id__in=visible_asset_ids
+        )
+        .select_related(
+            "component",
+            "sbom_document__scan_run__asset__project",
+            "sbom_document__scan_run__project_version",
+        )
+        .order_by("component__name", "version", "pk")
+    )
+    if filters["purl"] is not None:
+        occurrences = occurrences.filter(component__purl__icontains=filters["purl"])
+    if filters["name"] is not None:
+        occurrences = occurrences.filter(component__name__icontains=filters["name"])
+    if filters["version"] is not None:
+        occurrences = occurrences.filter(version__icontains=filters["version"])
+
+    finding_filter = Q()
+    if filters["vulnerability"] is not None:
+        term = filters["vulnerability"]
+        finding_filter = (
+            Q(vulnerability__canonical_id__icontains=term)
+            | Q(external_id__icontains=term)
+            | Q(vulnerability__aliases__identifier__icontains=term)
+        )
+    occurrence_findings = Finding.objects.filter(
+        component_occurrence_id=OuterRef("pk"),
+        kind=Finding.Kind.VULNERABILITY,
+    ).select_related("vulnerability")
+    page_findings = Finding.objects.filter(kind=Finding.Kind.VULNERABILITY).select_related(
+        "vulnerability"
+    )
+    if finding_filter:
+        occurrence_findings = occurrence_findings.filter(finding_filter)
+        page_findings = page_findings.filter(finding_filter)
+        occurrences = occurrences.filter(Exists(occurrence_findings))
+
+    total = occurrences.count()
+    page = occurrences[offset : offset + limit].prefetch_related(
+        Prefetch(
+            "findings",
+            queryset=page_findings.order_by("vulnerability__canonical_id", "pk"),
+            to_attr="impact_findings",
+        )
+    )
+    items = []
+    for occurrence in page:
+        scan = occurrence.sbom_document.scan_run
+        asset = scan.asset
+        project = asset.project
+        items.append(
+            {
+                "occurrence_id": occurrence.pk,
+                "sbom_document_id": occurrence.sbom_document_id,
+                "scan_run_id": scan.pk,
+                "asset_id": asset.pk,
+                "asset_name": asset.name,
+                "project_id": asset.project_id,
+                "project_name": project.name if project is not None else None,
+                "project_version_id": scan.project_version_id,
+                "project_version": (
+                    scan.project_version.name if scan.project_version is not None else None
+                ),
+                "purl": occurrence.component.purl,
+                "ecosystem": occurrence.component.ecosystem,
+                "name": occurrence.component.name,
+                "version": occurrence.version,
+                "relationship": occurrence.relationship,
+                "scope": occurrence.scope,
+                "vulnerabilities": [
+                    {
+                        "finding_id": finding.pk,
+                        "vulnerability_id": finding.vulnerability_id,
+                        "canonical_id": (
+                            finding.vulnerability.canonical_id
+                            if finding.vulnerability is not None
+                            else None
+                        ),
+                        "external_id": finding.external_id,
+                        "affected_status": finding.affected_status,
+                        "severity": finding.severity,
+                    }
+                    for finding in occurrence.impact_findings
+                ],
             }
         )
     return {"total": total, "limit": limit, "offset": offset, "items": items}

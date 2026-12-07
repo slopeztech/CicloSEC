@@ -77,6 +77,13 @@ class ScanRun(models.Model):
         on_delete=models.PROTECT,
         related_name="scan_runs",
     )
+    project_version = models.ForeignKey(
+        "assets.ProjectVersion",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="scan_runs",
+    )
     scanner_name = models.CharField(max_length=128)
     scanner_version = models.CharField(max_length=128, blank=True)
     status = models.CharField(
@@ -164,6 +171,8 @@ class ReportAuditEntry(models.Model):
     format = models.CharField(max_length=16)
     include_packages = models.BooleanField(default=False)
     include_evidence = models.BooleanField(default=False)
+    include_licenses = models.BooleanField(default=False)
+    include_project_metrics = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
 
@@ -184,6 +193,8 @@ class ReportHistoryEntry(models.Model):
     format = models.CharField(max_length=16)
     include_packages = models.BooleanField(default=False)
     include_evidence = models.BooleanField(default=False)
+    include_licenses = models.BooleanField(default=False)
+    include_project_metrics = models.BooleanField(default=False)
     channel = models.CharField(max_length=16, choices=Channel.choices)
     created_at = models.DateTimeField()
 

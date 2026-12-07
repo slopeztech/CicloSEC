@@ -1,0 +1,4 @@
+"""Shared limits for SBOM ingestion."""
+
+MAX_SBOM_SIZE_BYTES = 10 * 1024 * 1024
+MAX_CI_REQUEST_BYTES = MAX_SBOM_SIZE_BYTES + 65536

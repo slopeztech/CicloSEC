@@ -20,6 +20,9 @@ class ConfigurationError(ValueError):
     """Raised when CicloSec configuration is missing or invalid."""
 
 
+PROJECT_ISOLATION_ENABLE_READY = False
+
+
 class GitHubCredentialNotAuthorized(ConfigurationError):
     """A repository requested an environment variable outside the local allowlist."""
 
@@ -149,6 +152,19 @@ class NotificationsConfig(StrictModel):
     channels: list[NotificationChannelConfig] = Field(default_factory=list)
 
 
+class AccessConfig(StrictModel):
+    project_isolation_enabled: bool = False
+
+
+class VEXConfig(StrictModel):
+    allowed_spec_versions: list[Literal["1.4", "1.5", "1.6", "1.7"]] = Field(
+        default_factory=lambda: ["1.4", "1.5", "1.6", "1.7"],
+        min_length=1,
+    )
+    max_document_bytes: int = Field(default=5 * 1024 * 1024, gt=0, le=10 * 1024 * 1024)
+    max_statements: int = Field(default=10_000, gt=0, le=100_000)
+
+
 class McpConfig(StrictModel):
     enabled: bool = False
     transport: Literal["stdio"] = "stdio"
@@ -158,11 +174,16 @@ class McpConfig(StrictModel):
     allow_finding_decisions: bool = False
     allow_configuration: bool = False
     allow_account_management: bool = False
+    allow_portfolio_management: bool = False
     allow_scan_cancellation: bool = False
     allow_asset_management: bool = False
     allow_target_authorization: bool = False
     allow_scan_scheduling: bool = False
     allow_openapi_management: bool = False
+    allow_sbom_import: bool = False
+    allow_sbom_export: bool = False
+    allow_vex_import: bool = False
+    allow_vex_export: bool = False
 
 
 class CicloSecConfig(StrictModel):
@@ -177,7 +198,17 @@ class CicloSecConfig(StrictModel):
     infrastructure: InfrastructureConfig = Field(default_factory=InfrastructureConfig)
     intelligence: IntelligenceConfig = Field(default_factory=IntelligenceConfig)
     notifications: NotificationsConfig = Field(default_factory=NotificationsConfig)
+    access: AccessConfig = Field(default_factory=AccessConfig)
+    vex: VEXConfig = Field(default_factory=VEXConfig)
     mcp: McpConfig = Field(default_factory=McpConfig)
+
+
+def ensure_project_isolation_ready(config: CicloSecConfig) -> None:
+    """Reject enabling tenant isolation until every access channel is verified."""
+    if config.access.project_isolation_enabled and not PROJECT_ISOLATION_ENABLE_READY:
+        raise ConfigurationError(
+            "Project isolation is unavailable until UI, API, and MCP coverage is verified."
+        )
 
 
 def load_config(path: Path) -> CicloSecConfig:
@@ -195,7 +226,9 @@ def load_config(path: Path) -> CicloSecConfig:
         raise ConfigurationError(f"Invalid YAML in configuration file: {path.name}") from None
 
     try:
-        return CicloSecConfig.model_validate(raw_config)
+        config = CicloSecConfig.model_validate(raw_config)
+        ensure_project_isolation_ready(config)
+        return config
     except ValidationError as error:
         fields = sorted(
             ".".join(str(part) for part in item["loc"])

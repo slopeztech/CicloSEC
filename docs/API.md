@@ -34,6 +34,7 @@ dejan de autenticarla en la siguiente petición.
 | Solicitar sincronización manual o consultar su estado detallado en API | No | No | No | Sí | Sí |
 | Consultar y modificar configuración en UI | No | No | No | No | Sí |
 | Gestionar cuentas, grupos y consultar auditorías por API | No | No | No | No | Sí |
+| Gestionar proyectos, versiones y asignaciones por API | No | No | No | No | Sí |
 | Django admin: cuentas, grupos y auditorías disponibles | No | No | No | No | Sí |
 | Borrar cuentas desde Django admin | No | No | No | No | No |
 
@@ -73,6 +74,274 @@ auditoría paginada y redactada. Los mensajes arbitrarios y los valores antiguos
 de configuración no se devuelven. Las operaciones revalidan al superadministrador
 bajo bloqueo y conservan la protección del último administrador con contraseña.
 
+### Portafolio por API y UI (fase 1)
+
+Solo un superadministrador activo puede consultar y administrar proyectos y
+versiones mediante API; la interfaz web equivalente está en `/portfolio/`.
+`GET /api/admin/projects/` y
+`GET /api/admin/projects/{id}/versions/` devuelven `total`, `limit`, `offset`
+e `items`; aceptan `limit` de 1 a 100 y `offset` no negativo.
+`GET /api/admin/projects/{id}/` consulta un proyecto.
+`GET /api/admin/assets/{id}/project/` y `GET /api/admin/scans/{id}/version/`
+consultan su asignación; devuelven `null` si aún no está clasificada.
+
+Las escrituras exigen el booleano JSON `"confirm": true`:
+
+- `POST /api/admin/projects/`: `{"name":"Producto","parent_id":null,"archived":false,"confirm":true}`.
+- `PUT /api/admin/projects/{id}/`: los mismos campos para sustituir los datos.
+- `POST /api/admin/projects/{id}/versions/`:
+  `{"project_id":1,"name":"1.0","confirm":true}`; el ID debe coincidir con la URL.
+- `PUT /api/admin/projects/{id}/versions/{version_id}/`:
+  `{"name":"1.1","archived":false,"confirm":true}`.
+- `POST /api/admin/assets/{id}/project/`: `{"project_id":1,"confirm":true}`.
+- `POST /api/admin/scans/{id}/version/`: `{"version_id":1,"confirm":true}`.
+- `PUT /api/admin/projects/{id}/groups/{group_id}/`:
+  `{"can_read":true,"can_operate":false,"can_export_sbom":false,"confirm":true}`.
+- `DELETE /api/admin/projects/{id}/groups/{group_id}/`: `{"confirm":true}`.
+
+`GET /api/admin/project-tags/` lista etiquetas. `POST` en esa ruta crea una
+etiqueta con `{"name":"producción","confirm":true}`; `PUT` y `DELETE` en
+`/api/admin/project-tags/{id}/` permiten cambiar su nombre o eliminarla.
+Antes de eliminarla hay que desvincularla de todos los proyectos.
+`GET /api/admin/projects/{id}/tags/` lista sus etiquetas; `PUT` y `DELETE` en
+`/api/admin/projects/{id}/tags/{tag_id}/` las vinculan o desvinculan y
+requieren `{"confirm":true}`. Las listas están paginadas.
+
+`GET /api/admin/projects/{id}/groups/` lista las asignaciones directas,
+paginadas. Los permisos de un proyecto se heredan a sus hijos;
+`can_export_sbom` y `can_export_vex` son concesiones de exportación
+independientes. Cambiar o revocar una
+asignación queda auditado. Los ámbitos compartidos aplican estos grants a las
+lecturas de activos, escaneos, hallazgos, SBOM, informes e historial que ya
+están conectadas; aún debe verificarse la cobertura completa de cada ruta.
+El aislamiento sigue desactivado por defecto y no debe habilitarse hasta que
+esa verificación termine.
+
+Los nombres de proyectos son únicos sin distinguir mayúsculas; los de versiones
+son únicos por proyecto. No se admiten ciclos ni asignaciones a proyectos o
+versiones archivados. Un activo con historial no puede trasladarse a otro
+proyecto y un escaneo clasificado no puede reasignarse. Asignar un activo no
+clasifica automáticamente sus escaneos históricos. Las operaciones se auditan
+y revalidan al administrador bajo bloqueo.
+
+### Métricas históricas de proyecto (F12, parcial)
+
+`GET /api/projects/{id}/metric-snapshots/` lista instantáneas inmutables
+visibles para el usuario autenticado; acepta `project_version_id`, `limit`
+(1–100) y `offset`. `POST` en la misma ruta captura una observación nueva y
+requiere `{"confirm":true}`; `project_version_id` limita el alcance a activos
+con escaneos asignados a esa versión. La respuesta incluye cobertura, reglas de
+cálculo, huella de origen y recuentos de componentes, vulnerabilidades, riesgo
+y violaciones de políticas. Solo los escaneos más recientes con estado
+`succeeded` o `partial` aportan métricas; la cobertura identifica datos
+parciales y no inventa historia anterior.
+
+`GET /api/projects/{id}/metric-snapshots/compare/?before_id={id}&after_id={id}`
+compara dos capturas cronológicas (desempate por ID) del mismo proyecto,
+versión y versión de cálculo. Las lecturas respetan el permiso de proyecto; la
+captura requiere permiso `operate` cuando el aislamiento está activo y, en modo
+heredado, un operador `staff` activo. La interfaz autenticada está en
+`/trends/`.
+
+El endpoint de superadministración `GET /api/admin/operations/metrics/` expone
+contadores agregados de escaneos, cola de notificaciones y estados de frescura
+de fuentes habilitadas; no incluye IDs, etiquetas por proyecto/proveedor ni
+secretos. Para comprobar disponibilidad de PostgreSQL, Redis, workers y web,
+usa `manage.py ciclosec_doctor --mode native` (o `--mode docker`); las métricas
+de cola no demuestran que un worker esté activo.
+
+`GET /api/projects/{id}/metric-badge/` entrega un SVG con el recuento de
+vulnerabilidades de la instantánea del proyecto; acepta `project_version_id`
+para una versión concreta. Requiere autenticación activa y permiso de lectura
+del proyecto; no es una insignia pública ni se habilita acceso anónimo. La
+respuesta es privada y no se almacena en caché; sin instantánea responde 404.
+
+**El aislamiento por proyecto no está verificado ni se puede activar**. Hay
+filtros conectados a varias lecturas de activos, escaneos, hallazgos, SBOM,
+informes e historial, pero la cobertura de todas las rutas y agregados todavía
+no se ha certificado. La administración del portafolio por UI y MCP sí está
+disponible para superadministradores; no equivale a autorización por proyecto
+para usuarios normales. No utilice estas asignaciones como frontera de
+seguridad hasta que la verificación concluya y se retire la barrera de
+activación.
+
+### Identidades CI e importación SBOM/VEX
+
+Un superadministrador activo puede listar o crear identidades mediante
+`/api/admin/ci-identities/`. La creación requiere `name`, `project_id`,
+`expires_at` con zona horaria, `can_import_sbom`, `can_export_sbom` y
+`confirm: true`; `can_import_vex` es opcional y falso por defecto. Debe estar
+habilitado al menos un permiso de SBOM, VEX o evaluación de políticas.
+La respuesta contiene el token una única vez; la lista no contiene el token
+ni su hash. La rotación se solicita con `POST /api/admin/ci-identities/{id}/rotate/`
+y `expires_at` y `confirm: true`; la revocación mediante
+`POST /api/admin/ci-identities/{id}/revoke/` y `confirm: true`. Ambos invalidan
+el token anterior; una identidad revocada no puede rotarse.
+
+El token CI se envía en `Authorization: Bearer ...` únicamente a las rutas CI.
+Su alcance es un proyecto exacto, no sus descendientes; no autentica las rutas
+generales. No registre el token ni lo incluya en argumentos de procesos.
+
+`POST /api/ci/projects/{project_id}/sbom-imports/` acepta multipart con
+`asset_id`, `version_id`, `idempotency_key`, `format` (`cyclonedx` o `spdx`) y
+`file`. El activo y la versión deben pertenecer al proyecto. Cada campo debe
+aparecer exactamente una vez; el SBOM JSON no puede superar 10 MiB. Una clave
+idempotente se limita a 128 caracteres ASCII alfanuméricos, punto, guion,
+guion bajo o dos puntos; reutilizarla con datos distintos devuelve `409`.
+La respuesta `202` representa la aceptación, no una importación terminada.
+La cola admite hasta diez trabajos activos y devuelve `429` si está llena.
+Celery y su programador deben estar activos para procesar y recuperar trabajos.
+
+`GET /api/ci/projects/{project_id}/sbom-imports/{id}/` consulta el estado de
+un trabajo de la propia identidad que tenga permiso de importación. La rotación,
+caducidad o revocación previa a la publicación impide completar su trabajo.
+El escaneo creado por una importación es parcial: no se ha ejecutado un
+escaneo de seguridad.
+
+`GET /api/ci/projects/{project_id}/sbom-imports/{id}/original/` exige el
+permiso independiente de exportación y permite descargar importaciones
+completadas de ese proyecto, incluso de otra identidad, si se conoce el ID.
+Verifica el checksum y audita la descarga; `X-Content-SHA256` contiene el hash
+de los bytes originales. Solo están disponibles originales conservados por
+estas importaciones.
+El middleware ASGI limita a 10 MiB más 64 KiB el cuerpo multipart completo
+antes de que Django lo almacene, comprueba los bytes recibidos frente a
+`Content-Length` y rechaza cuerpos mayores con `413`. No protege despliegues
+WSGI ni un proxy anterior que almacene el cuerpo: configure también límites,
+tiempos de espera, concurrencia y TLS en la infraestructura antes de exponer
+estas rutas.
+
+Un superadministrador activo puede importar, consultar, cancelar y descargar
+originales de importaciones desde `/sbom/imports/`. Las escrituras requieren
+CSRF y confirmación; la descarga se audita. Las funciones equivalentes de MCP
+requieren opciones independientes, desactivadas por defecto, descritas en
+[MCP](MCP.md#optional-sbom-import-and-export). Estas interfaces no activan el
+aislamiento por proyecto para usuarios.
+
+### Intercambio CycloneDX VEX/VDR
+
+Se aceptan documentos CycloneDX JSON 1.4–1.7; la lista efectiva se configura
+en `vex.allowed_spec_versions` (por defecto 1.4–1.7) y se limita a versiones
+con validador instalado. `vex.max_document_bytes` y `vex.max_statements`
+controlan los límites. Los formatos XML, OpenVEX y CSAF no se aceptan en esta
+integración. VEX requiere un estado de análisis válido por vulnerabilidad;
+VDR permite registros sin ese estado. VEX expresa el estado y la justificación
+de una afirmación de explotabilidad; VDR sirve para divulgar registros de
+vulnerabilidades y no requiere esas afirmaciones. SARIF, documentado en
+informes, representa resultados de análisis y no sustituye ninguno de los dos.
+
+Los emisores se administran por superusuarios en `/api/inventory/vex/issuers/`.
+La creación requiere `confirm: true`, `project_id`, `name`, `key_id`,
+`public_key_pem` y algoritmos asimétricos permitidos. El emisor y su clave
+pública quedan asociados a un proyecto exacto; se rechazan firmas ausentes,
+no válidas, con opciones JSF no admitidas o con una clave revocada/no
+allowlisted. Se soportan ES256/384/512, RS256/384/512, PS256/384/512,
+Ed25519 y Ed448. La revocación explícita usa
+`POST /api/inventory/vex/issuers/{id}/revoke/`. El nombre del proveedor dentro
+del documento no prueba su identidad.
+
+`POST /api/inventory/vex/imports/` acepta multipart con `asset_id`,
+`version_id`, `profile` (`vex` o `vdr`) y `file`. Requiere permiso de operación
+sobre el activo, coincidencia de proyecto entre activo y versión, esquema
+válido, referencias de componentes/PURL comprobables y firma JSF asociada a un
+emisor confiable. La respuesta identifica el checksum, emisor y número de
+afirmaciones; la repetición del mismo contenido dentro de la versión devuelve
+el registro existente. `GET /api/inventory/vex/imports/` lista documentos
+visibles y `GET /api/inventory/vex/imports/{id}/` expone sus afirmaciones
+normalizadas.
+
+Las afirmaciones permanecen como evidencia separada; no crean, aceptan ni
+revocan `FindingDecision`. Los conflictos de estado se marcan sin resolverlos
+automáticamente. Un operador autorizado puede registrar una revisión
+`accepted`/`rejected` con motivo en
+`POST /api/inventory/vex/statements/{id}/review/`; el historial se conserva.
+Las identidades CI requieren el permiso independiente `can_import_vex` y
+`POST /api/ci/projects/{project_id}/vex-imports/`; `can_import_sbom` no basta.
+
+La exportación `POST /api/inventory/vex/export/` exige `confirm: true`, una
+versión, perfil, versión CycloneDX y una selección explícita de IDs. Requiere
+la concesión de proyecto `can_export_vex`; solo incluye afirmaciones revisadas
+como `accepted`, sin conflictos y de esa versión. La entrega se audita con
+checksum y selección, no se almacena el archivo. Por ahora se genera JSON
+CycloneDX **sin firma** (el proveedor no se vuelve a firmar); la respuesta lo
+indica en `X-VEX-Signature: unsigned`. Los campos exportados se reconstruyen
+desde una lista acotada de vulnerabilidad/afectación/estado y no incluyen
+secretos, documentos originales ni claves privadas.
+
+La UI `/vex/` comparte la importación, revisión y exportación con los permisos
+del proyecto; la gestión de claves se limita a superusuarios. MCP dispone de
+`import_vex`, `list_vex_imports`, `review_vex_statement` y `export_vex`,
+desactivados por defecto y con opt-ins distintos para importar y exportar.
+
+### Notificaciones y conectores de salida
+
+Las rutas de notificación se administran exclusivamente como superusuario
+activo:
+
+- `GET` y `POST /api/admin/notifications/routes/` enumeran y crean rutas.
+- `GET`, `PUT` y `DELETE /api/admin/notifications/routes/{id}/` consultan,
+  actualizan o deshabilitan una ruta. Las operaciones de escritura requieren
+  `confirm: true`; crear una ruta no la habilita (`enabled` empieza en `false`).
+- `GET /api/admin/notifications/routes/{id}/preview/` muestra el esquema y un
+  ejemplo sintético, sin enviar datos.
+- `POST /api/admin/notifications/routes/{id}/test/` con `{"confirm": true}`
+  prueba explícitamente el canal y registra el resultado sin crear un evento
+  operativo.
+- `GET /api/admin/notifications/deliveries/?status=pending&limit=50` consulta
+  entregas e intentos. `status` acepta `pending`, `sending`, `delivered` o
+  `dead`; `limit` admite de 1 a 100 y por defecto es 50.
+
+El cuerpo de creación/actualización contiene `confirm`, `name`, `channel`
+(`email` o `webhook`), `project_id` (entero o `null`), `event_types`,
+`minimum_severity` (`all`, `low`, `medium`, `high`, `critical`),
+`summary_interval` (`none`, `daily`, `weekly`) y `enabled`. Los tipos de evento
+son `import_succeeded`, `new_vulnerability`,
+`policy_violation`, `provider_failure`, `source_stale` y `outbox_backlog`.
+Los eventos ordinarios requieren un proyecto; los eventos operativos
+(`provider_failure`, `source_stale`, `outbox_backlog`) admiten exclusivamente
+rutas globales (`project_id: null`). Los eventos salen de una lista allowlist
+de identificadores y severidad, nunca de rutas locales, salida bruta de
+herramientas, evidencia completa ni credenciales.
+
+Una ruta de correo especifica `email_address`. El servidor SMTP y el remitente
+se configuran fuera de la base de datos mediante `CICLOSEC_SMTP_HOST`,
+`CICLOSEC_SMTP_PORT` (587 por defecto), `CICLOSEC_SMTP_USERNAME`,
+`CICLOSEC_SMTP_PASSWORD`, `CICLOSEC_SMTP_USE_TLS` (por defecto `true`),
+`CICLOSEC_SMTP_USE_SSL` (por defecto `false`) y
+`CICLOSEC_NOTIFICATION_FROM_EMAIL`. Se exige STARTTLS o SSL, nunca ambos a la
+vez; el remitente también debe ser una dirección válida. Los valores no
+configurados impiden el envío y dejan un código de error seguro en el historial.
+
+Una ruta webhook guarda únicamente los nombres de variables
+`webhook_url_env` y `signing_secret_env`; los valores se inyectan en el entorno
+del worker. Por ejemplo, se pueden configurar
+`CICLOSEC_SECURITY_WEBHOOK_URL` y `CICLOSEC_SECURITY_WEBHOOK_SECRET` y guardar
+esos nombres en la ruta. El secreto HMAC debe tener al menos 32 bytes. Solo se
+aceptan URLs HTTPS en el puerto 443, con DNS que resuelva exclusivamente a
+direcciones públicas; se fija la IP validada al conectar, se valida el
+certificado TLS y no se siguen redirecciones. El cuerpo JSON se firma con
+HMAC-SHA256; el encabezado `X-CicloSec-Signature` lleva
+`sha256=<hexadecimal>` y `X-CicloSec-Event-Id` identifica el evento para
+deduplicar en el receptor. El timeout de webhook es 8 segundos.
+
+Los eventos y entregas se crean junto con la transacción que los origina. El
+worker Celery procesa hasta 50 entregas por ciclo, cada minuto; aplica reintento
+exponencial, hasta cinco intentos, y conserva los intentos y la cola de fallos.
+La entrega es de tipo *al menos una vez*: un worker puede perder confirmación
+después de que el destino haya recibido el mensaje, por lo que el receptor debe
+deduplicar por `event_id`. El outbox limita las entregas pendientes a 10 000 y
+cada payload se limita a 16 KiB. Las rutas pueden filtrar por severidad y
+generar resúmenes diarios/semanales con hasta diez eventos incluidos por
+resumen; estos se generan en el mismo ciclo periódico. Un problema de entrega
+no revierte ni altera el resultado del escaneo o de la evaluación.
+
+El monitor periódico revisa fuentes de inteligencia habilitadas cada cinco
+minutos y encola un aviso de severidad alta al detectar una fuente obsoleta
+(deduplicado hasta la siguiente sincronización exitosa). También genera un
+aviso global por hora cuando hay al menos 8 000 entregas pendientes/en curso
+o alguna entrega en dead letter. Estos avisos requieren una ruta global
+habilitada y `notifications.enabled: true`.
+
 `GET /api/report-history/` pagina el historial propio; un superadministrador
 puede consultar el de todos. `DELETE /api/report-history/{id}/` requiere
 `{"confirm": true}`, aplica el mismo alcance y registra la eliminación.
@@ -81,12 +350,84 @@ puede consultar el de todos. `DELETE /api/report-history/{id}/` requiere
 una página de ejecuciones (`limit` y `offset`). Omite mensajes de error crudos
 y cursores arbitrarios; `has_error` indica si una ejecución registró un error.
 
+`GET /api/intelligence/private-advisories/?project_id=42` lista avisos del
+proyecto; un lector ve únicamente revisiones publicadas. `POST` en la misma ruta
+crea una revisión inicial y requiere `confirm: true` y `change_reason`.
+`GET /api/intelligence/private-advisories/{id}/?project_id=42` consulta el aviso
+y el historial visible. `POST` en
+`/api/intelligence/private-advisories/{id}/revisions/?project_id=42` añade una
+revisión inmutable; cada versión conserva actor, fecha y motivo. Con aislamiento
+activo, leer exige `can_read` y escribir `can_operate`; sin aislamiento, ambas
+operaciones requieren un operador activo. Los avisos se almacenan separados de
+los registros globales de proveedores. `related_vulnerability_id` es un enlace
+opcional a una vulnerabilidad pública; no publica ni copia la descripción
+privada. `affected_scope_complete` distingue una enumeración exhaustiva de
+versiones conocidas de una lista parcial o desconocida; no se infiere que una
+lista vacía signifique ausencia de afectación. La interfaz web está en
+`/private-advisories/`.
+
 `GET /api/findings/` permite filtrar por `asset`, `scan`, `affected_status`,
 `source` y `search` (identificador, paquete o nombre de activo). `sort=risk`
 ordena por prioridad; `sort=recent` conserva el orden cronológico por defecto.
 
-No existe una operación UI/API/MCP de exportación SBOM completa ni una de
-reversión de equivalencias. El comando de reversión de consola usa un operador
+`GET /api/inventory/impact/` busca ocurrencias de componentes del inventario
+SBOM por `purl`, `name`, `version` o `vulnerability` (se requiere al menos uno).
+Los filtros de texto son parciales, no distinguen mayúsculas y admiten hasta
+512 caracteres. `limit` acepta 1–100 (por defecto 25) y `offset` no es negativo.
+La respuesta paginada incluye proyecto, versión, activo, ocurrencia y hallazgos
+de vulnerabilidad asociados. El alcance de activos autorizados se aplica antes
+del conteo; no se revelan ocurrencias ni totales de proyectos no autorizados.
+
+`GET /api/inventory/graph/?sbom_document_id={id}` devuelve el grafo desde las
+raíces conocidas, junto con nodos aislados de relación desconocida. `max_depth`
+está limitado a 0–10 (por defecto 3) y `max_nodes` a 1–500 (por defecto 200).
+La respuesta indica `truncated`, `incomplete` y `cycle_detected`; la presencia
+de componentes de relación desconocida o un límite alcanzado evita presentar
+el grafo como completo.
+
+`GET /api/inventory/compare/` compara
+`before_sbom_document_id` y `after_sbom_document_id`, ambos visibles para el
+actor. Acepta `limit` de 1–100 y `offset` no negativo. La identidad PURL se
+compara sin su versión para detectar actualizaciones; las identidades sin PURL,
+duplicadas o con versiones desconocidas se marcan como ambiguas en vez de
+inferir un cambio. La respuesta incluye recuentos y una página determinista de
+cambios añadidos, eliminados, actualizados, relaciones de dependencia añadidas
+o eliminadas, cambios de relación directa/transitiva y casos ambiguos.
+
+`GET /api/inventory/licenses/?asset_id=42&scan_run_id=123&status=valid` devuelve
+una página del inventario de licencias declaradas. `scan_run_id` y `status` son
+opcionales; los estados válidos son `valid`, `custom`, `unknown`, `invalid`,
+`no_assertion` y `none`. `limit` admite 1–100 y `offset` no es negativo. Cada
+declaración conserva expresión original y normalizada, procedencia, ubicación,
+estado de análisis, identificadores sin resolver, grupos y snapshot/atribución
+del catálogo. `unknown`, `NOASSERTION` y `NONE` no equivalen a permiso legal.
+
+`GET /api/inventory/licenses/catalog/` expone la versión, checksum, fuente,
+atribución e identificadores del catálogo local; `GET
+/api/inventory/licenses/groups/` lista grupos editables. Los grupos se mantienen
+en la administración web Django, restringida a superadministradores.
+`GET /api/inventory/licenses/export/?asset_id=42&scan_run_id=123` devuelve CSV
+y, cuando el aislamiento por proyecto está activo, exige el permiso de proyecto
+`can_export_sbom`; la descarga tiene un máximo de 100 000 declaraciones. No
+incluye textos de licencias. La exportación describe evidencia declarada, no
+emite conclusiones jurídicas, y cada entrega se audita sin guardar el CSV.
+
+`GET /api/inventory/services/?asset_id=42&scan_run_id=123` consulta los servicios
+CycloneDX normalizados del último SBOM o del escaneo seleccionado. Devuelve
+proveedor, grupo, versión, autenticación, frontera de confianza y flujos con su
+clasificación y referencias; SPDX no declara servicios en esta integración.
+La paginación admite `limit` de 1–100 y `offset` no negativo. Los endpoints y
+URLs de proveedor se ocultan por defecto: la respuesta conserva sus recuentos y
+marca `endpoints_redacted`. Solo una solicitud explícita
+`include_endpoints=true` los incluye, y requiere `can_export_sbom` cuando el
+aislamiento por proyecto está activo. El endpoint no resuelve DNS, contacta ni
+verifica hosts. `/sbom/` presenta los mismos metadatos con URLs ocultas; los
+usuarios con permiso de exportación pueden seguir un enlace explícito para
+solicitar la respuesta API que las incluye.
+
+No existe una operación general de exportación SBOM de escaneos históricos
+ni una de reversión de equivalencias.
+El comando de reversión de consola usa un operador
 autodeclarado y queda fuera de esta matriz. Los canales MCP tienen una frontera
 de confianza distinta, descrita en [MCP](MCP.md).
 
@@ -198,6 +539,16 @@ ruta y línea sin contenido del archivo. `source_results` y
 `scanner_executions` incluyen `scope: "local_snapshot"`; el escaneo general
 queda parcial porque la cobertura de módulos externos no está verificada.
 
+Los hallazgos `source: "continuous_intelligence"` se generan en segundo plano
+al reevaluar los avisos sincronizados y SBOM importados, sin volver a escanear
+el repositorio. La detección actual es idempotente para cada ocurrencia de un
+documento SBOM y grupo canónico de vulnerabilidad. Solo crea hallazgos para
+versiones afectadas o con alcance desconocido; una versión verificablemente no
+afectada no crea uno nuevo. Los rangos no verificables permanecen como
+`potential`, no como confirmados. La vinculación estable entre versiones
+sucesivas del proyecto, el cursor durable de reanudación y el tratamiento de
+avisos retirados siguen pendientes en F3.
+
 ## Informes de escaneos
 
 Un lector activo puede abrir **Informes** en el dashboard, o solicitar
@@ -212,12 +563,14 @@ no representa necesariamente el estado actual del activo.
 
 `format` es obligatorio y admite `html`, `pdf`, `json`, `csv`, `xlsx`,
 `markdown` y `sarif` (SARIF 2.1.0); HTML se visualiza y los demás se descargan.
-JSON usa `schema_version: "1.3"`. El mismo DTO alimenta ambos
+JSON usa `schema_version: "1.5"`. El mismo DTO alimenta ambos
 canales y MCP. La versión 1.1 añadió `ports`, `web_checks` y `analysis_type`;
 la 1.2 añade diagnósticos normalizados por escaneo, sin errores ni avisos crudos.
 La 1.3 añade cobertura por fuente: estado, recuento, duración, versión numérica
 y código de diagnóstico reconocido cuando estén disponibles. Omite campos
 arbitrarios y las versiones que no se ajustan al formato numérico reconocido.
+La 1.4 añade el detalle opcional de declaraciones de licencias. La 1.5 añade
+la tendencia opcional de métricas históricas agregadas del proyecto.
 Los consumidores estrictos de versiones anteriores deben actualizarse.
 CSV/XLSX añaden columnas al final y filas
 de tipo `port`, `web_check` y `source`; SARIF incluye estas observaciones en las
@@ -256,6 +609,23 @@ confianza. Rutas, títulos, evidencia cruda y versiones corregidas siguen exclui
 En PDF, los caracteres de paquetes no representables por la fuente integrada se
 muestran como secuencias Unicode (por ejemplo, `\u4f8b`), sin perder su valor.
 La opción se rechaza para JSON, CSV y SARIF; sus contratos no cambian.
+
+`include_licenses=true` es una opción explícita para formatos JSON, CSV, SARIF,
+HTML, PDF, XLSX y Markdown. Añade expresiones declaradas, estado, procedencia,
+ubicación de origen y versión/atribución del catálogo hasta 5 000 declaraciones.
+La salida deja constancia de que la clasificación sintáctica no es una
+conclusión jurídica. La opción queda registrada en el historial y se conserva
+al regenerar el informe; los datos de paquetes y licencias pueden ser sensibles.
+
+`include_project_metrics=true` añade a todos los formatos la última instantánea
+del proyecto y, cuando existe una anterior con la misma versión de cálculo, su
+diferencia numérica. Para informes de un escaneo asignado a una versión usa esa
+versión; para informes de activo usa el alcance completo del proyecto. La
+opción requiere identidad autenticada con acceso de lectura al proyecto, está
+desactivada por defecto y se registra en el historial/auditoría. Solo se
+incluyen métricas agregadas y cobertura, no IDs de snapshot, huellas ni
+identidad de quien capturó los datos. Si no existen instantáneas, el informe
+indica que no hay tendencia disponible.
 
 La opción independiente `include_evidence=true` incluye en todos los formatos
 solo indicadores normalizados de correlación para vulnerabilidades: proveedor,
@@ -577,12 +947,58 @@ El cuerpo de la solicitud REST usa:
 {
   "status": "false_positive",
   "reason": "Verified as test fixture",
-  "assignee": 1
+  "assignee": 1,
+  "justification_type": "false_positive",
+  "comment": "Confirmed against the deployed component",
+  "expires_at": null
 }
 ```
 
 Estados válidos: `open`, `assigned`, `accepted_risk`, `false_positive`, `closed`.
-La decisión se audita y no modifica el estado técnico ni el riesgo calculado.
+Tipos de justificación: `accepted_risk`, `false_positive`, `mitigated`,
+`not_applicable`, `duplicate` y `other`. `assignee_id` también se acepta como
+alias de `assignee`. La decisión se audita y no modifica el estado técnico ni
+el riesgo calculado. Si un hallazgo tiene CVE canónico y PURL exacto, su
+decisión efectiva puede heredarse únicamente dentro del mismo proyecto y la
+misma identidad; la versión del componente está incluida en el PURL. Una
+decisión vencida o revocada no reactiva decisiones anteriores.
+
+## Motor de políticas y gates CI
+
+Las políticas de seguridad son declarativas y versionadas. Un administrador
+activo puede consultar y crear políticas en `/api/policies/`, crear una versión
+inmutable en `/api/policies/{id}/versions/`, habilitarla o deshabilitarla en
+`/api/policies/{id}/enable/` y reevaluar lotes acotados en
+`/api/policies/{id}/reevaluate/`. Las operaciones administrativas requieren
+`confirm: true`; los cambios de definición, estado y excepciones se auditan.
+Las reglas iniciales cubren licencias denegadas, umbrales de
+severidad y EPSS, CISA KEV, componentes denegados, antigüedad y obsolescencia.
+No se ejecutan expresiones arbitrarias. `unknown` no equivale a `pass`, y las
+ejecuciones parciales se identifican explícitamente.
+
+Un operador autorizado puede evaluar un escaneo con
+`POST /api/policy-evaluations/` (`asset_id`, `scan_run_id`) y consultar
+resultados visibles mediante `GET /api/policy-evaluations/results/?asset_id=…`.
+Las violaciones visibles se consultan en `GET /api/policy-violations/`; se
+pueden filtrar por `asset_id`, `outcome`, `state` y `review_status`
+(`unreviewed`, `expired` o un estado humano), con paginación `limit`/`offset`.
+`POST /api/policy-violations/{id}/review/` requiere `confirm: true`, un estado
+y un motivo; acepta justificación tipada, comentario, responsable y
+vencimiento. La revisión se audita sin cambiar el resultado técnico de la
+regla y revalida el permiso de operación del proyecto al guardar.
+El endpoint CI `POST /api/ci/projects/{project_id}/policy-evaluations/` requiere
+una identidad CI con permiso específico de evaluación, activo dentro del
+proyecto, y un `fail_on` explícito, por ejemplo `["fail", "unknown"]`. La
+respuesta separa `compliance_failed` y `exit_code` de `technical_error`;
+errores técnicos se devuelven como errores HTTP, no como una aprobación.
+
+Las excepciones se crean en `/api/policy-exceptions/` con versión y regla
+explícitas, alcance de proyecto/activo/componente, motivo y vencimiento; la
+revocación auditada usa `/api/policy-exceptions/{id}/revoke/`. Expirar o
+revocar una excepción cambia la evidencia de entrada. Con políticas activas,
+completar un escaneo o importar un SBOM programa su evaluación; las
+sincronizaciones de inteligencia disparan reevaluación por lotes. Los lotes
+pueden repetirse de forma idempotente.
 
 ## Contrato
 

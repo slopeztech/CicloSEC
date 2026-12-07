@@ -14,7 +14,12 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "ciclosec.project.settings")
 app = Celery("ciclosec")
 app.config_from_object("django.conf:settings", namespace="CELERY")
 app.autodiscover_tasks()
-app.conf.imports = ("ciclosec.scanners.tasks", "ciclosec.intelligence.tasks")
+app.conf.imports = (
+    "ciclosec.scanners.tasks",
+    "ciclosec.intelligence.tasks",
+    "ciclosec.inventory.tasks",
+    "ciclosec.notifications.tasks",
+)
 
 schedule_entries: tuple[
     tuple[
@@ -55,7 +60,19 @@ def build_beat_schedule(config: CicloSecConfig) -> dict[str, dict[str, object]]:
         "process-scan-schedules": {
             "task": "ciclosec.scanners.tasks.process_scan_schedules_task",
             "schedule": timedelta(minutes=1),
-        }
+        },
+        "recover-sbom-imports": {
+            "task": "ciclosec.inventory.tasks.recover_sbom_imports_task",
+            "schedule": timedelta(minutes=1),
+        },
+        "process-notification-outbox": {
+            "task": "ciclosec.notifications.tasks.process_notification_outbox_task",
+            "schedule": timedelta(minutes=1),
+        },
+        "monitor-operational-alerts": {
+            "task": "ciclosec.notifications.tasks.monitor_operational_alerts_task",
+            "schedule": timedelta(minutes=5),
+        },
     }
     for provider, default_interval, task_name in schedule_entries:
         provider_config = config.intelligence.providers.get(provider)

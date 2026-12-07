@@ -26,11 +26,14 @@ READ_ONLY_TOOLS = {
     "get_asset_coverage",
     "list_scan_history",
     "list_sbom_components",
+    "list_sbom_services",
     "list_findings",
     "get_intelligence_freshness",
 }
 
 
+@pytest.mark.django_db
+@pytest.mark.usefixtures("configuration_state")
 def test_official_mcp_client_calls_read_only_tools_and_rejects_unsafe_requests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -104,6 +107,13 @@ def test_official_mcp_client_calls_read_only_tools_and_rejects_unsafe_requests(
                 }
             ],
         }
+
+    def visible_assets(_actor_id: int | None, *, queryset=None):
+        return SimpleNamespace(
+            filter=lambda **kwargs: SimpleNamespace(
+                exists=lambda: kwargs.get("pk") == asset_id
+            )
+        )
 
     def list_components(
         *,
@@ -215,6 +225,43 @@ def test_official_mcp_client_calls_read_only_tools_and_rejects_unsafe_requests(
     )
     monkeypatch.setattr(mcp_server.scan_services, "list_scan_history", list_scan_history)
     monkeypatch.setattr(mcp_server.inventory_services, "list_asset_components", list_components)
+    monkeypatch.setattr(mcp_server, "visible_assets", visible_assets)
+    monkeypatch.setattr(
+        mcp_server.inventory_services,
+        "list_asset_services",
+        lambda **_kwargs: {
+            "asset_id": asset_id,
+            "scan_run_id": scan_id,
+            "sbom_document_id": 321,
+            "sbom_format": "cyclonedx",
+            "sbom_checksum_sha256": "a" * 64,
+            "total": 1,
+            "limit": 10,
+            "offset": 0,
+            "items": [{
+                "id": 654,
+                "bom_ref": "service-auth",
+                "group": "platform",
+                "name": "Authentication API",
+                "version": "2.1",
+                "description": "",
+                "provider_name": "Example Provider",
+                "provider_urls": [],
+                "provider_url_count": 1,
+                "authenticated": True,
+                "x_trust_boundary": True,
+                "endpoints": [],
+                "endpoint_count": 1,
+                "endpoints_redacted": True,
+                "data_flows": [{
+                    "flow": "inbound",
+                    "classification": "PII",
+                    "source_refs": ["pkg-flask"],
+                    "destination_refs": ["service-auth"],
+                }],
+            }],
+        },
+    )
     monkeypatch.setattr(mcp_server.finding_services, "list_finding_summaries", list_findings)
     monkeypatch.setattr(mcp_server, "get_source_freshness", get_source_freshness)
     monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_intelligence_sync", False)
@@ -243,6 +290,10 @@ def test_official_mcp_client_calls_read_only_tools_and_rejects_unsafe_requests(
                     ),
                     "list_sbom_components": await client.call_tool(
                         "list_sbom_components",
+                        {"asset_id": asset_id, "limit": 10, "offset": 0},
+                    ),
+                    "list_sbom_services": await client.call_tool(
+                        "list_sbom_services",
                         {"asset_id": asset_id, "limit": 10, "offset": 0},
                     ),
                     "list_findings": await client.call_tool(
@@ -276,11 +327,14 @@ def test_official_mcp_client_calls_read_only_tools_and_rejects_unsafe_requests(
     assert READ_ONLY_TOOLS <= set(tool_names)
     assert READ_ONLY_TOOLS <= read_only_tool_names
     assert "run_scan" in tool_names
-    assert all(payloads[name] is not None for name in READ_ONLY_TOOLS)
+    assert all(payloads[name] is not None for name in READ_ONLY_TOOLS), {
+        name: payloads[name] for name in READ_ONLY_TOOLS if payloads[name] is None
+    }
     assert payloads["list_assets"]["items"][0]["name"] == "mcp-protocol-repository"
     assert payloads["list_assets"]["limit"] == 1
     assert payloads["list_scan_history"]["items"][0]["id"] == scan_id
     assert payloads["list_sbom_components"]["total"] == 2
+    assert payloads["list_sbom_services"]["items"][0]["endpoints_redacted"] is True
     assert payloads["list_findings"]["items"][0]["external_id"] == "CVE-2026-0099"
     assert payloads["get_intelligence_freshness"]["sources"]
     assert all(

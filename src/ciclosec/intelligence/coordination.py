@@ -148,7 +148,7 @@ def publish_after_commit(
 
     def publish() -> None:
         try:
-            if action == "reevaluation":
+            if action in {"reevaluation", "policy-reevaluation"}:
                 target.delay()
             else:
                 target.apply_async(**kwargs)

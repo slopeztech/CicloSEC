@@ -41,6 +41,8 @@ from ciclosec.intelligence.models import (
     VulnerabilityAlias,
     VulnerabilityMerge,
 )
+from ciclosec.notifications.models import NotificationEvent, NotificationRoute
+from ciclosec.notifications.services import record_event
 
 CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 OSV_MODIFIED_IDS_URL = "https://storage.googleapis.com/osv-vulnerabilities/modified_id.csv"
@@ -701,6 +703,7 @@ def _finish_success(
     )
 
 
+@transaction.atomic
 def _finish_failure(
     source: IntelligenceSource,
     run: SyncRun,
@@ -735,6 +738,13 @@ def _finish_failure(
     )
     source.last_error = run.error_summary
     source.save(update_fields=["status", "last_error"])
+    record_event(
+        event_type=NotificationRoute.EventType.PROVIDER_FAILURE,
+        dedupe_key=f"provider-failure:{run.pk}",
+        project_id=None,
+        severity=NotificationEvent.Severity.HIGH,
+        payload={"provider": run.provider, "sync_run_id": run.pk},
+    )
 
 
 def _decode_json(payload: bytes, *, source_name: str) -> dict[str, Any]:

@@ -313,3 +313,89 @@ class ProviderTaskAttempt(models.Model):
                 name="unique_intelligence_provider_task_attempt",
             )
         ]
+
+
+class PrivateAdvisory(models.Model):
+    """Project-confidential advisory identity; content lives in immutable revisions."""
+
+    project = models.ForeignKey(
+        "assets.Project",
+        on_delete=models.PROTECT,
+        related_name="private_advisories",
+    )
+    advisory_id = models.CharField(max_length=128)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "advisory_id"],
+                name="unique_project_private_advisory_id",
+            )
+        ]
+        indexes = [models.Index(fields=["project", "-updated_at"])]
+        ordering = ["advisory_id"]
+
+
+class PrivateAdvisoryRevision(models.Model):
+    """Immutable, attributed snapshot of a private advisory change."""
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        PUBLISHED = "published", "Published"
+        WITHDRAWN = "withdrawn", "Withdrawn"
+
+    class Action(models.TextChoices):
+        CREATED = "created", "Created"
+        REVISED = "revised", "Revised"
+        PUBLISHED = "published", "Published"
+        WITHDRAWN = "withdrawn", "Withdrawn"
+
+    class Severity(models.TextChoices):
+        CRITICAL = "critical", "Critical"
+        HIGH = "high", "High"
+        MEDIUM = "medium", "Medium"
+        LOW = "low", "Low"
+        UNKNOWN = "unknown", "Unknown"
+
+    advisory = models.ForeignKey(
+        PrivateAdvisory,
+        on_delete=models.PROTECT,
+        related_name="revisions",
+    )
+    version = models.PositiveIntegerField()
+    action = models.CharField(max_length=16, choices=Action.choices)
+    status = models.CharField(max_length=16, choices=Status.choices)
+    title = models.CharField(max_length=512)
+    description = models.TextField(blank=True)
+    severity = models.CharField(max_length=16, choices=Severity.choices)
+    ecosystem = models.CharField(max_length=128)
+    package_name = models.CharField(max_length=512)
+    package_purl = models.CharField(max_length=2048, blank=True)
+    affected_versions = models.JSONField(default=list, blank=True)
+    affected_scope_complete = models.BooleanField(default=False)
+    fixed_version = models.CharField(max_length=512, blank=True)
+    related_vulnerability = models.ForeignKey(
+        Vulnerability,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="private_advisory_revisions",
+    )
+    change_reason = models.CharField(max_length=2000)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["advisory", "version"],
+                name="unique_private_advisory_revision",
+            )
+        ]
+        ordering = ["-version"]

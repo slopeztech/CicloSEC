@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import hashlib
 from collections.abc import Mapping
 from typing import Any, Literal, TypeVar
@@ -25,6 +26,11 @@ from rest_framework.response import Response
 from rest_framework.serializers import BaseSerializer
 from rest_framework.viewsets import ModelViewSet
 
+from ciclosec.assets.access import (
+    project_isolation_enabled,
+    require_project_permission,
+    visible_assets,
+)
 from ciclosec.assets.api.serializers import (
     AssetSerializer,
     ContainerImageSerializer,
@@ -47,9 +53,9 @@ from ciclosec.assets.services import ASSET_DELETION_AUDIT_MESSAGE, record_asset_
 from ciclosec.assets.web_targets import complete_web_verification, create_web_challenge
 from ciclosec.common.api_pagination import LimitOffsetListMixin
 from ciclosec.common.permissions import (
-    ActiveOperator,
-    OperatorOrReadOnlySuperuserDelete,
+    ProjectOperatorOrReadOnly,
     lock_active_operator,
+    lock_project_operator,
 )
 from ciclosec.common.settings_service import get_effective_config, lock_mcp_permission
 from ciclosec.inventory.services import list_asset_components
@@ -78,17 +84,57 @@ _Model = TypeVar("_Model", bound=Model)
 class ConfirmedDeletionViewSet(ModelViewSet[_Model]):
     """Revalidate writes and require confirmation with audit for deletion."""
 
+    def get_queryset(self) -> Any:
+        queryset = super().get_queryset()
+        if not self.request.user.is_authenticated or self.request.user.pk is None:
+            return queryset.none()
+        visible = visible_assets(self.request.user.pk)
+        if queryset.model is Asset:
+            return queryset.filter(pk__in=visible.values("pk"))
+        if any(field.name == "asset" for field in queryset.model._meta.fields):
+            return queryset.filter(asset_id__in=visible.values("pk"))
+        return queryset.none()
+
     def perform_create(self, serializer: BaseSerializer[_Model]) -> None:
         with transaction.atomic():
-            lock_active_operator(self.request.user)
+            actor_id = self.request.user.pk
+            if actor_id is None:
+                raise PermissionDenied("An active account is required.")
+            asset = serializer.validated_data.get("asset")
+            if isinstance(asset, Asset):
+                lock_project_operator(self.request.user, asset.pk)
+            elif getattr(getattr(serializer.__class__, "Meta", None), "model", None) is Asset:
+                try:
+                    require_project_permission(
+                        actor_id, serializer.validated_data.get("project_id"), "operate"
+                    )
+                except builtins.PermissionError:
+                    raise PermissionDenied({
+                        "detail": "Project operator authorization was revoked.",
+                        "code": "operator_permission_revoked",
+                    }) from None
+                if not project_isolation_enabled():
+                    lock_active_operator(self.request.user)
             obj = serializer.save()
-            record_asset_write(actor_id=self.request.user.pk, obj=obj, created=True, channel="API")
+            record_asset_write(actor_id=actor_id, obj=obj, created=True, channel="API")
 
     def perform_update(self, serializer: BaseSerializer[_Model]) -> None:
         with transaction.atomic():
-            lock_active_operator(self.request.user)
+            actor_id = self.request.user.pk
+            if actor_id is None:
+                raise PermissionDenied("An active account is required.")
+            current_asset = getattr(serializer.instance, "asset", serializer.instance)
+            new_asset = serializer.validated_data.get("asset", current_asset)
+            if isinstance(current_asset, Asset):
+                lock_project_operator(self.request.user, current_asset.pk)
+            if isinstance(new_asset, Asset):
+                lock_project_operator(self.request.user, new_asset.pk)
+            elif isinstance(serializer.instance, Asset):
+                require_project_permission(
+                    actor_id, serializer.instance.project_id, "operate"
+                )
             obj = serializer.save()
-            record_asset_write(actor_id=self.request.user.pk, obj=obj, created=False, channel="API")
+            record_asset_write(actor_id=actor_id, obj=obj, created=False, channel="API")
 
     def destroy(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         if not isinstance(request.data, Mapping) or request.data.get("confirm") is not True:
@@ -131,7 +177,7 @@ class AssetViewSet(LimitOffsetListMixin, ConfirmedDeletionViewSet[Asset]):
 
     queryset = Asset.objects.all()
     serializer_class = AssetSerializer
-    permission_classes = [OperatorOrReadOnlySuperuserDelete]
+    permission_classes = [ProjectOperatorOrReadOnly]
 
     def filter_queryset(self, queryset: Any) -> Any:
         kind = self.request.query_params.get("kind")
@@ -158,10 +204,12 @@ class AssetViewSet(LimitOffsetListMixin, ConfirmedDeletionViewSet[Asset]):
         **kwargs: Any,
     ) -> Response:
         asset = self.get_object()
+        asset_id = asset.pk
+        actor_id = request.user.pk
+        if asset_id is None or actor_id is None:
+            raise PermissionDenied("An active account and persisted asset are required.")
         if request.method == "GET":
             return Response(describe_schedule(asset))
-        if not (request.user.is_staff or request.user.is_superuser):
-            raise PermissionDenied("Only administrators can change scan schedules.")
         data = request.data if isinstance(request.data, Mapping) else {}
         enabled = data.get("enabled")
         if not (isinstance(enabled, bool) or enabled in ("true", "false")):
@@ -180,16 +228,16 @@ class AssetViewSet(LimitOffsetListMixin, ConfirmedDeletionViewSet[Asset]):
                 lock_mcp_permission("allow_scan_scheduling")
                 if not get_effective_config().mcp.enabled:
                     raise PermissionDenied("MCP is disabled.")
-            lock_active_operator(request.user)
+            lock_project_operator(request.user, asset_id)
             if require_mcp_permission and not get_user_model().objects.filter(
-                pk=request.user.pk, is_active=True, is_staff=True
+                pk=actor_id, is_active=True, is_staff=True
             ).exists():
                 raise PermissionDenied("MCP operator authorization was revoked.")
-            asset = Asset.objects.select_for_update().get(pk=asset.pk)
+            asset = Asset.objects.select_for_update().get(pk=asset_id)
             if (
                 enabled and asset.kind == Asset.Kind.IP_ADDRESS
                 and not get_user_model().objects.filter(
-                    pk=request.user.pk, is_active=True, is_superuser=True
+                    pk=actor_id, is_active=True, is_superuser=True
                 ).exists()
             ):
                 raise PermissionDenied("Only administrators can authorize IP scan schedules.")
@@ -281,6 +329,7 @@ class AssetViewSet(LimitOffsetListMixin, ConfirmedDeletionViewSet[Asset]):
                 scan_run_id=scan_run_id,
                 limit=query.validated_data["limit"],
                 offset=query.validated_data["offset"],
+                actor_id=request.user.pk,
             )
         )
 
@@ -290,7 +339,7 @@ class RepositoryViewSet(LimitOffsetListMixin, ConfirmedDeletionViewSet[Repositor
 
     queryset = Repository.objects.select_related("asset").all()
     serializer_class = RepositorySerializer
-    permission_classes = [OperatorOrReadOnlySuperuserDelete]
+    permission_classes = [ProjectOperatorOrReadOnly]
 
     def filter_queryset(self, queryset: Any) -> Any:
         search = self.request.query_params.get("search")
@@ -308,7 +357,7 @@ class ContainerImageViewSet(LimitOffsetListMixin, ConfirmedDeletionViewSet[Conta
 
     queryset = ContainerImage.objects.select_related("asset").all()
     serializer_class = ContainerImageSerializer
-    permission_classes = [OperatorOrReadOnlySuperuserDelete]
+    permission_classes = [ProjectOperatorOrReadOnly]
 
     def filter_queryset(self, queryset: Any) -> Any:
         search = self.request.query_params.get("search")
@@ -322,7 +371,7 @@ class ContainerImageViewSet(LimitOffsetListMixin, ConfirmedDeletionViewSet[Conta
 class IPTargetViewSet(LimitOffsetListMixin, ConfirmedDeletionViewSet[IPTarget]):
     queryset = IPTarget.objects.select_related("asset").all()
     serializer_class = IPTargetSerializer
-    permission_classes = [OperatorOrReadOnlySuperuserDelete]
+    permission_classes = [ProjectOperatorOrReadOnly]
 
     @action(detail=True, methods=["post"])
     def authorization(self, request: Request, *args: Any, **kwargs: Any) -> Response:
@@ -391,7 +440,7 @@ class WebTargetViewSet(LimitOffsetListMixin, ConfirmedDeletionViewSet[WebTarget]
 
     queryset = WebTarget.objects.select_related("asset").all()
     serializer_class = WebTargetSerializer
-    permission_classes = [OperatorOrReadOnlySuperuserDelete]
+    permission_classes = [ProjectOperatorOrReadOnly]
 
     def filter_queryset(self, queryset: Any) -> Any:
         search = self.request.query_params.get("search", "").strip()[:200]
@@ -399,7 +448,7 @@ class WebTargetViewSet(LimitOffsetListMixin, ConfirmedDeletionViewSet[WebTarget]
             queryset = queryset.filter(host__icontains=search)
         return queryset.order_by("host", "id")
 
-    @action(detail=True, methods=["get", "post"], permission_classes=[ActiveOperator])
+    @action(detail=True, methods=["get", "post"], permission_classes=[ProjectOperatorOrReadOnly])
     @method_decorator(never_cache)
     def openapi(
         self, request: Request, *args: Any,

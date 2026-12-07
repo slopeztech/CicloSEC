@@ -1,0 +1,40 @@
+{% extends "web/base.html" %}
+{% block title %}Importaciones SBOM · CicloSec{% endblock %}
+{% block content %}
+  {% include "web/partials/page_heading.html" with eyebrow="Inventario de software" title="Importaciones SBOM" description="Importa un inventario JSON sin ejecutar un escaneo de seguridad." only %}
+  <section class="panel data-panel">
+    <h2>Nueva importación</h2>
+    <form method="post" enctype="multipart/form-data">
+      {% csrf_token %}
+      {% include "web/partials/form_fields.html" with form=form only %}
+      <button class="button button--primary" type="submit">Importar</button>
+    </form>
+    <p>La importación se procesa en segundo plano. Los originales pueden contener información sensible.</p>
+  </section>
+  <section class="panel data-panel">
+    <h2>Importaciones</h2>
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>ID</th><th>Activo</th><th>Versión</th><th>Estado</th><th>Acciones</th></tr></thead>
+      <tbody>{% for job in page %}<tr>
+        <td>{{ job.pk }}</td>
+        <td>{{ job.asset.name }}</td>
+        <td>{{ job.project_version }}</td>
+        <td>{{ job.get_status_display }}{% if job.error_code %} ({{ job.error_code }}){% endif %}</td>
+        <td>
+          {% if job.status == "succeeded" %}
+            <a href="{% url 'sbom-import-original' job.pk %}">Descargar original</a>
+          {% elif job.status == "accepted" or job.status == "processing" %}
+            <form method="post" action="{% url 'sbom-import-cancel' job.pk %}">
+              {% csrf_token %}<button type="submit" name="confirm" value="true">Cancelar</button>
+            </form>
+          {% endif %}
+        </td>
+      </tr>{% empty %}<tr><td colspan="5">No hay importaciones.</td></tr>{% endfor %}</tbody>
+    </table></div>
+    <p>
+      {% if page.has_previous %}<a href="?page={{ page.previous_page_number }}">Anterior</a>{% endif %}
+      Página {{ page.number }} de {{ page.paginator.num_pages }}
+      {% if page.has_next %}<a href="?page={{ page.next_page_number }}">Siguiente</a>{% endif %}
+    </p>
+  </section>
+{% endblock %}

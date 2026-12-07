@@ -1,17 +1,164 @@
 """Registered CicloSec assets."""
 
 import re
+import uuid
+from typing import Any
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
+from django.db.models.functions import Lower
 from django.utils import timezone
 
 ENVIRONMENT_VARIABLE_NAME = RegexValidator(
     regex=re.compile(r"^[A-Z_][A-Z0-9_]*$"),
     message="Use an environment variable name, not a credential value.",
 )
+
+
+class Project(models.Model):
+    """A portfolio project for grouping and controlling access to assets."""
+
+    name = models.CharField(max_length=255)
+    parent = models.ForeignKey(
+        "self", on_delete=models.PROTECT, null=True, blank=True, related_name="children"
+    )
+    archived = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+        constraints = [
+            models.UniqueConstraint(Lower("name"), name="unique_project_name_casefold"),
+            models.CheckConstraint(
+                condition=~models.Q(pk=models.F("parent_id")), name="project_not_own_parent"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class ProjectVersion(models.Model):
+    """An explicitly named release of a project."""
+
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="versions")
+    name = models.CharField(max_length=255)
+    archived = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["project_id", "name", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"), "project", name="unique_project_version_name_casefold"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.project.name}: {self.name}"
+
+
+class ProjectMetricSnapshot(models.Model):
+    """Immutable historical metrics captured from observed project scans."""
+
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.PROTECT,
+        related_name="metric_snapshots",
+    )
+    project_version = models.ForeignKey(
+        ProjectVersion,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="metric_snapshots",
+    )
+    captured_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+    captured_at = models.DateTimeField(default=timezone.now, editable=False)
+    calculation_version = models.CharField(max_length=32, default="metrics-v1")
+    source_fingerprint = models.CharField(max_length=64)
+    rules = models.JSONField(default=dict)
+    coverage = models.JSONField(default=dict)
+    metrics = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ["-captured_at", "-pk"]
+        indexes = [
+            models.Index(fields=["project", "-captured_at"]),
+            models.Index(fields=["project_version", "-captured_at"]),
+        ]
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        if self.pk is not None and type(self).objects.filter(pk=self.pk).exists():
+            raise ValueError("Project metric snapshots are immutable.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
+        raise ValueError("Project metric snapshots are immutable.")
+
+    def __str__(self) -> str:
+        return f"{self.project}: metrics at {self.captured_at.isoformat()}"
+
+
+class ProjectGroupGrant(models.Model):
+    """Explicit group permissions inherited by descendant projects."""
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="group_grants")
+    group = models.ForeignKey("auth.Group", on_delete=models.CASCADE, related_name="project_grants")
+    can_read = models.BooleanField(default=False)
+    can_operate = models.BooleanField(default=False)
+    can_export_sbom = models.BooleanField(default=False)
+    can_export_vex = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["group_id", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["project", "group"], name="unique_project_group_grant")
+        ]
+
+
+class CIIdentity(models.Model):
+    """Project-scoped pipeline identity; credentials are never stored in plaintext."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="ci_identities")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    name = models.CharField(max_length=128)
+    secret_sha256 = models.CharField(max_length=64)
+    credential_revision = models.PositiveBigIntegerField(default=1)
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    can_import_sbom = models.BooleanField(default=False)
+    can_import_vex = models.BooleanField(default=False)
+    can_export_sbom = models.BooleanField(default=False)
+    can_evaluate_policy = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+
+
+class ProjectTag(models.Model):
+    """A reusable portfolio classification."""
+
+    name = models.CharField(max_length=100)
+    projects = models.ManyToManyField(Project, related_name="tags", blank=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+        constraints = [
+            models.UniqueConstraint(Lower("name"), name="unique_project_tag_name_casefold")
+        ]
+
+    def __str__(self) -> str:
+        return self.name
 
 
 class Asset(models.Model):
@@ -51,6 +198,9 @@ class Asset(models.Model):
         default=Exposure.UNKNOWN,
     )
     enabled = models.BooleanField(default=True)
+    project = models.ForeignKey(
+        Project, on_delete=models.PROTECT, null=True, blank=True, related_name="assets"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

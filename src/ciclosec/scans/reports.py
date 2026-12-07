@@ -4,12 +4,16 @@ import re
 from datetime import datetime
 from typing import Literal
 
+from django.core.exceptions import ValidationError
 from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
+from ciclosec.assets import metrics as asset_metrics
+from ciclosec.assets.access import visible_assets, visible_scans
 from ciclosec.assets.models import Asset
 from ciclosec.findings.models import Finding
 from ciclosec.intelligence.models import AdvisoryRecord, IntelligenceSource
+from ciclosec.inventory.models import ComponentLicenseDeclaration
 from ciclosec.scanners.web_probes import SECURITY_HEADERS
 from ciclosec.scans.models import PortObservation, ReportHistoryEntry, ScanRun
 from ciclosec.scans.services import scan_diagnostic_messages, scan_source_executions
@@ -17,6 +21,7 @@ from ciclosec.scans.services import scan_diagnostic_messages, scan_source_execut
 MAX_SCANS = 500
 MAX_FINDINGS = 5000
 MAX_PORTS = 5000
+MAX_LICENSE_DECLARATIONS = 5000
 
 
 class ReportError(ValueError):
@@ -93,16 +98,87 @@ class ReportWebCheck(BaseModel):
     value: dict[str, bool | int | str] | str | None
 
 
+class ReportLicenseDeclaration(BaseModel):
+    scan_id: int
+    component: str
+    version: str
+    normalized_expression: str
+    status: str
+    provenance: str
+    source_location: str
+    catalog_spdx_version: str
+    catalog_attribution: str
+
+
+class ProjectMetricCoverage(BaseModel):
+    basis: str
+    enabled_assets: int
+    included_assets: int
+    succeeded_assets: int
+    partial_assets: int
+    unavailable_assets: int
+    latest_scan_status_counts: dict[str, int]
+    complete: bool
+
+
+class ProjectComponentMetrics(BaseModel):
+    occurrences: int
+    unique_components: int
+
+
+class ProjectVulnerabilityMetrics(BaseModel):
+    total: int
+    affected_status: dict[str, int]
+
+
+class ProjectRiskMetrics(BaseModel):
+    assessments: int
+    levels: dict[str, int]
+    mean_score: float | None
+
+
+class ProjectPolicyViolationMetrics(BaseModel):
+    total: int
+    states: dict[str, int]
+
+
+class ProjectMetricValues(BaseModel):
+    components: ProjectComponentMetrics
+    vulnerabilities: ProjectVulnerabilityMetrics
+    risk: ProjectRiskMetrics
+    policy_violations: ProjectPolicyViolationMetrics
+
+
+class ProjectMetricTrendPoint(BaseModel):
+    captured_at: datetime
+    project_version_id: int | None
+    calculation_version: str
+    coverage: ProjectMetricCoverage
+    metrics: ProjectMetricValues
+
+
+class ProjectMetricTrend(BaseModel):
+    project_version_id: int | None
+    latest: ProjectMetricTrendPoint
+    previous: ProjectMetricTrendPoint | None
+    delta: ProjectMetricValues | None
+
+
 class ScanReport(BaseModel):
-    schema_version: Literal["1.3"] = "1.3"
+    schema_version: Literal["1.5"] = "1.5"
     scope: ReportScope
     scans: list[ReportScan]
     findings: list[ReportFinding]
     ports: list[ReportPort] = Field(default_factory=list)
     web_checks: list[ReportWebCheck] = Field(default_factory=list)
+    license_declarations: list[ReportLicenseDeclaration] = Field(default_factory=list)
+    license_assessment_notice: str | None = None
+    project_metric_trend: ProjectMetricTrend | None = None
     _package_details: dict[int, tuple[str, str]] = PrivateAttr(default_factory=dict)
     _include_packages: bool = PrivateAttr(default=False)
     _include_evidence: bool = PrivateAttr(default=False)
+    _include_licenses: bool = PrivateAttr(default=False)
+    _include_project_metrics: bool = PrivateAttr(default=False)
 
 
 def web_checks_for_scan(scan: ScanRun) -> list[ReportWebCheck]:
@@ -114,9 +190,17 @@ def web_checks_for_scan(scan: ScanRun) -> list[ReportWebCheck]:
     if not isinstance(checks, dict):
         raise ReportError("Invalid web check metadata.")
     names = {
-        "dns_a", "dns_aaaa", "dns_caa", "dns_spf", "dns_dmarc",
-        "tls", "http", "security_headers", "cookies",
-        "redirect", "security_txt",
+        "dns_a",
+        "dns_aaaa",
+        "dns_caa",
+        "dns_spf",
+        "dns_dmarc",
+        "tls",
+        "http",
+        "security_headers",
+        "cookies",
+        "redirect",
+        "security_txt",
     }
     if set(checks) - names:
         raise ReportError("Unsupported web check in report.")
@@ -131,17 +215,23 @@ def web_checks_for_scan(scan: ScanRun) -> list[ReportWebCheck]:
         if status == "available":
             if name == "redirect":
                 valid = value in (
-                    "https_upgrade", "different_origin", "in_scope", "out_of_scope", "unknown",
+                    "https_upgrade",
+                    "different_origin",
+                    "in_scope",
+                    "out_of_scope",
+                    "unknown",
                 )
             elif isinstance(value, dict):
                 if name in ("dns_a", "dns_aaaa", "dns_caa", "dns_spf", "dns_dmarc"):
                     valid = (
-                        set(value) == {"count"} and type(value["count"]) is int
+                        set(value) == {"count"}
+                        and type(value["count"]) is int
                         and 0 <= value["count"] <= 65535
                     )
                 elif name in ("http", "security_txt"):
                     valid = (
-                        set(value) == {"status"} and type(value["status"]) is int
+                        set(value) == {"status"}
+                        and type(value["status"]) is int
                         and 100 <= value["status"] <= 599
                     )
                 elif name == "security_headers":
@@ -154,19 +244,23 @@ def web_checks_for_scan(scan: ScanRun) -> list[ReportWebCheck]:
                     )
                 elif name == "tls":
                     valid = (
-                        set(value) == {
-                            "verified", "expires_at", "remaining_seconds", "negotiated_version",
+                        set(value)
+                        == {
+                            "verified",
+                            "expires_at",
+                            "remaining_seconds",
+                            "negotiated_version",
                         }
                         and value["verified"] is True
                         and isinstance(value["expires_at"], str)
                         and re.fullmatch(
                             r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00", value["expires_at"]
-                        ) is not None
+                        )
+                        is not None
                         and type(value["remaining_seconds"]) is int
                         and 0 <= value["remaining_seconds"] <= 31557600000
-                        and value["negotiated_version"] in (
-                            "TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"
-                        )
+                        and value["negotiated_version"]
+                        in ("TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3")
                     )
         if not valid:
             raise ReportError("Invalid web check value.")
@@ -174,20 +268,27 @@ def web_checks_for_scan(scan: ScanRun) -> list[ReportWebCheck]:
     return result
 
 
-def record_report_history(
-    report: ScanReport, *, actor_id: int, format: str, channel: str
-) -> None:
+def record_report_history(report: ScanReport, *, actor_id: int, format: str, channel: str) -> None:
     ReportHistoryEntry.objects.create(
-        actor_id=actor_id, asset_id_value=report.scope.asset_id,
-        scan_id_value=report.scope.scan_id, start=report.scope.start, end=report.scope.end,
-        affected_status=report.scope.affected_status or "", format=format,
-        include_packages=report._include_packages, include_evidence=report._include_evidence,
-        channel=channel, created_at=timezone.now(),
+        actor_id=actor_id,
+        asset_id_value=report.scope.asset_id,
+        scan_id_value=report.scope.scan_id,
+        start=report.scope.start,
+        end=report.scope.end,
+        affected_status=report.scope.affected_status or "",
+        format=format,
+        include_packages=report._include_packages,
+        include_evidence=report._include_evidence,
+        include_licenses=report._include_licenses,
+        include_project_metrics=report._include_project_metrics,
+        channel=channel,
+        created_at=timezone.now(),
     )
 
 
 def build_report(
     *,
+    actor_id: int | None = None,
     scan_id: int | None = None,
     asset_id: int | None = None,
     start: datetime | None = None,
@@ -195,6 +296,8 @@ def build_report(
     affected_status: str | None = None,
     include_packages: bool = False,
     include_evidence: bool = False,
+    include_licenses: bool = False,
+    include_project_metrics: bool = False,
 ) -> ScanReport:
     """Return bounded records, including scanner-supplied port service details."""
     if (scan_id is None) == (asset_id is None):
@@ -213,19 +316,34 @@ def build_report(
     if affected_status is not None and affected_status not in Finding.AffectedStatus.values:
         raise ReportError("Unsupported affected status.")
 
-    scans = ScanRun.objects.only(
-        "id", "status", "created_at", "started_at", "finished_at", "warnings", "error_summary",
-        "scanner_name", "metadata",
+    scans = visible_scans(
+        actor_id,
+        queryset=ScanRun.objects.only(
+            "id",
+            "status",
+            "created_at",
+            "started_at",
+            "finished_at",
+            "warnings",
+            "error_summary",
+            "scanner_name",
+            "metadata",
+            "project_version_id",
+        ),
     ).order_by("created_at", "id")
     if scan_id is not None:
-        scan = ScanRun.objects.only("id", "asset_id").filter(pk=scan_id).first()
+        scan = (
+            visible_scans(actor_id, queryset=ScanRun.objects.only("id", "asset_id"))
+            .filter(pk=scan_id)
+            .first()
+        )
         if scan is None:
             raise ReportError("Scan does not exist.")
         asset_id = scan.asset_id
         scans = scans.filter(pk=scan_id)
     else:
         assert asset_id is not None
-        if not Asset.objects.filter(pk=asset_id).exists():
+        if not visible_assets(actor_id).filter(pk=asset_id).exists():
             raise ReportError("Asset does not exist.")
         scans = scans.filter(asset_id=asset_id)
         if start is not None:
@@ -238,8 +356,35 @@ def build_report(
         raise ReportError("Too many scans; narrow the date range.")
     if any(not isinstance(scan.warnings, list) for scan in selected):
         raise ReportError("Scan warnings are invalid.")
+    project_metric_trend = None
+    if include_project_metrics:
+        project_id = Asset.objects.filter(pk=asset_id).values_list("project_id", flat=True).first()
+        if project_id is not None:
+            if actor_id is None:
+                raise ReportError("Authenticated project access is required for project metrics.")
+            version_id = (
+                selected[0].project_version_id if scan_id is not None and selected else None
+            )
+            try:
+                trend = asset_metrics.get_project_metric_trend(
+                    actor_id=actor_id,
+                    project_id=project_id,
+                    project_version_id=version_id,
+                )
+            except (PermissionError, ValidationError):
+                raise ReportError("Project metric trend is not available for this scope.") from None
+            if trend is not None:
+                project_metric_trend = ProjectMetricTrend.model_validate(
+                    {key: value for key, value in trend.items() if key != "project_id"}
+                )
     fields = [
-        "id", "scan_run_id", "kind", "source", "severity", "affected_status", "confidence",
+        "id",
+        "scan_run_id",
+        "kind",
+        "source",
+        "severity",
+        "affected_status",
+        "confidence",
         "external_id",
     ]
     if include_packages:
@@ -253,16 +398,38 @@ def build_report(
     if len(selected_findings) > MAX_FINDINGS:
         raise ReportError("Too many findings; narrow the report scope.")
     ports = list(
-        PortObservation.objects.filter(scan_run_id__in=[scan.pk for scan in selected])
-        .order_by("scan_run_id", "port")[: MAX_PORTS + 1]
+        PortObservation.objects.filter(scan_run_id__in=[scan.pk for scan in selected]).order_by(
+            "scan_run_id", "port"
+        )[: MAX_PORTS + 1]
     )
     if len(ports) > MAX_PORTS:
         raise ReportError("Too many port observations; narrow the report scope.")
+    license_declarations: list[ComponentLicenseDeclaration] = []
+    if include_licenses:
+        license_declarations = list(
+            ComponentLicenseDeclaration.objects.filter(
+                occurrence__sbom_document__scan_run_id__in=[scan.pk for scan in selected]
+            )
+            .select_related(
+                "occurrence__component",
+                "occurrence__sbom_document",
+                "catalog_snapshot",
+            )
+            .order_by("occurrence__sbom_document__scan_run_id", "occurrence_id", "position")[
+                : MAX_LICENSE_DECLARATIONS + 1
+            ]
+        )
+        if len(license_declarations) > MAX_LICENSE_DECLARATIONS:
+            raise ReportError("Too many license declarations; narrow the report scope.")
 
     def safe_text(value: str) -> str:
         return "".join(
-            c if c in "\t\n\r" or 32 <= ord(c) <= 0xD7FF or
-            0xE000 <= ord(c) <= 0xFFFD or 0x10000 <= ord(c) <= 0x10FFFF else " "
+            c
+            if c in "\t\n\r"
+            or 32 <= ord(c) <= 0xD7FF
+            or 0xE000 <= ord(c) <= 0xFFFD
+            or 0x10000 <= ord(c) <= 0x10FFFF
+            else " "
             for c in value
         )
 
@@ -287,21 +454,27 @@ def build_report(
             package_match = entry.get("package_matches")
             version_result = entry.get("version_result")
             incomplete = entry.get("scope_incomplete", False)
-            if (package_match is not None and type(package_match) is not bool) or (
-                version_result is not None and type(version_result) is not bool
-            ) or type(incomplete) is not bool:
+            if (
+                (package_match is not None and type(package_match) is not bool)
+                or (version_result is not None and type(version_result) is not bool)
+                or type(incomplete) is not bool
+            ):
                 raise ReportError("Invalid correlation evidence.")
             provider = entry.get("provider")
             source_status = entry.get("source_status")
-            result.append(ReportEvidence(
-                provider=provider if provider in AdvisoryRecord.Provider.values else "unknown",
-                source_status=(
-                    source_status if source_status in IntelligenceSource.Status.values
-                    else "unknown"
-                ),
-                package_matches=package_match, version_result=version_result,
-                scope_incomplete=incomplete,
-            ))
+            result.append(
+                ReportEvidence(
+                    provider=provider if provider in AdvisoryRecord.Provider.values else "unknown",
+                    source_status=(
+                        source_status
+                        if source_status in IntelligenceSource.Status.values
+                        else "unknown"
+                    ),
+                    package_matches=package_match,
+                    version_result=version_result,
+                    scope_incomplete=incomplete,
+                )
+            )
         return result
 
     try:
@@ -310,7 +483,10 @@ def build_report(
         raise ReportError("Invalid scanner coverage metadata.") from None
     report = ScanReport(
         scope=ReportScope(
-            scan_id=scan_id, asset_id=asset_id, start=start, end=end,
+            scan_id=scan_id,
+            asset_id=asset_id,
+            start=start,
+            end=end,
             affected_status=affected_status,
         ),
         scans=[
@@ -361,21 +537,46 @@ def build_report(
         ],
         ports=[
             ReportPort(
-                scan_id=port.scan_run_id, port=port.port, state=safe_text(port.state),
-                service=safe_text(port.service), product=safe_text(port.product),
-                version=safe_text(port.version), detection=safe_text(port.detection),
+                scan_id=port.scan_run_id,
+                port=port.port,
+                state=safe_text(port.state),
+                service=safe_text(port.service),
+                product=safe_text(port.product),
+                version=safe_text(port.version),
+                detection=safe_text(port.detection),
             )
             for port in ports
         ],
         web_checks=[check for scan in selected for check in web_checks_for_scan(scan)],
+        license_declarations=[
+            ReportLicenseDeclaration(
+                scan_id=declaration.occurrence.sbom_document.scan_run_id,
+                component=safe_text(declaration.occurrence.component.name),
+                version=safe_text(declaration.occurrence.version),
+                normalized_expression=safe_text(declaration.normalized_expression),
+                status=declaration.status,
+                provenance=declaration.provenance,
+                source_location=safe_text(declaration.source_location),
+                catalog_spdx_version=declaration.catalog_snapshot.spdx_version,
+                catalog_attribution=declaration.catalog_snapshot.attribution,
+            )
+            for declaration in license_declarations
+        ],
+        license_assessment_notice=(
+            "La clasificación refleja sintaxis e identificadores; no es una conclusión jurídica."
+            if include_licenses
+            else None
+        ),
+        project_metric_trend=project_metric_trend,
     )
     if include_packages:
         report._include_packages = True
         report._package_details = {
-            finding.pk: (
-                safe_text(finding.package_name), safe_text(finding.package_version)
-            )
-            for finding in selected_findings if finding.kind == Finding.Kind.VULNERABILITY
+            finding.pk: (safe_text(finding.package_name), safe_text(finding.package_version))
+            for finding in selected_findings
+            if finding.kind == Finding.Kind.VULNERABILITY
         }
     report._include_evidence = include_evidence
+    report._include_licenses = include_licenses
+    report._include_project_metrics = include_project_metrics
     return report

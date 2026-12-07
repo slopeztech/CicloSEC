@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ciclosec.scans.reports import ReportWebCheck, ScannerCoverage
 
@@ -312,6 +312,8 @@ class ReportHistorySummary(MCPOutput):
     format: str
     include_packages: bool
     include_evidence: bool
+    include_licenses: bool
+    include_project_metrics: bool
     channel: str
     created_at: datetime
 
@@ -344,6 +346,178 @@ class ComponentPage(MCPOutput):
     limit: int
     offset: int
     items: list[ComponentSummary]
+
+
+class ServiceDataFlowSummary(MCPOutput):
+    flow: str
+    classification: str
+    source_refs: list[str]
+    destination_refs: list[str]
+
+
+class ServiceSummary(MCPOutput):
+    id: int
+    bom_ref: str
+    group: str
+    name: str
+    version: str
+    description: str
+    provider_name: str
+    provider_urls: list[str]
+    provider_url_count: int
+    authenticated: bool | None
+    x_trust_boundary: bool | None
+    endpoints: list[str]
+    endpoint_count: int
+    endpoints_redacted: bool
+    data_flows: list[ServiceDataFlowSummary]
+
+
+class ServicePage(MCPOutput):
+    asset_id: int
+    scan_run_id: int | None
+    sbom_document_id: int | None
+    sbom_format: str | None
+    sbom_checksum_sha256: str | None
+    total: int
+    limit: int
+    offset: int
+    items: list[ServiceSummary]
+
+
+class LicenseDeclarationSummary(MCPOutput):
+    provenance: str
+    source_location: str
+    raw_value: Any
+    expression: str
+    normalized_expression: str
+    status: str
+    license_identifiers: list[str]
+    unresolved_identifiers: list[str]
+    catalog: dict[str, Any]
+    groups: list[str]
+
+
+class SBOMLicenseSummary(MCPOutput):
+    occurrence_id: int
+    component_id: int
+    name: str
+    ecosystem: str
+    purl: str | None
+    version: str
+    relationship: str
+    scope: str
+    declarations: list[LicenseDeclarationSummary]
+
+
+class SBOMLicensePage(MCPOutput):
+    asset_id: int
+    scan_run_id: int | None
+    sbom_format: str | None
+    sbom_checksum_sha256: str | None
+    total: int
+    limit: int
+    offset: int
+    items: list[SBOMLicenseSummary]
+
+
+class ComponentImpactVulnerability(MCPOutput):
+    finding_id: int
+    vulnerability_id: int | None
+    canonical_id: str | None
+    external_id: str
+    affected_status: str
+    severity: str
+
+
+class ComponentImpactSummary(MCPOutput):
+    occurrence_id: int
+    sbom_document_id: int
+    scan_run_id: int
+    asset_id: int
+    asset_name: str
+    project_id: int | None
+    project_name: str | None
+    project_version_id: int | None
+    project_version: str | None
+    purl: str | None
+    ecosystem: str
+    name: str
+    version: str
+    relationship: str
+    scope: str
+    vulnerabilities: list[ComponentImpactVulnerability]
+
+
+class ComponentImpactPage(MCPOutput):
+    total: int
+    limit: int
+    offset: int
+    items: list[ComponentImpactSummary]
+
+
+class SBOMGraphNode(MCPOutput):
+    occurrence_id: int
+    bom_ref: str
+    component_id: int
+    purl: str | None
+    ecosystem: str
+    name: str
+    version: str
+    relationship: str
+    scope: str
+
+
+class SBOMGraphEdge(MCPOutput):
+    source_occurrence_id: int
+    target_occurrence_id: int
+
+
+class SBOMGraphPage(MCPOutput):
+    sbom_document_id: int
+    scan_run_id: int
+    format: str
+    max_depth: int
+    max_nodes: int
+    root_occurrence_ids: list[int]
+    nodes: list[SBOMGraphNode]
+    edges: list[SBOMGraphEdge]
+    unknown_occurrence_count: int
+    truncated: bool
+    incomplete: bool
+    cycle_detected: bool
+
+
+class SBOMCompareCounts(MCPOutput):
+    added: int
+    removed: int
+    updated: int
+    relationship_changed: int
+    ambiguous: int
+
+
+class SBOMCompareChange(MCPOutput):
+    kind: str
+    identity: str
+    identity_type: str
+    reason: str | None = None
+    before_count: int | None = None
+    after_count: int | None = None
+    before: Any
+    after: Any
+    relationship_changed: bool | None = None
+    version_ambiguous: bool | None = None
+
+
+class SBOMComparePage(MCPOutput):
+    before_sbom_document_id: int
+    after_sbom_document_id: int
+    counts: SBOMCompareCounts
+    ambiguous_relationships: int
+    total: int
+    limit: int
+    offset: int
+    items: list[SBOMCompareChange]
 
 
 class CorrelationEvidence(MCPOutput):
@@ -390,7 +564,7 @@ class FindingSummary(MCPOutput):
     correlation_evidence: list[CorrelationEvidence]
     risk_assessment: RiskAssessmentSummary | None
     decision: dict[str, Any] | None = None
-    decision_events: list[dict[str, Any]] = []
+    decision_events: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class FindingPage(MCPOutput):
@@ -398,6 +572,36 @@ class FindingPage(MCPOutput):
     limit: int
     offset: int
     items: list[FindingSummary]
+
+
+class PolicyEvaluationSummary(MCPOutput):
+    id: int
+    policy_id: int
+    policy_name: str
+    policy_version: int
+    asset_id: int
+    scan_run_id: int
+    input_sha256: str
+    outcome: Literal["pass", "warn", "fail", "unknown"]
+    execution_status: Literal["complete", "partial"]
+    summary: dict[str, Any]
+    violations: list[dict[str, Any]]
+    created_at: datetime
+
+
+class PolicyEvaluationResult(MCPOutput):
+    asset_id: int
+    scan_run_id: int
+    input_sha256: str
+    outcome: Literal["pass", "warn", "fail", "unknown"]
+    execution_status: Literal["complete", "partial"]
+    policy_count: int
+    items: list[PolicyEvaluationSummary]
+
+
+class PolicyEvaluationPage(MCPOutput):
+    total: int
+    items: list[PolicyEvaluationSummary]
 
 
 class SourceFreshnessSummary(MCPOutput):
@@ -422,6 +626,36 @@ class DashboardSummary(MCPOutput):
     scans: ScanRunPage
     findings: FindingPage
     sources: list[SourceFreshnessSummary]
+
+
+class ProjectMetricSnapshotSummary(MCPOutput):
+    id: int
+    project_id: int
+    project_version_id: int | None
+    captured_by_id: int
+    captured_at: datetime
+    calculation_version: str
+    source_fingerprint: str
+    rules: dict[str, Any]
+    coverage: dict[str, Any]
+    metrics: dict[str, Any]
+
+
+class ProjectMetricSnapshotPage(MCPOutput):
+    project_id: int
+    project_version_id: int | None
+    total: int
+    limit: int
+    offset: int
+    items: list[ProjectMetricSnapshotSummary]
+
+
+class ProjectMetricSnapshotComparison(MCPOutput):
+    project_id: int
+    project_version_id: int | None
+    before: ProjectMetricSnapshotSummary
+    after: ProjectMetricSnapshotSummary
+    delta: dict[str, Any]
 
 
 class ScanQueueStatus(MCPOutput):
@@ -464,6 +698,41 @@ class ProviderDetails(MCPOutput):
     items: list[ProviderRunSummary]
 
 
+class PrivateAdvisoryRevisionSummary(MCPOutput):
+    version: int
+    action: str
+    status: str
+    title: str
+    description: str
+    severity: str
+    ecosystem: str
+    package_name: str
+    package_purl: str
+    affected_versions: list[str]
+    affected_scope_complete: bool
+    fixed_version: str
+    related_vulnerability_id: int | None
+    change_reason: str
+    created_by_id: int
+    created_at: datetime
+
+
+class PrivateAdvisorySummary(MCPOutput):
+    id: int
+    project_id: int
+    advisory_id: str
+    created_at: datetime
+    updated_at: datetime
+    current_revision: PrivateAdvisoryRevisionSummary
+
+
+class PrivateAdvisoryPage(MCPOutput):
+    total: int
+    limit: int
+    offset: int
+    items: list[PrivateAdvisorySummary]
+
+
 class ManualSyncProvider(MCPOutput):
     provider: str
     id: int | None
@@ -483,3 +752,44 @@ class FindingDecisionResult(MCPOutput):
     assignee_id: int | None
     decided_by_id: int
     reason: str
+    justification_type: str = "other"
+    comment: str = ""
+    expires_at: datetime | None = None
+    is_expired: bool = False
+    is_inherited: bool = False
+    identity_id: int | None = None
+    updated_at: datetime | None = None
+
+
+class PolicyViolationSummary(MCPOutput):
+    id: int
+    evaluation_id: int
+    asset_id: int
+    policy_id: int
+    policy_name: str
+    policy_version: int
+    scan_run_id: int
+    rule_id: str
+    outcome: str
+    state: str
+    evidence: Any
+    review: dict[str, Any] | None = None
+    review_events: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class PolicyViolationPage(MCPOutput):
+    total: int
+    limit: int
+    offset: int
+    items: list[PolicyViolationSummary]
+
+
+class PolicyViolationReviewResult(MCPOutput):
+    violation_id: int
+    status: str
+    justification_type: str
+    reason: str
+    comment: str
+    assignee_id: int | None
+    decided_by_id: int
+    expires_at: datetime | None

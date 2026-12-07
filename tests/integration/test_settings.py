@@ -56,6 +56,55 @@ def test_configuration_api_preserves_permissions_revision_and_audit(admin):
     assert ConfigurationState.objects.get(pk=1).revision == 1
 
 
+def test_configuration_api_cannot_enable_unverified_project_isolation(admin):
+    client = APIClient()
+    client.force_authenticate(admin)
+    response = client.post(
+        "/api/configuration/",
+        {
+            "revision": 0,
+            "changes": {"access.project_isolation_enabled": True},
+            "confirm": True,
+        },
+        format="json",
+    )
+    assert response.status_code == 400
+    assert ConfigurationState.objects.get(pk=1).revision == 0
+    assert not ConfigurationChange.objects.filter(key="access.project_isolation_enabled").exists()
+
+
+def test_configuration_ui_cannot_enable_unverified_project_isolation(admin):
+    client = Client()
+    client.force_login(admin)
+    response = client.post(
+        "/settings/",
+        {
+            "option": "access.project_isolation_enabled",
+            "access-project_isolation_enabled-value": "true",
+            "access-project_isolation_enabled-revision": "0",
+            "access-project_isolation_enabled-confirm": "on",
+        },
+    )
+    assert response.status_code == 400
+    assert ConfigurationState.objects.get(pk=1).revision == 0
+    assert not ConfigurationChange.objects.filter(key="access.project_isolation_enabled").exists()
+
+
+def test_mcp_cannot_enable_unverified_project_isolation(admin, monkeypatch):
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from ciclosec.mcp.server import change_configuration
+
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_USERNAME", admin.username)
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_PASSWORD", "test")
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "enabled", True)
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_configuration", True)
+    with pytest.raises(ToolError, match="Invalid configuration changes"):
+        change_configuration(0, {"access.project_isolation_enabled": True}, True)
+    assert ConfigurationState.objects.get(pk=1).revision == 0
+    assert not ConfigurationChange.objects.filter(key="access.project_isolation_enabled").exists()
+
+
 def test_mcp_configuration_requires_opt_in_superuser_and_rechecks_revocation(admin, monkeypatch):
     from mcp.server.mcpserver.exceptions import ToolError
 
@@ -98,6 +147,23 @@ def test_changes_persist_as_overrides_and_are_audited(admin):
     assert event.key == "scanning.execution.max_queued_scans"
     assert event.old_value == 50
     assert event.new_value == 10
+
+
+def test_vex_schema_versions_are_runtime_configurable_and_audited(admin):
+    base = CicloSecConfig()
+    revision = update_configuration(
+        actor=admin,
+        changes={"vex.allowed_spec_versions": ["1.7"]},
+        expected_revision=0,
+        confirm=True,
+        base=base,
+    )
+
+    assert revision == 1
+    assert effective_config(base).vex.allowed_spec_versions == ["1.7"]
+    event = ConfigurationChange.objects.get()
+    assert event.key == "vex.allowed_spec_versions"
+    assert event.new_value == ["1.7"]
 
 
 def test_configuration_audit_failure_rolls_back_change(admin, monkeypatch):

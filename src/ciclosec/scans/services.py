@@ -21,11 +21,12 @@ from django.db.transaction import TransactionManagementError
 from django.utils import timezone
 from kombu.exceptions import OperationalError
 
+from ciclosec.assets.access import visible_scans
 from ciclosec.assets.ip_targets import ip_scan_snapshot, validate_ip_scope
 from ciclosec.assets.models import Asset, ContainerImage, IPScanRateLimit, IPTarget, WebTarget
 from ciclosec.assets.web_targets import web_scan_snapshot
 from ciclosec.common.config import GitHubCredentialNotAuthorized
-from ciclosec.common.permissions import lock_active_operator
+from ciclosec.common.permissions import lock_project_operator
 from ciclosec.common.settings_service import get_effective_config, lock_mcp_permission
 from ciclosec.scanners.process import ScannerExecutionError
 from ciclosec.scans.models import ScanConcurrencyGate, ScanRun
@@ -138,12 +139,13 @@ def cancel_scan(
             lock_mcp_permission("allow_scan_cancellation")
             if not get_effective_config().mcp.enabled:
                 raise PermissionDenied("MCP is disabled.")
-        lock_active_operator(actor)
+        asset_id = ScanRun.objects.values_list("asset_id", flat=True).get(pk=scan_id)
+        lock_project_operator(actor, asset_id)
         if channel == "MCP" and not get_user_model().objects.filter(
             pk=actor.pk, is_active=True, is_staff=True
         ).exists():
             raise PermissionDenied("MCP operator authorization was revoked.")
-        scan = ScanRun.objects.select_for_update().get(pk=scan_id)
+        scan = ScanRun.objects.select_for_update().get(pk=scan_id, asset_id=asset_id)
         if operation == "cancel":
             if scan.status != ScanRun.Status.QUEUED or scan.started_at is not None:
                 raise ScanCancellationConflict("Only scans that have not started can be cancelled.")
@@ -552,9 +554,10 @@ def uncertain_dispatch_condition() -> Q:
     return Q(status=ScanRun.Status.QUEUED) & markers
 
 
-def get_scan_queue_status() -> dict[str, int | bool]:
+def get_scan_queue_status(*, actor_id: int | None = None) -> dict[str, int | bool]:
     """Return global recorded scan capacity, not broker or worker health."""
-    counts = ScanRun.objects.aggregate(
+    scans = visible_scans(actor_id)
+    counts = scans.aggregate(
         queued_count=Count("pk", filter=Q(status=ScanRun.Status.QUEUED)),
         running_count=Count("pk", filter=Q(status=ScanRun.Status.RUNNING)),
         delivery_uncertain_count=Count("pk", filter=uncertain_dispatch_condition()),
@@ -645,9 +648,12 @@ def list_scan_history(
     offset: int,
     scan_id: int | None = None,
     status: str | None = None,
+    actor_id: int | None = None,
 ) -> dict[str, Any]:
     """Return bounded scan history without scanner output or metadata."""
-    scans = ScanRun.objects.select_related("asset").order_by("-created_at", "-id")
+    scans = visible_scans(
+        actor_id, queryset=ScanRun.objects.select_related("asset")
+    ).order_by("-created_at", "-id")
     if asset_id is not None:
         scans = scans.filter(asset_id=asset_id)
     if scan_id is not None:

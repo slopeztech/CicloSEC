@@ -6,7 +6,9 @@ import io
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from importlib import import_module
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -22,10 +24,12 @@ from mcp.types import BlobResourceContents, CallToolResult, EmbeddedResource, Te
 from openpyxl import load_workbook
 from pypdf import PdfReader
 
-from ciclosec.assets.models import Asset
+from ciclosec.assets.models import Asset, Project, ProjectMetricSnapshot
 from ciclosec.common.config import CicloSecConfig
 from ciclosec.common.models import ConfigurationState
 from ciclosec.findings.models import Finding
+from ciclosec.inventory.models import SBOMDocument
+from ciclosec.inventory.sbom import ingest_sbom
 from ciclosec.mcp import server
 from ciclosec.scans.models import PortObservation, ReportAuditEntry, ReportHistoryEntry, ScanRun
 from ciclosec.scans.report_renderers import ReportFormat
@@ -38,10 +42,17 @@ def fixture_scan() -> ScanRun:
         asset=asset, scanner_name="private source", status=ScanRun.Status.PARTIAL
     )
     Finding.objects.create(
-        asset=asset, scan_run=scan, fingerprint="f" * 64, kind=Finding.Kind.VULNERABILITY,
-        source=Finding.Source.TRIVY, severity="high", external_id="CVE-2025-1234",
-        title="do-not-export", evidence={"secret": "do-not-export"},
-        package_name="private-package", package_version="1.2.3",
+        asset=asset,
+        scan_run=scan,
+        fingerprint="f" * 64,
+        kind=Finding.Kind.VULNERABILITY,
+        source=Finding.Source.TRIVY,
+        severity="high",
+        external_id="CVE-2025-1234",
+        title="do-not-export",
+        evidence={"secret": "do-not-export"},
+        package_name="private-package",
+        package_version="1.2.3",
     )
     return scan
 
@@ -62,11 +73,20 @@ def test_evidence_opt_in_is_consistent_and_audited_across_channels(
     monkeypatch.setenv("CICLOSEC_MCP_ADMIN_PASSWORD", "test-password")
     scan = fixture_scan()
     finding = Finding.objects.get(scan_run=scan)
-    finding.evidence = {"correlation": {"evidence": [{
-        "provider": "osv", "source_status": "current",
-        "package_matches": True, "version_result": False, "scope_incomplete": False,
-        "raw": "do-not-export",
-    }]}}
+    finding.evidence = {
+        "correlation": {
+            "evidence": [
+                {
+                    "provider": "osv",
+                    "source_status": "current",
+                    "package_matches": True,
+                    "version_result": False,
+                    "scope_incomplete": False,
+                    "raw": "do-not-export",
+                }
+            ]
+        }
+    }
     finding.save(update_fields=["evidence"])
     client = Client()
     client.force_login(user)
@@ -84,9 +104,14 @@ def test_evidence_opt_in_is_consistent_and_audited_across_channels(
         async with InMemoryTransport(server.server) as streams:
             async with ClientSession(*streams) as mcp:
                 await mcp.initialize()
-                return await mcp.call_tool("generate_report", {
-                    "scan_id": scan.pk, "format": "json", "include_evidence": True,
-                })
+                return await mcp.call_tool(
+                    "generate_report",
+                    {
+                        "scan_id": scan.pk,
+                        "format": "json",
+                        "include_evidence": True,
+                    },
+                )
 
     result = asyncio.run(request())
     assert not result.is_error and result.structured_content == api.json()
@@ -102,12 +127,43 @@ def test_evidence_opt_in_is_consistent_and_audited_across_channels(
 
 
 @pytest.mark.django_db
+def test_license_evidence_is_an_explicit_report_option_and_regenerates() -> None:
+    user = get_user_model().objects.create_user(username="license-report-reader")
+    scan = fixture_scan()
+    fixture = Path(__file__).parents[1] / "fixtures" / "sbom" / "cyclonedx-1.7.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    payload["components"][0]["licenses"] = [{"license": {"id": "MIT"}}]
+    ingest_sbom(scan, SBOMDocument.Format.CYCLONEDX, payload)
+
+    client = Client()
+    client.force_login(user)
+    response = client.get(
+        "/api/reports/",
+        {"scan_id": scan.pk, "format": "json", "include_licenses": "true"},
+    )
+    assert response.status_code == 200
+    report = response.json()
+    assert report["license_declarations"][0]["normalized_expression"] == "MIT"
+    assert "no es una conclusión jurídica" in report["license_assessment_notice"]
+    history_entry = ReportHistoryEntry.objects.latest("id")
+    assert history_entry.include_licenses
+
+    page = client.get("/reports/")
+    query = page.context["report_rows"][0]["regenerate_query"]
+    assert "include_licenses=on" in query
+    regenerated = client.get(f"/reports/render/?{query}")
+    assert regenerated.status_code == 200
+    assert regenerated.json() == report
+
+
+@pytest.mark.django_db
 def test_http_report_permissions_filters_and_formats() -> None:
     scan = fixture_scan()
     user = get_user_model().objects.create_user(username="reader", password="test")
     client = Client()
     assert client.get("/api/reports/", {"scan_id": scan.pk, "format": "json"}).status_code in {
-        401, 403,
+        401,
+        403,
     }
     assert client.get("/reports/").status_code == 302
     client.force_login(user)
@@ -129,20 +185,38 @@ def test_http_report_permissions_filters_and_formats() -> None:
         if format not in ("pdf", "xlsx"):
             assert api.content == web.content
         assert b"do-not-export" not in api.content
-    html = client.get("/api/reports/", {
-        "scan_id": scan.pk, "format": "html", "include_packages": "true",
-    })
+    html = client.get(
+        "/api/reports/",
+        {
+            "scan_id": scan.pk,
+            "format": "html",
+            "include_packages": "true",
+        },
+    )
     assert b"private-package" in html.content
-    web = client.get("/reports/render/", {
-        "scan_id": scan.pk, "format": "html", "include_packages": "on",
-    })
+    web = client.get(
+        "/reports/render/",
+        {
+            "scan_id": scan.pk,
+            "format": "html",
+            "include_packages": "on",
+        },
+    )
     assert web.content == html.content
     assert "sha256-" in html["Content-Security-Policy"]
     assert "sandbox" in html["Content-Security-Policy"]
     assert "'unsafe-inline'" not in html["Content-Security-Policy"]
-    assert client.get("/api/reports/", {
-        "scan_id": scan.pk, "format": "json", "include_packages": "true",
-    }).status_code == 400
+    assert (
+        client.get(
+            "/api/reports/",
+            {
+                "scan_id": scan.pk,
+                "format": "json",
+                "include_packages": "true",
+            },
+        ).status_code
+        == 400
+    )
     for params in (
         {"format": "json"},
         {"scan_id": scan.pk, "asset_id": scan.asset_id, "format": "json"},
@@ -171,8 +245,13 @@ def test_ip_report_agrees_across_http_dashboard_and_mcp(monkeypatch: pytest.Monk
     asset = Asset.objects.create(name="ip", kind=Asset.Kind.IP_ADDRESS)
     scan = ScanRun.objects.create(asset=asset, scanner_name="tcp-inventory", status="partial")
     PortObservation.objects.create(
-        scan_run=scan, port=443, state="open", service="https", product="test-product",
-        version="1.2", detection="probed",
+        scan_run=scan,
+        port=443,
+        state="open",
+        service="https",
+        product="test-product",
+        version="1.2",
+        detection="probed",
     )
     client = Client()
     client.force_login(user)
@@ -219,9 +298,10 @@ def test_report_history_privacy_delete_and_regeneration() -> None:
     other_page = client.get("/reports/")
     assert not other_page.context["report_rows"]
     token = other_page.cookies["csrftoken"].value
-    assert client.post(
-        f"/reports/{entry.pk}/delete/", {"csrfmiddlewaretoken": token}
-    ).status_code == 404
+    assert (
+        client.post(f"/reports/{entry.pk}/delete/", {"csrfmiddlewaretoken": token}).status_code
+        == 404
+    )
 
     client.force_login(admin)
     page = client.get("/reports/")
@@ -230,10 +310,150 @@ def test_report_history_privacy_delete_and_regeneration() -> None:
     assert client.get(f"/reports/render/?{query}").status_code == 200
     assert ReportHistoryEntry.objects.filter(actor=admin, channel="dashboard").count() == 1
     token = page.cookies["csrftoken"].value
-    assert client.post(
-        f"/reports/{entry.pk}/delete/", {"csrfmiddlewaretoken": token}
-    ).status_code == 302
+    assert (
+        client.post(f"/reports/{entry.pk}/delete/", {"csrfmiddlewaretoken": token}).status_code
+        == 302
+    )
     assert not ReportHistoryEntry.objects.filter(pk=entry.pk).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("configuration_state")
+def test_project_metric_trends_are_opt_in_and_consistent_across_report_channels(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = CicloSecConfig()
+    config.mcp.enabled = True
+    config.mcp.allow_report_generation = True
+    monkeypatch.setattr(settings, "CICLOSEC_CONFIG", config)
+    user = get_user_model().objects.create_superuser(
+        username="project-metrics-report-admin",
+        password="test-password",
+    )
+    project = Project.objects.create(name="Project metrics report")
+    scan = fixture_scan()
+    Asset.objects.filter(pk=scan.asset_id).update(project=project)
+    now = timezone.now()
+    base_metrics = {
+        "components": {"occurrences": 4, "unique_components": 3},
+        "vulnerabilities": {"total": 2, "affected_status": {"confirmed": 2}},
+        "risk": {"assessments": 2, "levels": {"high": 2}, "mean_score": 70.0},
+        "policy_violations": {"total": 1, "states": {"triggered": 1}},
+    }
+    coverage = {
+        "basis": "latest_scan_per_enabled_project_asset",
+        "enabled_assets": 1,
+        "included_assets": 1,
+        "succeeded_assets": 1,
+        "partial_assets": 0,
+        "unavailable_assets": 0,
+        "latest_scan_status_counts": {"succeeded": 1},
+        "complete": True,
+    }
+    ProjectMetricSnapshot.objects.create(
+        project=project,
+        captured_by=user,
+        captured_at=now - timedelta(days=1),
+        source_fingerprint="a" * 64,
+        coverage=coverage,
+        metrics=base_metrics,
+    )
+    ProjectMetricSnapshot.objects.create(
+        project=project,
+        captured_by=user,
+        captured_at=now,
+        source_fingerprint="b" * 64,
+        coverage=coverage,
+        metrics={
+            **base_metrics,
+            "vulnerabilities": {"total": 1, "affected_status": {"confirmed": 1}},
+        },
+    )
+
+    client = Client()
+    client.force_login(user)
+    base_query = {"scan_id": scan.pk, "format": "json"}
+    without_trend = client.get("/api/reports/", base_query)
+    assert without_trend.status_code == 200
+    assert without_trend.json()["project_metric_trend"] is None
+    assert not ReportHistoryEntry.objects.latest("id").include_project_metrics
+
+    query = {**base_query, "include_project_metrics": "true"}
+    api_json = client.get("/api/reports/", query)
+    web_json = client.get("/reports/render/", query)
+    assert api_json.status_code == web_json.status_code == 200
+    assert api_json.json() == web_json.json()
+    trend = api_json.json()["project_metric_trend"]
+    assert api_json.json()["schema_version"] == "1.5"
+    assert trend["latest"]["metrics"]["vulnerabilities"]["total"] == 1
+    assert trend["delta"]["vulnerabilities"]["total"] == -1
+
+    for report_format in ("html", "pdf", "csv", "xlsx", "markdown", "sarif"):
+        response = client.get(
+            "/api/reports/",
+            {"scan_id": scan.pk, "format": report_format, "include_project_metrics": "true"},
+        )
+        assert response.status_code == 200
+        if report_format == "html":
+            assert b"Tendencia del proyecto" in response.content
+        elif report_format == "pdf":
+            assert (
+                "Tendencia del proyecto"
+                in PdfReader(io.BytesIO(response.content)).pages[0].extract_text()
+            )
+        elif report_format in {"csv", "markdown"}:
+            assert (
+                b"project_metric" in response.content
+                or b"Tendencia del proyecto" in response.content
+            )
+        elif report_format == "xlsx":
+            sheet = load_workbook(io.BytesIO(response.content), read_only=True)["Report"]
+            assert any(row[0] == "project_metric" for row in sheet.iter_rows(values_only=True))
+        else:
+            sarif = json.loads(response.content)
+            assert (
+                sarif["runs"][0]["properties"]["project_metric_trend"]["delta"]["vulnerabilities"][
+                    "total"
+                ]
+                == -1
+            )
+
+    history_page = client.get("/reports/")
+    history_query = next(
+        row["regenerate_query"]
+        for row in history_page.context["report_rows"]
+        if row["entry"].include_project_metrics and row["entry"].format == "json"
+    )
+    assert "include_project_metrics=on" in history_query
+    assert client.get(f"/reports/render/?{history_query}").json() == api_json.json()
+    assert client.get("/api/report-history/").json()["items"][0]["include_project_metrics"]
+
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_USERNAME", user.username)
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_PASSWORD", "test-password")
+
+    async def generate_mcp_report() -> None:
+        async with InMemoryTransport(server.server) as streams:
+            async with ClientSession(*streams) as mcp:
+                await mcp.initialize()
+                result = await mcp.call_tool(
+                    "generate_report",
+                    {
+                        "scan_id": scan.pk,
+                        "format": "json",
+                        "include_project_metrics": True,
+                    },
+                )
+                assert not result.is_error
+                assert (
+                    result.structured_content["project_metric_trend"]["delta"]["vulnerabilities"][
+                        "total"
+                    ]
+                    == -1
+                )
+
+    asyncio.run(generate_mcp_report())
+    assert ReportAuditEntry.objects.latest("id").include_project_metrics
+    assert ReportHistoryEntry.objects.latest("id").include_project_metrics
 
 
 @pytest.mark.django_db
@@ -255,9 +475,10 @@ def test_report_history_api_and_mcp_enforce_ownership_and_confirmation(
     entry = ReportHistoryEntry.objects.get()
     api.force_authenticate(other)
     assert api.get("/api/report-history/").data["total"] == 0
-    assert api.delete(
-        f"/api/report-history/{entry.pk}/", {"confirm": True}, format="json"
-    ).status_code == 404
+    assert (
+        api.delete(f"/api/report-history/{entry.pk}/", {"confirm": True}, format="json").status_code
+        == 404
+    )
     api.force_authenticate(owner)
     assert api.get("/api/report-history/").data["items"][0]["id"] == entry.pk
     assert api.delete(f"/api/report-history/{entry.pk}/").status_code == 400
@@ -313,7 +534,10 @@ def test_existing_mcp_audit_imports_metadata() -> None:
     entry = ReportHistoryEntry.objects.get()
     assert entry.actor == user
     assert (entry.asset_id_value, entry.scan_id_value, entry.format, entry.include_packages) == (
-        42, 17, "pdf", True,
+        42,
+        17,
+        "pdf",
+        True,
     )
     assert entry.channel == "mcp" and entry.created_at == audit.created_at
 
@@ -374,9 +598,12 @@ def test_mcp_official_client_embeds_all_formats_and_audits(
             async with ClientSession(*streams) as client:
                 await client.initialize()
                 return await client.call_tool(
-                    "generate_report", {
-                        "scan_id": scan.pk, "format": "html", "include_packages": True,
-                    }
+                    "generate_report",
+                    {
+                        "scan_id": scan.pk,
+                        "format": "html",
+                        "include_packages": True,
+                    },
                 )
 
     result = asyncio.run(detailed_request())
@@ -412,17 +639,27 @@ def test_api_and_mcp_results_and_detailed_reports_agree(
     client = Client()
     client.force_login(user)
     api_scans = client.get("/api/scans/", {"asset": scan.asset_id, "limit": 1}).json()
-    api_findings = client.get("/api/findings/", {
-        "asset": scan.asset_id, "affected_status": "potential", "limit": 1,
-    }).json()
+    api_findings = client.get(
+        "/api/findings/",
+        {
+            "asset": scan.asset_id,
+            "affected_status": "potential",
+            "limit": 1,
+        },
+    ).json()
     params = {"scan_id": scan.pk, "affected_status": "potential"}
     report_response = client.get("/api/reports/", {**params, "format": "json"})
     assert report_response.status_code == 200
     expected_report = report_response.json()
     api_files = {
-        format: client.get("/api/reports/", {
-            **params, "format": format, "include_packages": "true",
-        })
+        format: client.get(
+            "/api/reports/",
+            {
+                **params,
+                "format": format,
+                "include_packages": "true",
+            },
+        )
         for format in ("html", "pdf", "markdown", "xlsx")
     }
     assert all(response.status_code == 200 for response in api_files.values())
@@ -436,15 +673,23 @@ def test_api_and_mcp_results_and_detailed_reports_agree(
                         "list_scan_history", {"asset_id": scan.asset_id, "limit": 1}
                     ),
                     "findings": await mcp.call_tool(
-                        "list_findings", {
-                            "asset_id": scan.asset_id, "affected_status": "potential", "limit": 1,
-                        }
+                        "list_findings",
+                        {
+                            "asset_id": scan.asset_id,
+                            "affected_status": "potential",
+                            "limit": 1,
+                        },
                     ),
                 }
                 for format in api_files:
-                    results[format] = await mcp.call_tool("generate_report", {
-                        **params, "format": format, "include_packages": True,
-                    })
+                    results[format] = await mcp.call_tool(
+                        "generate_report",
+                        {
+                            **params,
+                            "format": format,
+                            "include_packages": True,
+                        },
+                    )
                 return results
 
     results = asyncio.run(exercise())
@@ -485,9 +730,9 @@ def test_api_and_mcp_results_and_detailed_reports_agree(
             else:
                 assert b"private-package" in document
                 assert b"do-not-export" not in document
-    assert ReportAuditEntry.objects.filter(
-        scan_id_value=scan.pk, include_packages=True
-    ).count() == 4
+    assert (
+        ReportAuditEntry.objects.filter(scan_id_value=scan.pk, include_packages=True).count() == 4
+    )
 
 
 @pytest.mark.django_db(transaction=True)
@@ -618,9 +863,7 @@ def test_mcp_report_waits_for_concurrent_revocation(
     scan = fixture_scan()
     locked, attempted, release = threading.Event(), threading.Event(), threading.Event()
     table = (
-        get_user_model()._meta.db_table
-        if revoked == "staff"
-        else ConfigurationState._meta.db_table
+        get_user_model()._meta.db_table if revoked == "staff" else ConfigurationState._meta.db_table
     )
 
     def revoke() -> None:
@@ -645,6 +888,7 @@ def test_mcp_report_waits_for_concurrent_revocation(
     def submit() -> None:
         close_old_connections()
         try:
+
             def observe(execute, sql, params, many, context):
                 if "FOR UPDATE" in sql and table in sql:
                     attempted.set()

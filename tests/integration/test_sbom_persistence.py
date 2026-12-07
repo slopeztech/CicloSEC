@@ -15,6 +15,7 @@ from ciclosec.inventory.models import (
 )
 from ciclosec.inventory.sbom import (
     SBOMValidationError,
+    export_original_sbom,
     export_sbom,
     ingest_sbom,
     parse_sbom,
@@ -78,6 +79,79 @@ def test_reingestion_is_idempotent_for_one_scan_and_format(successful_scan: Scan
     assert SBOMDocument.objects.filter(scan_run=successful_scan).count() == 1
     assert ComponentOccurrence.objects.filter(sbom_document=second).count() == 2
     assert Component.objects.count() == 2
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("sbom_format", "fixture"),
+    [
+        (SBOMDocument.Format.CYCLONEDX, "cyclonedx-1.7.json"),
+        (SBOMDocument.Format.SPDX, "spdx-2.3.json"),
+    ],
+)
+def test_original_bytes_are_preserved_with_an_independent_checksum(
+    successful_scan: ScanRun, sbom_format: str, fixture: str,
+) -> None:
+    original = (FIXTURES / fixture).read_bytes() + b"\r\n "
+    document = ingest_sbom(successful_scan, sbom_format, original, preserve_original=True)
+    document.refresh_from_db()
+
+    assert export_original_sbom(document) == original
+    assert document.original_checksum_sha256 == hashlib.sha256(original).hexdigest()
+    assert document.checksum_sha256 != document.original_checksum_sha256
+
+
+@pytest.mark.django_db
+def test_original_is_not_invented_and_is_cleared_on_replacement(successful_scan: ScanRun) -> None:
+    original = (FIXTURES / "cyclonedx-1.7.json").read_bytes()
+    document = ingest_sbom(
+        successful_scan, SBOMDocument.Format.CYCLONEDX, original, preserve_original=True
+    )
+    replacement = ingest_sbom(
+        successful_scan, SBOMDocument.Format.CYCLONEDX, json.loads(original)
+    )
+    assert replacement.pk == document.pk
+    assert replacement.original_payload is None
+    assert replacement.original_checksum_sha256 == ""
+    with pytest.raises(SBOMValidationError, match="original.*unavailable"):
+        export_original_sbom(replacement)
+    with pytest.raises(SBOMValidationError, match="original.*bytes or text"):
+        ingest_sbom(
+            successful_scan, SBOMDocument.Format.CYCLONEDX, json.loads(original),
+            preserve_original=True,
+        )
+
+
+@pytest.mark.django_db
+def test_original_export_rejects_checksum_mismatch(successful_scan: ScanRun) -> None:
+    original = (FIXTURES / "cyclonedx-1.7.json").read_bytes()
+    document = ingest_sbom(
+        successful_scan, SBOMDocument.Format.CYCLONEDX, original, preserve_original=True
+    )
+    document.original_payload = b"corrupted"
+    document.save(update_fields=["original_payload"])
+    document.refresh_from_db()
+    with pytest.raises(SBOMValidationError, match="checksum"):
+        export_original_sbom(document)
+
+
+@pytest.mark.django_db
+def test_original_preservation_is_opt_in_and_invalid_replacement_does_not_destroy_it(
+    successful_scan: ScanRun,
+) -> None:
+    text = (FIXTURES / "cyclonedx-1.7.json").read_text(encoding="utf-8")
+    document = ingest_sbom(successful_scan, SBOMDocument.Format.CYCLONEDX, text)
+    assert document.original_payload is None
+    document = ingest_sbom(
+        successful_scan, SBOMDocument.Format.CYCLONEDX, text, preserve_original=True
+    )
+    with pytest.raises(SBOMValidationError):
+        ingest_sbom(
+            successful_scan, SBOMDocument.Format.CYCLONEDX, b"not-json",
+            preserve_original=True,
+        )
+    document.refresh_from_db()
+    assert export_original_sbom(document) == text.encode("utf-8")
 
 
 @pytest.mark.django_db

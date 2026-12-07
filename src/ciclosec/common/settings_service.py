@@ -13,7 +13,12 @@ from django.db import transaction
 from django.utils import timezone
 from pydantic import ValidationError
 
-from ciclosec.common.config import CicloSecConfig, ConfigurationError, duration_seconds
+from ciclosec.common.config import (
+    CicloSecConfig,
+    ConfigurationError,
+    duration_seconds,
+    ensure_project_isolation_ready,
+)
 from ciclosec.common.models import BeatObservation, ConfigurationChange, ConfigurationState
 
 EDITABLE_OPTIONS = frozenset(
@@ -38,6 +43,10 @@ EDITABLE_OPTIONS = frozenset(
         "docker.allow_local_daemon",
         "intelligence.stale_after",
         "notifications.enabled",
+        "access.project_isolation_enabled",
+        "vex.allowed_spec_versions",
+        "vex.max_document_bytes",
+        "vex.max_statements",
         "mcp.enabled",
         "mcp.allow_run_scan",
         "mcp.allow_report_generation",
@@ -45,11 +54,16 @@ EDITABLE_OPTIONS = frozenset(
         "mcp.allow_finding_decisions",
         "mcp.allow_configuration",
         "mcp.allow_account_management",
+        "mcp.allow_portfolio_management",
         "mcp.allow_scan_cancellation",
         "mcp.allow_asset_management",
         "mcp.allow_target_authorization",
         "mcp.allow_scan_scheduling",
         "mcp.allow_openapi_management",
+        "mcp.allow_sbom_import",
+        "mcp.allow_sbom_export",
+        "mcp.allow_vex_import",
+        "mcp.allow_vex_export",
     }
     | {
         f"intelligence.providers.{provider}.{field}"
@@ -176,6 +190,12 @@ def get_effective_config() -> CicloSecConfig:
     return effective_config(settings.CICLOSEC_CONFIG)
 
 
+def locked_effective_config() -> CicloSecConfig:
+    """Resolve configuration while holding its row lock in the caller's transaction."""
+    state = ConfigurationState.objects.select_for_update().get(pk=1)
+    return _validated_config(settings.CICLOSEC_CONFIG, state.overrides)
+
+
 def lock_mcp_permission(
     option: Literal[
         "allow_intelligence_sync",
@@ -183,11 +203,16 @@ def lock_mcp_permission(
         "allow_run_scan",
         "allow_report_generation",
         "allow_configuration",
+        "allow_portfolio_management",
         "allow_scan_cancellation",
         "allow_asset_management",
         "allow_target_authorization",
         "allow_scan_scheduling",
         "allow_openapi_management",
+        "allow_sbom_import",
+        "allow_sbom_export",
+        "allow_vex_import",
+        "allow_vex_export",
     ],
 ) -> None:
     """Recheck a protected MCP option while holding the configuration row lock."""
@@ -229,6 +254,8 @@ def update_configuration(
             raise PermissionDenied("MCP configuration access is disabled.")
         merged = {**state.overrides, **changes}
         after = _validated_config(base, merged)
+        if changes.get("access.project_isolation_enabled") is True:
+            ensure_project_isolation_ready(after)
         changed_keys = [key for key in changes if _value_at(before, key) != _value_at(after, key)]
         if not changed_keys:
             return state.revision

@@ -7,7 +7,10 @@ from typing import Any
 
 from celery import shared_task
 
-from ciclosec.findings.tasks import reevaluate_findings_task
+from ciclosec.findings.tasks import (
+    reevaluate_findings_task,
+    reevaluate_security_policies_task,
+)
 from ciclosec.intelligence.coordination import (
     _task_retry_delay,
     coordinated_provider,
@@ -59,9 +62,16 @@ def _schedule_finding_reevaluation(
     if outcome.status in {"succeeded", "partial"} and not outcome.continue_bootstrap:
         if task is None:
             reevaluate_findings_task.delay()
+            reevaluate_security_policies_task.delay()
         else:
             publish_after_commit(
                 task, reevaluate_findings_task, action="reevaluation", payload=payload
+            )
+            publish_after_commit(
+                task,
+                reevaluate_security_policies_task,
+                action="policy-reevaluation",
+                payload=payload,
             )
 
 
@@ -116,7 +126,7 @@ def sync_osv_task(self: Any, batches_remaining: int = OSV_BATCHES_PER_CHAIN) -> 
             countdown=countdown,
         )
     else:
-        publish_after_commit(self, reevaluate_findings_task, action="reevaluation", payload=payload)
+        _schedule_finding_reevaluation(outcome, self, payload)
     return payload
 
 
@@ -138,7 +148,7 @@ def _run_distribution_osv(task: Any, provider: str, batches_remaining: int) -> d
             countdown=2 if batches_remaining > 1 else OSV_CHAIN_COOLDOWN_SECONDS,
         )
     else:
-        publish_after_commit(task, reevaluate_findings_task, action="reevaluation", payload=payload)
+        _schedule_finding_reevaluation(outcome, task, payload)
     return payload
 
 

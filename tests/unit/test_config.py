@@ -42,6 +42,7 @@ def test_example_configuration_loads_with_documented_defaults() -> None:
     assert config.mcp.allow_run_scan is False
     assert config.mcp.allow_report_generation is False
     assert config.mcp.allow_intelligence_sync is False
+    assert config.mcp.allow_portfolio_management is False
     assert config.mcp.allow_finding_decisions is False
     assert config.scanning.execution.allow_repository_scanners_with_network is False
     assert config.scanning.execution.enable_checkov is True
@@ -49,6 +50,8 @@ def test_example_configuration_loads_with_documented_defaults() -> None:
     assert config.scanning.execution.repository_scanner_use_local_databases is False
     assert config.scanning.execution.repository_scanner_osv_db_cache_directory is None
     assert config.scanning.execution.repository_scanner_trivy_cache_directory is None
+    assert config.vex.allowed_spec_versions == ["1.4", "1.5", "1.6", "1.7"]
+    assert config.vex.max_document_bytes == 5 * 1024 * 1024
 
 
 def test_unknown_configuration_fields_are_rejected_without_echoing_values(
@@ -68,6 +71,14 @@ def test_unknown_configuration_fields_are_rejected_without_echoing_values(
     assert secret_value not in str(error.value)
 
 
+def test_project_isolation_cannot_be_enabled_from_yaml_before_coverage(tmp_path: Path) -> None:
+    config_file = tmp_path / "isolation.yaml"
+    config_file.write_text("access:\n  project_isolation_enabled: true\n", encoding="utf-8")
+
+    with pytest.raises(ConfigurationError, match="UI, API, and MCP coverage"):
+        load_config(config_file)
+
+
 def test_invalid_schedule_is_rejected(tmp_path: Path) -> None:
     config_file = tmp_path / "invalid-schedule.yaml"
     config_file.write_text(
@@ -76,6 +87,23 @@ def test_invalid_schedule_is_rejected(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ConfigurationError, match="scanning.schedules.repositories"):
+        load_config(config_file)
+
+
+def test_vex_versions_are_configurable_but_only_validator_supported_versions_are_valid(
+    tmp_path: Path,
+) -> None:
+    config_file = tmp_path / "vex.yaml"
+    config_file.write_text(
+        'vex:\n  allowed_spec_versions: ["1.7"]\n',
+        encoding="utf-8",
+    )
+    assert load_config(config_file).vex.allowed_spec_versions == ["1.7"]
+    config_file.write_text(
+        'vex:\n  allowed_spec_versions: ["2.0"]\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigurationError, match="vex.allowed_spec_versions"):
         load_config(config_file)
 
 

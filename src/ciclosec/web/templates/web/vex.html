@@ -1,0 +1,111 @@
+{% extends "web/base.html" %}
+{% block title %}VEX/VDR · CicloSec{% endblock %}
+{% block content %}
+  {% include "web/partials/page_heading.html" with eyebrow="Interoperabilidad" title="VEX / VDR" description="Importa declaraciones CycloneDX firmadas, revísalas como evidencia independiente y exporta selecciones aprobadas." only %}
+  <p class="field-help">La importación exige una firma JSF válida y una clave pública allowlisted para el proyecto. Las afirmaciones importadas no cambian el triaje local. Las exportaciones se generan sin firma.</p>
+
+  <section class="panel data-panel">
+    <h2>Importar evidencia firmada</h2>
+    <form method="post" action="{% url 'vex-import' %}" enctype="multipart/form-data">
+      {% csrf_token %}
+      {% include "web/partials/form_fields.html" with form=import_form only %}
+      <button class="button button--primary" type="submit">Verificar e importar</button>
+    </form>
+  </section>
+
+  {% if issuer_form %}
+    <section class="panel data-panel">
+      <h2>Emisores confiables por proyecto</h2>
+      <p class="field-help">Solo se guarda la clave pública. Usa un keyId JSF único por proyecto y revoca las claves retiradas.</p>
+      <form method="post" action="{% url 'vex-issuer-add' %}">
+        {% csrf_token %}
+        {% include "web/partials/form_fields.html" with form=issuer_form only %}
+        <button class="button button--primary" type="submit">Allowlist de clave pública</button>
+      </form>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Proyecto</th><th>Emisor</th><th>Key ID</th><th>Algoritmos</th><th>Estado</th><th>Acción</th></tr></thead>
+        <tbody>
+          {% for issuer in issuers %}
+            <tr>
+              <td>{{ issuer.project.name }}</td><td>{{ issuer.name }}</td><td>{{ issuer.key_id }}</td>
+              <td>{{ issuer.allowed_algorithms|join:", " }}</td>
+              <td>{% if issuer.revoked_at %}Revocada{% else %}Activa{% endif %}</td>
+              <td>{% if not issuer.revoked_at %}
+                <form method="post" action="{% url 'vex-issuer-revoke' issuer.pk %}">
+                  {% csrf_token %}<input type="hidden" name="confirm" value="true">
+                  <button class="button" type="submit">Revocar</button>
+                </form>
+              {% else %}—{% endif %}</td>
+            </tr>
+          {% empty %}
+            <tr><td class="empty-state" colspan="6">No hay emisores registrados.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table></div>
+    </section>
+  {% endif %}
+
+  <section class="panel data-panel">
+    <h2>Documentos recibidos</h2>
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>Proyecto / versión</th><th>Emisor</th><th>Perfil</th><th>Versión</th><th>Firma</th><th>Afirmaciones</th><th>Checksum</th></tr></thead>
+      <tbody>
+        {% for document in documents %}
+          <tr>
+            <td>{{ document.project.name }} / {{ document.project_version.name }}</td>
+            <td>{{ document.issuer.name }}</td><td>{{ document.get_profile_display }}</td>
+            <td>{{ document.spec_version }}</td><td>{{ document.signature_algorithm }}</td>
+            <td>{{ document.statements.count }}</td><td><code>{{ document.checksum_sha256 }}</code></td>
+          </tr>
+        {% empty %}
+          <tr><td class="empty-state" colspan="7">No hay documentos VEX/VDR importados.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="panel data-panel">
+    <h2>Afirmaciones</h2>
+    <p class="field-help">Un conflicto indica estados incompatibles para el mismo CVE y paquete. Resolver una revisión aquí solo clasifica la evidencia; no aprueba ni cierra un hallazgo local.</p>
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>CVE</th><th>Paquetes afectados</th><th>Estado VEX</th><th>Proyecto</th><th>Revisión</th><th>Conflicto</th><th>Revisar</th></tr></thead>
+      <tbody>
+        {% for statement in statements %}
+          <tr>
+            <td>{{ statement.vulnerability_id }}</td>
+            <td>{{ statement.affected_purls|join:", "|default:"No especificado" }}</td>
+            <td>{{ statement.state|default:"—" }}{% if statement.justification %} · {{ statement.justification }}{% endif %}</td>
+            <td>{{ statement.document.project.name }}</td>
+            <td>{{ statement.get_review_status_display }}</td>
+            <td>{% if statement.conflict %}Sí{% else %}No{% endif %}</td>
+            <td>
+              <form method="post" action="{% url 'vex-statement-review' statement.pk %}">
+                {% csrf_token %}
+                <label>Disposición
+                  <select name="status" required>
+                    <option value="accepted">Aceptar como evidencia</option>
+                    <option value="rejected">Rechazar como evidencia</option>
+                  </select>
+                </label>
+                <label>Justificación <input name="rationale" maxlength="4000" required></label>
+                <button class="button" type="submit">Guardar revisión</button>
+              </form>
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td class="empty-state" colspan="7">No hay afirmaciones visibles.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="panel data-panel">
+    <h2>Exportar selección</h2>
+    <p class="field-help">Solo se exportan afirmaciones aceptadas, sin conflictos y de la versión elegida. El archivo generado no contiene la firma del proveedor ni una firma CicloSec.</p>
+    <form method="post" action="{% url 'vex-export' %}">
+      {% csrf_token %}
+      {% include "web/partials/form_fields.html" with form=export_form only %}
+      <button class="button button--primary" type="submit">Descargar VEX/VDR</button>
+    </form>
+  </section>
+{% endblock %}

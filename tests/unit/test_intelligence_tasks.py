@@ -24,7 +24,7 @@ from ciclosec.intelligence.providers import ProviderSyncError, SyncOutcome
         ("sync_epss_task", "sync_epss", "epss"),
     ],
 )
-def test_provider_task_schedules_finding_reevaluation(
+def test_provider_task_schedules_finding_and_policy_reevaluation(
     monkeypatch: pytest.MonkeyPatch,
     task_name: str,
     sync_name: str,
@@ -37,17 +37,24 @@ def test_provider_task_schedules_finding_reevaluation(
         coverage_complete=True,
     )
     scheduled: list[bool] = []
+    policy_scheduled: list[bool] = []
     monkeypatch.setattr(tasks, sync_name, lambda: outcome)
     monkeypatch.setattr(
         tasks.reevaluate_findings_task,
         "delay",
         lambda: scheduled.append(True),
     )
+    monkeypatch.setattr(
+        tasks.reevaluate_security_policies_task,
+        "delay",
+        lambda: policy_scheduled.append(True),
+    )
 
     result = getattr(tasks, task_name).run()
 
     assert result["provider"] == provider
     assert scheduled == [True]
+    assert policy_scheduled == [True]
 
 
 @pytest.mark.parametrize(
@@ -124,10 +131,16 @@ def test_reevaluation_is_scheduled_only_after_a_finished_sync(
     expected_scheduled: bool,
 ) -> None:
     scheduled: list[bool] = []
+    policy_scheduled: list[bool] = []
     monkeypatch.setattr(
         tasks.reevaluate_findings_task,
         "delay",
         lambda: scheduled.append(True),
+    )
+    monkeypatch.setattr(
+        tasks.reevaluate_security_policies_task,
+        "delay",
+        lambda: policy_scheduled.append(True),
     )
 
     tasks._schedule_finding_reevaluation(
@@ -140,6 +153,7 @@ def test_reevaluation_is_scheduled_only_after_a_finished_sync(
     )
 
     assert scheduled == ([True] if expected_scheduled else [])
+    assert policy_scheduled == ([True] if expected_scheduled else [])
 
 
 def test_osv_partial_batch_restarts_bounded_chain_after_cooldown(
@@ -205,6 +219,29 @@ def test_distribution_task_continues_its_own_provider(
     assert result["provider"] == provider + "_osv"
     assert seen == [provider + "_osv"]
     assert scheduled == [{"kwargs": {"batches_remaining": 1}, "countdown": 2}]
+
+
+@pytest.mark.parametrize("provider", ["debian", "ubuntu", "redhat", "alpine"])
+def test_distribution_completion_schedules_policy_reevaluation(
+    monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    task = getattr(tasks, f"sync_{provider}_osv_task")
+    scheduled: list[bool] = []
+    monkeypatch.setattr(
+        tasks,
+        "sync_distribution_osv",
+        lambda value: SyncOutcome(value, "succeeded", 1, coverage_complete=True),
+    )
+    monkeypatch.setattr(tasks.reevaluate_findings_task, "delay", lambda: None)
+    monkeypatch.setattr(
+        tasks.reevaluate_security_policies_task,
+        "delay",
+        lambda: scheduled.append(True),
+    )
+
+    task.run()
+
+    assert scheduled == [True]
 
 
 @pytest.mark.parametrize("provider", ["debian_osv", "ubuntu_osv", "redhat_osv", "alpine_osv"])

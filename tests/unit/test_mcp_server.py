@@ -36,6 +36,13 @@ def test_registered_tools_separate_queries_from_intelligence_write() -> None:
         "get_scan",
         "get_scan_coverage",
         "list_sbom_components",
+        "list_sbom_licenses",
+        "get_license_catalog",
+        "list_license_groups",
+        "export_sbom_licenses",
+        "search_component_impact",
+        "get_sbom_dependency_graph",
+        "compare_sbom_inventories",
         "list_findings",
         "get_finding",
         "get_intelligence_freshness",
@@ -71,12 +78,32 @@ def test_registered_tools_separate_queries_from_intelligence_write() -> None:
         "get_ip_authorization_event",
         "get_dashboard",
         "get_scan_queue",
+        "list_projects",
+        "get_project",
+        "manage_portfolio",
+        "import_sbom",
+        "list_sbom_imports",
+        "get_sbom_import",
+        "cancel_sbom_import",
+        "export_sbom_import",
+        "list_security_policies",
+        "create_security_policy",
+        "create_security_policy_version",
+        "set_security_policy_enabled",
+        "create_security_policy_exception",
+        "revoke_security_policy_exception",
+        "reevaluate_security_policy",
+        "simulate_policy_evaluation",
+        "list_policy_evaluations",
+        "list_policy_violations",
+        "review_policy_violation",
     }
     for tool in tools:
         assert tool.annotations is not None
         assert tool.annotations.read_only_hint is (
             tool.name not in {
-                "request_intelligence_sync", "review_finding", "run_scan", "generate_report",
+                "request_intelligence_sync", "review_finding", "review_policy_violation",
+                "run_scan", "generate_report",
                 "change_configuration",
                 "create_account", "update_account", "change_account_password",
                 "save_group", "delete_group",
@@ -86,9 +113,19 @@ def test_registered_tools_separate_queries_from_intelligence_write() -> None:
                 "manage_web_ownership", "manage_ip_authorization",
                 "change_scan_schedule",
                 "manage_openapi_document",
+                "import_sbom", "cancel_sbom_import", "export_sbom_import",
+                "export_sbom_licenses",
+                "manage_portfolio",
+                "create_security_policy",
+                "create_security_policy_version",
+                "set_security_policy_enabled",
+                "create_security_policy_exception",
+                "revoke_security_policy_exception",
+                "reevaluate_security_policy",
+                "simulate_policy_evaluation",
             }
         )
-        if tool.name != "generate_report":
+        if tool.name not in {"generate_report", "export_sbom_import", "export_sbom_licenses"}:
             assert tool.output_schema is not None
         else:
             assert tool.output_schema is None
@@ -256,6 +293,171 @@ def test_mcp_account_authorization_is_rechecked_after_authentication(
 
 
 @pytest.mark.django_db
+def test_mcp_portfolio_management_is_opted_in_confirmed_and_audited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.contrib.admin.models import LogEntry
+    from django.contrib.auth.models import Group
+
+    from ciclosec.assets.models import Asset, Project, ProjectGroupGrant, ProjectTag, ProjectVersion
+
+    admin = get_user_model().objects.create_superuser(
+        username="portfolio-mcp", password="old-strong-password"
+    )
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_USERNAME", admin.username)
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_PASSWORD", "old-strong-password")
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "enabled", True)
+    with pytest.raises(ToolError, match="not authorized"):
+        mcp_server.list_projects()
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_portfolio_management", True)
+    with pytest.raises(ToolError, match="confirmation"):
+        mcp_server.manage_portfolio("create_project", confirm=False, name="Denied")
+
+    project_data = mcp_server.manage_portfolio(
+        "create_project", confirm=True, name="MCP portfolio"
+    )
+    project_id = int(project_data["id"])
+    version_data = mcp_server.manage_portfolio(
+        "create_version", confirm=True, project_id=project_id, name="1.0"
+    )
+    version_id = int(version_data["id"])
+    tag_data = mcp_server.manage_portfolio(
+        "save_tag", confirm=True, name="production"
+    )
+    tag_id = int(tag_data["id"])
+    group = Group.objects.create(name="mcp-project-readers")
+    mcp_server.manage_portfolio(
+        "set_tag", confirm=True, project_id=project_id, tag_id=tag_id, present=True
+    )
+    mcp_server.manage_portfolio(
+        "save_grant", confirm=True, project_id=project_id, group_id=group.pk,
+        can_read=True, can_operate=False, can_export_sbom=True,
+    )
+    asset = Asset.objects.create(name="mcp-asset", kind=Asset.Kind.REPOSITORY)
+    assignment = mcp_server.manage_portfolio(
+        "assign_asset", confirm=True, asset_id=asset.pk, project_id=project_id
+    )
+    assert assignment["project_id"] == project_id
+    detail = mcp_server.get_project(project_id)
+    assert detail["versions"] == [{"id": version_id, "name": "1.0", "archived": False}]
+    assert detail["tags"] == [{"id": tag_id, "name": "production"}]
+    assert detail["group_grants"] == [{
+        "group_id": group.pk, "can_read": True, "can_operate": False,
+        "can_export_sbom": True,
+    }]
+    assert mcp_server.list_projects()["total"] == 1
+    assert Project.objects.filter(pk=project_id).exists()
+    assert ProjectVersion.objects.filter(pk=version_id).exists()
+    assert ProjectTag.objects.filter(pk=tag_id).exists()
+    assert ProjectGroupGrant.objects.filter(project_id=project_id, group=group).exists()
+    assert LogEntry.objects.filter(user=admin, change_message__contains="(MCP)").count() >= 5
+
+
+@pytest.mark.django_db
+def test_mcp_policy_admin_and_evaluation_tools_are_opted_in_and_scoped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import timedelta
+
+    from django.contrib.auth.models import Group
+    from django.utils import timezone
+
+    from ciclosec.assets.models import Asset
+    from ciclosec.assets.portfolio import save_project, set_group_grant
+    from ciclosec.common.models import ConfigurationState
+    from ciclosec.findings.models import Finding
+    from ciclosec.scans.models import ScanRun
+
+    admin = get_user_model().objects.create_superuser(
+        username="policy-mcp", password="old-strong-password"
+    )
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_USERNAME", admin.username)
+    monkeypatch.setenv("CICLOSEC_MCP_ADMIN_PASSWORD", "old-strong-password")
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "enabled", True)
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_portfolio_management", False)
+    project = save_project(actor_id=admin.pk, name="MCP policy", parent_id=None, archived=False)
+    asset = Asset.objects.create(
+        name="policy-mcp-asset", kind=Asset.Kind.REPOSITORY, project=project
+    )
+    scan = ScanRun.objects.create(
+        asset=asset, scanner_name="mcp-fixture", status=ScanRun.Status.SUCCEEDED
+    )
+    Finding.objects.create(
+        scan_run=scan,
+        asset=asset,
+        source=Finding.Source.TRIVY,
+        kind=Finding.Kind.VULNERABILITY,
+        fingerprint="c" * 64,
+        external_id="CVE-2026-9876",
+        severity="critical",
+    )
+    rules = {
+        "rules": [{
+            "id": "critical-gate",
+            "type": "severity_threshold",
+            "minimum": "high",
+            "outcome": "fail",
+        }]
+    }
+    with pytest.raises(ToolError, match="not authorized"):
+        mcp_server.create_security_policy(
+            name="MCP gate", scope="project", project_id=project.pk,
+            rules=rules, confirm=True,
+        )
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_portfolio_management", True)
+    created = mcp_server.create_security_policy(
+        name="MCP gate", scope="project", project_id=project.pk,
+        rules=rules, confirm=True,
+    )
+    assert created["version"] == 1
+    assert mcp_server.list_security_policies()["total"] == 1
+    assert mcp_server.set_security_policy_enabled(
+        created["id"], enabled=False, confirm=True
+    )["enabled"] is False
+    assert mcp_server.set_security_policy_enabled(
+        created["id"], enabled=True, confirm=True
+    )["enabled"] is True
+    exception = mcp_server.create_security_policy_exception(
+        policy_version_id=created["version_id"],
+        rule_id="critical-gate",
+        scope="project",
+        project_id=project.pk,
+        reason="Temporary compatibility exception",
+        expires_at=timezone.now() + timedelta(days=1),
+        confirm=True,
+    )
+    revoked = mcp_server.revoke_security_policy_exception(
+        exception["id"], confirm=True
+    )
+    assert revoked["revoked_at"] is not None
+    result = mcp_server.simulate_policy_evaluation(asset.pk, scan.pk)
+    assert result.outcome == "fail"
+    assert mcp_server.list_policy_evaluations(asset.pk).total == 1
+
+    reader = get_user_model().objects.create_user(
+        username="policy-mcp-reader", password="reader-password"
+    )
+    group = Group.objects.create(name="policy-mcp-readers")
+    reader.groups.add(group)
+    set_group_grant(
+        actor_id=admin.pk,
+        project_id=project.pk,
+        group_id=group.pk,
+        can_read=True,
+        can_operate=False,
+        can_export_sbom=False,
+    )
+    ConfigurationState.objects.update_or_create(
+        pk=1, defaults={"overrides": {"access.project_isolation_enabled": True}}
+    )
+    monkeypatch.setattr(settings.CICLOSEC_CONFIG.access, "project_isolation_enabled", True)
+    monkeypatch.setenv("CICLOSEC_MCP_READ_USERNAME", reader.username)
+    monkeypatch.setenv("CICLOSEC_MCP_READ_PASSWORD", "reader-password")
+    with pytest.raises(ToolError, match="not authorized"):
+        mcp_server.simulate_policy_evaluation(asset.pk, scan.pk)
+
+
+@pytest.mark.django_db
 def test_mcp_cancel_scan_requires_permission_and_preserves_cooperative_semantics(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -416,6 +618,9 @@ def test_mcp_schedule_enabling_dispatches_after_commit(
     monkeypatch.setenv("CICLOSEC_MCP_ADMIN_PASSWORD", "old-strong-password")
     monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "enabled", True)
     monkeypatch.setattr(settings.CICLOSEC_CONFIG.mcp, "allow_scan_scheduling", True)
+    monkeypatch.setattr(
+        settings.CICLOSEC_CONFIG.scanning.execution, "allow_repository_scanners_with_network", True
+    )
     summary = mcp_server.get_scan_schedule(asset.pk)
     assert summary.source_fingerprint and "credential_env" not in summary.source
     result = mcp_server.change_scan_schedule(asset.pk, True, True, summary.source_fingerprint)
@@ -613,6 +818,11 @@ def test_mcp_finding_review_requires_opt_in_confirmation_and_staff(
         assignee_id = None
         decided_by_id = user.pk
         reason = "Compensating controls"
+        justification_type = "other"
+        comment = ""
+        expires_at = None
+        identity_id = None
+        updated_at = None
 
     def submit(**kwargs: object) -> Decision:
         calls.append(kwargs)

@@ -67,6 +67,25 @@ it records an audit event and does not require confirmation.
   package URL qualifiers, or file paths. `source_status` is `matched`,
   `changed`, or `unknown` relative to the current source, or `null` when
   there is no SBOM. Matching a branch or tag does not verify its content.
+- `list_sbom_services`: normalized CycloneDX service/provider metadata and
+  classified data flows from an authorized asset SBOM. Endpoint and provider
+  URLs are redacted by default; `include_endpoints=true` requires the existing
+  `can_export_sbom` project permission. The tool never contacts declared hosts.
+- `list_sbom_licenses`: paginated license expressions, status, source location,
+  provenance, catalog snapshot and configured license groups. The optional
+  status filter preserves `unknown`, `NOASSERTION` and `NONE` as distinct
+  states; this is syntax evidence, not a legal conclusion.
+- `get_license_catalog` and `list_license_groups`: return the active local
+  SPDX catalog metadata/attribution and editable group definitions.
+- `search_component_impact`: paginated cross-project search of SBOM occurrences
+  and their vulnerability findings by PURL, name, version or vulnerability ID.
+  At least one filter is required; results and totals are scoped to projects
+  visible to the authenticated actor, without exposing occurrence file paths.
+- `get_sbom_dependency_graph`: bounded graph traversal by SBOM document ID;
+  reports depth/node truncation, unknown occurrences and detected cycles.
+- `compare_sbom_inventories`: deterministic, paginated comparison of two
+  authorized SBOM documents, including dependency-edge changes; ambiguous
+  component identities and relationships are reported explicitly.
 - `list_findings`: redacted findings, correlation evidence, and risk
   explanations, filterable by asset, scan, affected status, source or text;
   results can be sorted by risk or recency.
@@ -92,6 +111,13 @@ it records an audit event and does not require confirmation.
   coverage as globally unverified.
 - `get_intelligence_provider`: bounded synchronization history, record counts,
   coverage and review status without raw errors or arbitrary provider cursors.
+- `list_private_advisories`: private advisory revisions visible to the
+  authenticated project identity; read-only grants see published revisions,
+  while project operators can also see drafts and withdrawn records. It is
+  read-only and does not expose provider records. Each revision includes
+  `affected_scope_complete`; `false` means the listed exact versions may be
+  partial or unknown, and an empty version list does not assert non-affected
+  status.
 
 Paginated tools accept a maximum of 100 records per call. These tools are
 annotated as read-only and use structured input/output schemas. There is no
@@ -107,17 +133,81 @@ shell access or arbitrary filesystem access.
 | OpenAPI document | Web target `openapi` action | `get_openapi_metadata`, `manage_openapi_document` |
 | Scans, scheduling, cancellation and details | `/api/scans/` and asset `scan-schedule` action | `run_scan`, `list_scan_history`, `get_scan`, `get_scan_coverage`, `get_scan_schedule`, `change_scan_schedule`, `cancel_scan`, `get_web_checks`, `list_ip_ports` |
 | Findings and human review | `/api/findings/` and `decision` action | `list_findings`, `get_finding`, `review_finding` |
+| Versioned policy gates | `/api/policies/`, `/api/policy-evaluations/`, CI policy evaluation | `list_security_policies`, `create_security_policy`, `create_security_policy_version`, `set_security_policy_enabled`, `create_security_policy_exception`, `revoke_security_policy_exception`, `reevaluate_security_policy`, `simulate_policy_evaluation`, `list_policy_evaluations` |
 | Normalized SBOM | Asset `sbom` action | `list_sbom_components` |
+| CycloneDX services | `/api/inventory/services/` | `list_sbom_services` |
+| SBOM license inventory/catalog/groups | `/api/inventory/licenses/` and catalog/groups routes | `list_sbom_licenses`, `get_license_catalog`, `list_license_groups` |
+| Component impact search | `/api/inventory/impact/` | `search_component_impact` |
+| SBOM dependency graph | `/api/inventory/graph/` | `get_sbom_dependency_graph` |
+| SBOM inventory comparison | `/api/inventory/compare/` | `compare_sbom_inventories` |
+| SBOM imports and originals | CI `/api/ci/projects/{id}/sbom-imports/`; administrator web UI | `import_sbom`, `list_sbom_imports`, `get_sbom_import`, `cancel_sbom_import`, `export_sbom_import` |
+| CycloneDX VEX/VDR evidence | `/api/inventory/vex/`; CI `/api/ci/projects/{id}/vex-imports/`; UI `/vex/` | `import_vex`, `list_vex_imports`, `review_vex_statement`, `export_vex` |
 | Reports and history | `/api/reports/`, `/api/report-history/` | `generate_report`, `list_report_history`, `delete_report_history` |
-| Intelligence | Dashboard summary, `/api/intelligence/providers/{provider}/` and `/api/intelligence/sync/` | `get_intelligence_freshness`, `get_intelligence_provider`, `get_manual_intelligence_sync_status`, `request_intelligence_sync` |
+| Intelligence | Dashboard summary, `/api/intelligence/providers/{provider}/`, `/api/intelligence/private-advisories/` and `/api/intelligence/sync/` | `get_intelligence_freshness`, `get_intelligence_provider`, `list_private_advisories`, `get_manual_intelligence_sync_status`, `request_intelligence_sync` |
 | Configuration | `/api/configuration/` | `get_configuration`, `change_configuration` |
 | Accounts, groups, permissions and audit | `/api/admin/` routes | `list_accounts`, `get_account`, `create_account`, `update_account`, `change_account_password`, `list_groups`, `get_group`, `save_group`, `delete_group`, `list_permissions`, `list_audit` |
 
 This maps product operations, not identical payloads or authentication models.
-MCP deliberately withholds raw scanner metadata, OpenAPI documents, SBOM
-documents, credential variable names and ordinary web challenges. Source
+MCP deliberately withholds raw scanner metadata, OpenAPI documents,
+credential variable names and ordinary web challenges. Original SBOM documents
+are available only through the separately enabled export tool described below. Source
 management, report generation and administrative operations retain their
 individual opt-ins, role requirements and confirmation rules below.
+
+## Optional SBOM import and export
+
+These administrative tools require `mcp.enabled`, an active staff superuser
+configured through `CICLOSEC_MCP_ADMIN_USERNAME` and
+`CICLOSEC_MCP_ADMIN_PASSWORD`, and the corresponding opt-in. Authorization
+and configuration are rechecked under lock.
+
+- `mcp.allow_sbom_import` enables `import_sbom`, `list_sbom_imports`,
+  `get_sbom_import` and `cancel_sbom_import`. The import and cancellation
+  require confirmation. Import reads only the file named by
+  `CICLOSEC_MCP_SBOM_PATH` in the trusted host environment, with a 10 MiB
+  limit; file paths and document contents are not accepted as tool arguments.
+  Supply a stable idempotency key when retrying. Accepted jobs need the Celery
+  worker and scheduler to process them.
+- `mcp.allow_sbom_export` independently enables `export_sbom_import`.
+  Confirmation is required; the complete original and checksum are returned
+  to the MCP host and the download is audited. The original can contain
+  sensitive data and may be exposed to the host or model. Enable this only
+  for trusted clients. The same opt-in enables `export_sbom_licenses`, which
+  returns a bounded CSV after confirmation and project `can_export_sbom`
+  authorization. It contains license evidence, not license texts or legal
+  conclusions.
+
+Both options default to false. These administrator-only tools do not replace project grants for the general
+MCP tools. When project isolation is enabled, configure
+`CICLOSEC_MCP_READ_USERNAME` and `CICLOSEC_MCP_READ_PASSWORD` for the
+project-scoped reader identity; the administrator identity remains separate.
+
+## Optional VEX/VDR import and export
+
+These administrative tools require `mcp.enabled`, an active staff superuser
+configured through `CICLOSEC_MCP_ADMIN_USERNAME` and
+`CICLOSEC_MCP_ADMIN_PASSWORD`, and separate options for import and export.
+Authorization and configuration are rechecked under lock.
+
+- `mcp.allow_vex_import` enables `import_vex`, `list_vex_imports`, and
+  `review_vex_statement`. Import and review require confirmation. Import reads
+  only `CICLOSEC_MCP_VEX_PATH` from the trusted host environment, bounded by
+  `vex.max_document_bytes`; paths and document contents are not tool arguments.
+  The CycloneDX JSON version must be enabled in `vex.allowed_spec_versions`,
+  pass the installed schema, and carry a valid JSF signature whose key ID and
+  public key match an active issuer allowlist entry for that exact project.
+  Imports remain evidence separate from local finding decisions, and conflicts
+  are surfaced rather than resolved automatically.
+- `mcp.allow_vex_export` independently enables `export_vex`. It requires
+  `confirm: true`, a project `can_export_vex` grant, an explicit list of
+  statement IDs, and statements already accepted as evidence with no conflict.
+  Exports are generated from bounded vulnerability, PURL, and analysis fields,
+  audited by checksum and selection, and returned as unsigned CycloneDX JSON.
+  They do not reuse the provider signature or include private keys or raw
+  provider documents.
+
+Both options default to false. CycloneDX JSON 1.4–1.7 are configurable; XML,
+OpenVEX, and CSAF are not accepted by this JSF-required integration.
 
 ## Optional account and audit administration
 
@@ -136,6 +226,42 @@ accepted in a tool argument or returned in a response. Restart the MCP process
 with a new value when changing this host environment variable; do not reuse the
 operator credential. Set `usable_password: false` to disable a password when
 allowed. Configuration and role authorization are rechecked under lock.
+
+## Optional project portfolio administration
+
+Enable `mcp.allow_portfolio_management` and authenticate an active staff
+superuser using `CICLOSEC_MCP_ADMIN_USERNAME` and
+`CICLOSEC_MCP_ADMIN_PASSWORD`. `list_projects` returns paginated project
+summaries; `get_project` includes versions, tags, and direct group grants.
+`manage_portfolio` creates or changes projects, versions, tags, grants, asset
+assignments, and scan-version classifications. Every mutation requires
+`confirm: true`; changes are audited with the MCP channel. Project hierarchy,
+history, and cross-project version constraints are enforced by the same
+services as the API and UI.
+
+This option is independent of `mcp.allow_account_management`. Enabling it does
+not grant project access to the MCP administrator or any other identity; use
+the configured read identity and project-group grants for ordinary reads and
+operations.
+
+## Project metric trends (F12, partial)
+
+`list_project_metric_snapshots` returns paginated immutable observations for an
+authorized project, optionally filtered by `project_version_id`.
+`compare_project_metric_snapshots` returns numeric deltas between two
+chronological snapshots (ID breaks timestamp ties) in the same project/version
+and calculation scope.
+Both tools require the configured project reader when project isolation is
+enabled. They expose only aggregate component, vulnerability, risk, policy,
+and coverage metrics; they do not reconstruct unobserved history. Snapshot
+capture is available through the authenticated UI and REST API, not MCP.
+`generate_report` can include the latest project snapshot and its compatible
+delta with `include_project_metrics: true`; this is disabled by default and
+rechecks the configured report operator's project access. The SVG metric badge
+is a REST-only authenticated endpoint. Operational metrics and alerting are
+available through the admin REST API and configured global notification routes.
+OIDC-first/LDAP-conditional evaluation is documented; no external authentication
+backend is installed or enabled without provider-specific approval.
 
 ## Optional asset, authorization and scheduling tools
 
@@ -183,9 +309,12 @@ Changes require a revision and `confirm: true` and use the same locking,
 validation and audit as the dashboard. The MCP permission and superuser role
 are rechecked under lock. This option is disabled by default.
 
-`list_sbom_components` is not a full SBOM export. Cross-format SBOM conversion
-is rejected internally when it could lose source metadata, scope, or
-relationships; no MCP tool exposes raw SBOM documents.
+`list_sbom_components` and `list_sbom_services` are not full SBOM exports.
+Service endpoints and provider URLs are omitted unless explicitly requested by
+an actor with `can_export_sbom`; reading service metadata otherwise needs only
+the same project visibility as other SBOM inventory. Cross-format SBOM
+conversion is rejected internally when it could lose source metadata, scope,
+or relationships; no MCP tool exposes raw SBOM documents.
 
 ## Protocol verification
 
@@ -217,6 +346,9 @@ lock. A failed audit prevents the report from being returned.
 For example call `generate_report` with
 `{"scan_id": 123, "format": "json"}` or
 `{"asset_id": 42, "format": "xlsx", "start": "2026-01-01T00:00:00Z"}`.
+Optional `include_project_metrics: true` adds the authorized project's latest
+snapshot and same-calculation-version delta; it is off by default and is
+recorded in report history and audit metadata.
 The same scope, formats, filters, redaction and limits as [API](API.md#informes-de-escaneos)
 apply. The structured response contains the versioned report DTO; its content
 also contains one embedded MCP resource with the requested format. Text formats
@@ -232,11 +364,14 @@ These details can be sensitive and are shared with the MCP host; package
 details remain absent from the structured DTO. The option is rejected for JSON,
 CSV and SARIF. TCP service observations are included by default in both the
 structured DTO and the embedded report and may reveal sensitive service
-information; web check results are also included. The DTO is now version 1.3;
+information; web check results are also included. The DTO is now version 1.4;
 see the API documentation for the schema additions and limits. Other
 scanner text, paths and raw evidence remain excluded. Passing
 `"include_evidence": true` includes only normalized correlation indicators
 in the structured DTO and embedded report, never secret-finding evidence.
+Passing `"include_licenses": true` explicitly adds normalized license
+declarations, source locations and catalog attribution to the structured DTO
+and report; this evidence is sensitive and does not constitute legal advice.
 Advisory links are generated
 offline; following them contacts the external advisory site.
 
@@ -317,6 +452,9 @@ The four distribution providers are OSV ecosystem mirrors, not direct vendor
 downloads. Their initial window covers 30 days of changes, and coverage remains
 unverified because withdrawn records can leave ecosystem indices. They do not
 send local package inventories and cannot confirm distribution applicability.
+`list_private_advisories` requires project isolation and the configured
+`CICLOSEC_MCP_READ_USERNAME` / `CICLOSEC_MCP_READ_PASSWORD` reader identity;
+without an authenticated project context, the tool denies access to private data.
 Their periodic schedules are disabled by default; see
 [the provider evaluation](SECURITY_SCAN_EXPANSION_PLAN.md#fase-5--proveedores-de-inteligencia-adicionales)
 for provenance, licensing and limitations.
@@ -343,13 +481,44 @@ or `closed`), and a reason. It may accept an active user's `assignee_id`.
 The decision is recorded as an audit event and remains separate from
 the technical affected status and risk assessment. The REST API exposes the
 same operation through `POST /api/findings/{id}/decision/` for active operators
-and superusers. The MCP decision transaction locks and rechecks the decision
+and superusers. Decisions support typed justifications, comments, and optional
+expiration. A portable decision is inherited only for the same canonical CVE
+and exact component PURL, including component version, within the same project;
+it never crosses project boundaries or matches by package name. Expired and
+revoked decisions do not reveal older approvals.
+
+The `list_policy_violations` and `review_policy_violation` tools expose
+policy-rule evidence and audited human dispositions for authorized assets.
+Listing may be scoped to one `asset_id` or cover all visible assets, with
+outcome, rule state, human review status, and bounded pagination filters.
+Review requires the same opt-in, staff credentials, and explicit confirmation;
+it does not alter the technical policy outcome. The REST equivalents are
+`GET /api/policy-violations/` and
+`POST /api/policy-violations/{id}/review/`.
+
+The MCP decision transaction locks and rechecks the decision
 setting, then the active and staff flags, including for superusers: a
 revocation committed before the corresponding lock prevents the decision;
 a later revocation does not undo a committed
 decision. Authentication occurs before the lock, not again during it.
 Neither interface reruns scanners or overwrites scanner findings. Direct
 database access is outside these guarantees.
+
+## Policy management and evaluation
+
+Policy tools require `mcp.allow_portfolio_management: true` and the active
+staff credentials described above. `list_security_policies` reads definitions
+and versions; create/version, enable/disable, exception creation/revocation
+and bounded reevaluation are write operations that require `confirm: true`.
+Exceptions identify one immutable policy version and rule, require a reason
+and expiration, and are auditable. `simulate_policy_evaluation` evaluates the
+current versions for an authorized asset scan, while `list_policy_evaluations`
+returns its visible results. These operations do not execute arbitrary
+expressions; unknown inputs remain `unknown`, not an implicit pass.
+
+The REST CI endpoint is separate from MCP and requires a CI identity with the
+dedicated policy-evaluation permission. It requires an explicit `fail_on` list
+and distinguishes a compliance failure from a technical HTTP failure.
 # Inventario IP
 
 `get_ip_target` consulta el estado y límites de una IP registrada;

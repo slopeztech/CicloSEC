@@ -28,6 +28,17 @@
       {% else %}<p class="empty-state">Todavía no hay una evaluación de riesgo.</p>{% endif %}
     </section>
   </div>
+  {% if current_decision %}
+    <section class="panel">
+      <h2>Decisión efectiva</h2>
+      <p><strong>{{ current_decision.effective_status }}</strong> · {{ current_decision.justification_type }}</p>
+      {% if current_decision.is_inherited %}<p class="field-help">Heredada de otro hallazgo con el mismo CVE canónico y PURL exacto dentro del proyecto.</p>{% endif %}
+      {% if current_decision.is_expired %}<p class="field-help">La revisión venció; el estado efectivo volvió a abierto.</p>{% endif %}
+      <p>{{ current_decision.reason }}</p>
+      {% if current_decision.comment %}<p>{{ current_decision.comment }}</p>{% endif %}
+      {% if current_decision.expires_at %}<p class="field-help">Vence: {{ current_decision.expires_at }}</p>{% endif %}
+    </section>
+  {% endif %}
   {% if can_review %}
     <section class="panel">
       <h2>Decisión humana</h2>
@@ -46,7 +57,7 @@
     {% if decision_events %}
       <ul class="field-help">
         {% for event in decision_events %}
-          <li>{{ event.created_at|date:"DATETIME_FORMAT" }} · {{ event.get_status_display }} · {{ event.actor.username }}{% if event.assignee %} · Responsable: {{ event.assignee.username }}{% endif %} · {{ event.reason }}</li>
+          <li>{{ event.created_at|date:"DATETIME_FORMAT" }} · {{ event.get_event_type_display }} · {{ event.get_status_display }} · {{ event.get_justification_type_display }} · {{ event.actor.username }}{% if event.assignee %} · Responsable: {{ event.assignee.username }}{% endif %} · {{ event.reason }}{% if event.comment %} · {{ event.comment }}{% endif %}{% if event.expires_at %} · Vence: {{ event.expires_at }}{% endif %}</li>
         {% endfor %}
       </ul>
     {% else %}

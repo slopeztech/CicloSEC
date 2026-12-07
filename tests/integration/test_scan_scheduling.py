@@ -454,13 +454,13 @@ def test_ip_schedule_rechecks_superuser_after_operator_lock(
     user = get_user_model().objects.create_superuser(username="admin-revoked", password="unused")
     client = APIClient()
     client.force_authenticate(user=user)
-    original = views.lock_active_operator
+    original = views.lock_project_operator
 
-    def revoke(actor: object) -> None:
-        original(actor)
+    def revoke(actor: object, asset_id: int) -> None:
+        original(actor, asset_id)
         get_user_model().objects.filter(pk=user.pk).update(is_superuser=False)
 
-    monkeypatch.setattr(views, "lock_active_operator", revoke)
+    monkeypatch.setattr(views, "lock_project_operator", revoke)
     assert enable(client, asset).status_code == 403
     assert not ScanSchedule.objects.filter(asset=asset).exists()
     assert not ScanRun.objects.filter(asset=asset).exists()
@@ -1122,13 +1122,13 @@ def test_scan_request_handles_asset_removed_after_validation(
     Repository.objects.create(asset=asset, owner="example", repository_name="repo")
     sent: list[int] = []
     monkeypatch.setattr(scan_views, "scan_repository_task", SimpleNamespace(delay=sent.append))
-    lock_operator = scan_views.lock_active_operator
+    lock_operator = scan_views.lock_project_operator
 
-    def remove_asset_after_validation(user: object) -> None:
-        lock_operator(user)
+    def remove_asset_after_validation(user: object, asset_id: int) -> None:
+        lock_operator(user, asset_id)
         Asset.objects.filter(pk=asset.pk).delete()
 
-    monkeypatch.setattr(scan_views, "lock_active_operator", remove_asset_after_validation)
+    monkeypatch.setattr(scan_views, "lock_project_operator", remove_asset_after_validation)
     if channel == "API":
         client = APIClient()
         client.force_authenticate(actor)
@@ -1583,13 +1583,13 @@ def test_live_scan_revocation_returns_forbidden_not_configuration_error(
     Repository.objects.create(asset=asset, owner="example", repository_name="repo")
     client = Client()
     client.force_login(actor)
-    original = scan_views.lock_active_operator
+    original = scan_views.lock_project_operator
 
-    def revoke_before_lock(user: object) -> None:
+    def revoke_before_lock(user: object, asset_id: int) -> None:
         get_user_model().objects.filter(pk=actor.pk).update(is_staff=False)
-        original(user)
+        original(user, asset_id)
 
-    monkeypatch.setattr(scan_views, "lock_active_operator", revoke_before_lock)
+    monkeypatch.setattr(scan_views, "lock_project_operator", revoke_before_lock)
     response = client.post(
         f"/assets/{asset.pk}/scan/", {"asset": asset.pk}, HTTP_X_CICLOSEC_LIVE="dashboard"
     )

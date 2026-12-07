@@ -1,0 +1,164 @@
+{% extends "web/base.html" %}
+{% block title %}Tendencias · CicloSec{% endblock %}
+{% block content %}
+  <section class="page-header">
+    <div>
+      <p class="eyebrow">Métricas históricas</p>
+      <h1>Tendencias por proyecto</h1>
+      <p class="field-help">Solo se guardan observaciones capturadas; no se reconstruye historia anterior.</p>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Proyecto y versión</h2>
+    <form method="get" action="{% url 'project-trends' %}">
+      <label for="trend-project">Proyecto autorizado</label>
+      <select id="trend-project" name="project_id">
+        {% for project in projects %}
+          <option value="{{ project.pk }}"{% if selected_project.pk == project.pk %} selected{% endif %}>
+            {{ project.name }}
+          </option>
+        {% endfor %}
+      </select>
+      <button type="submit">Abrir proyecto</button>
+    </form>
+    {% if selected_project %}
+      <form method="get" action="{% url 'project-trends' %}">
+        <input type="hidden" name="project_id" value="{{ selected_project.pk }}">
+        <label for="trend-version">Versión de proyecto</label>
+        <select id="trend-version" name="project_version_id">
+          <option value="">Todas las versiones</option>
+          {% for version in versions %}
+            <option value="{{ version.pk }}"{% if selected_version_id == version.pk %} selected{% endif %}>
+              {{ version.name }}
+            </option>
+          {% endfor %}
+        </select>
+        <button type="submit">Filtrar historial</button>
+      </form>
+    {% endif %}
+  </section>
+
+  {% if selected_project %}
+    {% if can_capture %}
+      <section class="panel">
+        <h2>Capturar instantánea</h2>
+        <p>Se calculará con el último escaneo observado por activo dentro del alcance seleccionado.</p>
+        <form method="post" action="{% url 'project-trends' %}?project_id={{ selected_project.pk }}{% if selected_version_id %}&amp;project_version_id={{ selected_version_id }}{% endif %}">
+          {% csrf_token %}
+          <input type="hidden" name="project_id" value="{{ selected_project.pk }}">
+          {% if selected_version_id %}
+            <input type="hidden" name="project_version_id" value="{{ selected_version_id }}">
+          {% endif %}
+          <label>
+            <input type="checkbox" name="confirm" required>
+            Confirmo crear una nueva instantánea histórica.
+          </label>
+          <button type="submit">Capturar métricas</button>
+        </form>
+      </section>
+    {% endif %}
+
+    <section class="panel">
+      <h2>Historial de {{ selected_project.name }} ({{ snapshot_total }})</h2>
+      {% if snapshot_total %}
+        <p>
+          Insignia autenticada (no pública):
+          <img
+            src="{% url 'api-project-metric-badge' project_id=selected_project.pk %}{% if selected_version_id %}?project_version_id={{ selected_version_id }}{% endif %}"
+            alt="Recuento de vulnerabilidades de CicloSec"
+          >
+        </p>
+      {% endif %}
+      {% if snapshots %}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Capturada</th>
+                <th scope="col">Cobertura</th>
+                <th scope="col">Componentes</th>
+                <th scope="col">Vulnerabilidades</th>
+                <th scope="col">Riesgo medio</th>
+                <th scope="col">Violaciones</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for snapshot in snapshots %}
+                <tr>
+                  <td>{{ snapshot.captured_at|date:"Y-m-d H:i" }}</td>
+                  <td>
+                    {{ snapshot.coverage.included_assets }}/{{ snapshot.coverage.enabled_assets }}
+                    · {% if snapshot.coverage.complete %}Completa{% else %}Parcial{% endif %}
+                  </td>
+                  <td>{{ snapshot.metrics.components.occurrences }}</td>
+                  <td>{{ snapshot.metrics.vulnerabilities.total }}</td>
+                  <td>{{ snapshot.metrics.risk.mean_score|default_if_none:"—" }}</td>
+                  <td>{{ snapshot.metrics.policy_violations.total }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <form method="get" action="{% url 'project-trends' %}">
+          <input type="hidden" name="project_id" value="{{ selected_project.pk }}">
+          {% if offset %}
+            <input type="hidden" name="offset" value="{{ offset }}">
+          {% endif %}
+          {% if selected_version_id %}
+            <input type="hidden" name="project_version_id" value="{{ selected_version_id }}">
+          {% endif %}
+          <h3>Comparar instantáneas</h3>
+          <label for="snapshot-before">Anterior</label>
+          <select id="snapshot-before" name="before_id" required>
+            <option value=""{% if not before_id %} selected{% endif %} disabled>
+              Selecciona una instantánea
+            </option>
+            {% for snapshot in snapshots %}
+              <option value="{{ snapshot.id }}"{% if before_id == snapshot.id|stringformat:"s" %} selected{% endif %}>
+                {{ snapshot.captured_at|date:"Y-m-d H:i" }} · #{{ snapshot.id }}
+              </option>
+            {% endfor %}
+          </select>
+          <label for="snapshot-after">Posterior</label>
+          <select id="snapshot-after" name="after_id" required>
+            <option value=""{% if not after_id %} selected{% endif %} disabled>
+              Selecciona una instantánea
+            </option>
+            {% for snapshot in snapshots %}
+              <option value="{{ snapshot.id }}"{% if after_id == snapshot.id|stringformat:"s" %} selected{% endif %}>
+                {{ snapshot.captured_at|date:"Y-m-d H:i" }} · #{{ snapshot.id }}
+              </option>
+            {% endfor %}
+          </select>
+          <button type="submit">Comparar</button>
+        </form>
+        {% if comparison %}
+          <h3>Diferencia numérica (posterior − anterior)</h3>
+          <pre>{{ comparison_json }}</pre>
+        {% endif %}
+      {% else %}
+        {% if snapshot_total %}
+          <p>No hay instantáneas en esta página.</p>
+        {% else %}
+          <p>No hay instantáneas en este alcance. Captura una para iniciar el historial.</p>
+        {% endif %}
+      {% endif %}
+      {% if snapshot_total > 50 %}
+        <nav aria-label="Paginación del historial">
+          {% if previous_offset is not None %}
+            <a
+              href="{% url 'project-trends' %}?project_id={{ selected_project.pk }}{% if selected_version_id %}&amp;project_version_id={{ selected_version_id }}{% endif %}&amp;offset={{ previous_offset }}"
+            >Anterior</a>
+          {% endif %}
+          {% if next_offset is not None %}
+            <a
+              href="{% url 'project-trends' %}?project_id={{ selected_project.pk }}{% if selected_version_id %}&amp;project_version_id={{ selected_version_id }}{% endif %}&amp;offset={{ next_offset }}"
+            >Siguiente</a>
+          {% endif %}
+        </nav>
+      {% endif %}
+    </section>
+  {% endif %}
+{% endblock %}

@@ -1,13 +1,26 @@
 """Forms for managing assets and filtering the local interface."""
 
+from typing import Any
+
 from django import forms
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.http import QueryDict
 
+from ciclosec.assets.access import visible_assets
 from ciclosec.assets.ip_targets import validate_ip_scope
-from ciclosec.assets.models import Asset, ContainerImage, IPTarget, Repository, WebTarget
+from ciclosec.assets.models import (
+    Asset,
+    ContainerImage,
+    IPTarget,
+    Project,
+    ProjectGroupGrant,
+    ProjectTag,
+    ProjectVersion,
+    Repository,
+    WebTarget,
+)
 from ciclosec.assets.web_targets import validate_web_target
 from ciclosec.common.config import GitHubCredentialNotAuthorized
 from ciclosec.findings.models import Finding, FindingDecision
@@ -28,6 +41,7 @@ PROVIDER_LABELS = {
 }
 
 SETTINGS_OPTIONS = {
+    "access.project_isolation_enabled": ("Aislamiento por proyecto", "bool"),
     "scanning.execution.allow_on_demand": ("Escaneos manuales", "bool"),
     "scanning.execution.enable_ruff": ("Analizar calidad Python con Ruff", "bool"),
     "scanning.execution.enable_semgrep": ("Analizar seguridad de código con Semgrep", "bool"),
@@ -57,11 +71,14 @@ SETTINGS_OPTIONS = {
     "mcp.allow_finding_decisions": ("Autorizar decisiones de hallazgos desde MCP", "bool"),
     "mcp.allow_configuration": ("Autorizar configuración desde MCP", "bool"),
     "mcp.allow_account_management": ("Autorizar gestión de cuentas desde MCP", "bool"),
+    "mcp.allow_portfolio_management": ("Autorizar gestión del portafolio desde MCP", "bool"),
     "mcp.allow_scan_cancellation": ("Autorizar cancelación de escaneos desde MCP", "bool"),
     "mcp.allow_asset_management": ("Autorizar gestión de activos desde MCP", "bool"),
     "mcp.allow_target_authorization": ("Autorizar verificación y autorización desde MCP", "bool"),
     "mcp.allow_scan_scheduling": ("Autorizar programación de escaneos desde MCP", "bool"),
     "mcp.allow_openapi_management": ("Autorizar documentos OpenAPI desde MCP", "bool"),
+    "mcp.allow_sbom_import": ("Autorizar importaciones SBOM desde MCP", "bool"),
+    "mcp.allow_sbom_export": ("Autorizar descarga de SBOM originales desde MCP", "bool"),
 }
 
 PROVIDER_SCHEDULE_OPTIONS = {
@@ -78,6 +95,10 @@ PROVIDER_SCHEDULE_OPTIONS = {
 SETTINGS_OPTIONS.update(PROVIDER_SCHEDULE_OPTIONS)
 
 SETTINGS_HELP = {
+    "access.project_isolation_enabled": (
+        "El control permanece desactivado hasta verificar la cobertura completa de UI, API y MCP. "
+        "Los elementos históricos sin proyecto quedan reservados a superadministradores."
+    ),
     "scanning.execution.allow_on_demand": "Web y API lo comprueban al solicitar un escaneo.",
     "scanning.execution.enable_ruff": (
         "El worker lo consulta al preparar un escaneo. Ruff no modifica los archivos."
@@ -134,6 +155,10 @@ SETTINGS_HELP = {
         "Permite administrar usuarios y grupos mediante MCP con credenciales "
         "de superadministrador."
     ),
+    "mcp.allow_portfolio_management": (
+        "Permite gestionar proyectos, versiones, etiquetas, asignaciones y permisos "
+        "del portafolio mediante MCP con credenciales de superadministrador."
+    ),
     "mcp.allow_scan_cancellation": (
         "Permite solicitar cancelaciones auditadas desde MCP con credenciales de operador."
     ),
@@ -148,6 +173,12 @@ SETTINGS_HELP = {
     ),
     "mcp.allow_openapi_management": (
         "Permite cargar o borrar documentos OpenAPI desde un archivo configurado en el host MCP."
+    ),
+    "mcp.allow_sbom_import": (
+        "Permite importar y cancelar SBOM desde el archivo configurado en el host MCP."
+    ),
+    "mcp.allow_sbom_export": (
+        "Permite devolver SBOM originales sensibles al cliente MCP con confirmación."
     ),
 }
 
@@ -202,6 +233,108 @@ class AssetForm(forms.ModelForm):  # type: ignore[type-arg]
             "exposure": "Exposición",
             "enabled": "Activo habilitado",
         }
+
+
+class ProjectForm(forms.ModelForm):  # type: ignore[type-arg]
+    confirm = forms.BooleanField(label="Confirmo este cambio", required=True)
+
+    class Meta:
+        model = Project
+        fields = ["name", "parent", "archived"]
+        labels = {
+            "name": "Nombre del proyecto",
+            "parent": "Proyecto padre",
+            "archived": "Proyecto archivado",
+        }
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        parents = Project.objects.filter(archived=False)
+        if self.instance.pk:
+            parents = parents.exclude(pk=self.instance.pk)
+        self.fields["parent"] = forms.ModelChoiceField(
+            label="Proyecto padre", queryset=parents, required=False
+        )
+
+
+class ProjectVersionCreateForm(forms.Form):
+    confirm = forms.BooleanField(label="Confirmo este cambio", required=True)
+    project = forms.ModelChoiceField(
+        label="Proyecto",
+        queryset=Project.objects.filter(archived=False),
+    )
+    name = forms.CharField(label="Versión", max_length=255)
+
+
+class ProjectVersionUpdateForm(forms.ModelForm):  # type: ignore[type-arg]
+    confirm = forms.BooleanField(label="Confirmo este cambio", required=True)
+
+    class Meta:
+        model = ProjectVersion
+        fields = ["name", "archived"]
+        labels = {"name": "Versión", "archived": "Versión archivada"}
+
+
+class ProjectTagForm(forms.ModelForm):  # type: ignore[type-arg]
+    confirm = forms.BooleanField(label="Confirmo este cambio", required=True)
+
+    class Meta:
+        model = ProjectTag
+        fields = ["name"]
+        labels = {"name": "Etiqueta"}
+
+
+class ProjectTagAssignmentForm(forms.Form):
+    confirm = forms.BooleanField(label="Confirmo este cambio", required=True)
+    project = forms.ModelChoiceField(label="Proyecto", queryset=Project.objects.all())
+    tag = forms.ModelChoiceField(label="Etiqueta", queryset=ProjectTag.objects.all())
+    present = forms.BooleanField(label="Asignar etiqueta", required=False)
+
+
+class ProjectGrantForm(forms.ModelForm):  # type: ignore[type-arg]
+    confirm = forms.BooleanField(label="Confirmo este cambio", required=True)
+
+    class Meta:
+        model = ProjectGroupGrant
+        fields = [
+            "project", "group", "can_read", "can_operate", "can_export_sbom", "can_export_vex"
+        ]
+        labels = {
+            "project": "Proyecto",
+            "group": "Grupo",
+            "can_read": "Lectura",
+            "can_operate": "Operación",
+            "can_export_sbom": "Exportar SBOM",
+            "can_export_vex": "Exportar VEX/VDR",
+        }
+
+
+class AssetProjectAssignmentForm(forms.Form):
+    confirm = forms.BooleanField(label="Confirmo este cambio", required=True)
+    asset = forms.ModelChoiceField(label="Activo", queryset=Asset.objects.all())
+    project = forms.ModelChoiceField(
+        label="Proyecto", queryset=Project.objects.filter(archived=False)
+    )
+
+
+class ScanVersionAssignmentForm(forms.Form):
+    confirm = forms.BooleanField(label="Confirmo este cambio", required=True)
+    scan_id = forms.IntegerField(widget=forms.HiddenInput, min_value=1)
+    version = forms.ModelChoiceField(
+        label="Versión",
+        queryset=ProjectVersion.objects.filter(archived=False, project__archived=False),
+    )
+
+    def __init__(self, *args: Any, scan: Any | None = None, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if scan is not None:
+            self.fields["scan_id"].initial = scan.pk
+            self.fields["version"] = forms.ModelChoiceField(
+                label="Versión",
+                queryset=ProjectVersion.objects.filter(
+                    project_id=scan.asset.project_id, archived=False, project__archived=False
+                ),
+            )
 
 
 class RepositoryForm(forms.ModelForm):  # type: ignore[type-arg]
@@ -431,6 +564,12 @@ class FindingDecisionForm(forms.Form):
         label="Decisión humana",
         choices=FindingDecision.Status.choices,
     )
+    justification_type = forms.ChoiceField(
+        label="Tipo de justificación",
+        choices=FindingDecision.JustificationType.choices,
+        initial=FindingDecision.JustificationType.OTHER,
+        required=False,
+    )
     assignee = forms.ModelChoiceField(
         label="Responsable",
         queryset=get_user_model().objects.filter(is_active=True).order_by("username"),
@@ -441,6 +580,63 @@ class FindingDecisionForm(forms.Form):
         widget=forms.Textarea(attrs={"rows": 4}),
         max_length=4000,
     )
+    comment = forms.CharField(
+        label="Comentario",
+        widget=forms.Textarea(attrs={"rows": 3}),
+        max_length=4000,
+        required=False,
+    )
+    expires_at = forms.DateTimeField(
+        label="Vence (opcional)",
+        required=False,
+        widget=forms.DateTimeInput(attrs={"type": "datetime-local"}),
+    )
+
+    def clean_justification_type(self) -> str:
+        return (
+            self.cleaned_data.get("justification_type")
+            or FindingDecision.JustificationType.OTHER
+        )
+
+
+class PolicyViolationReviewForm(forms.Form):
+    status = forms.ChoiceField(
+        label="Decisión humana",
+        choices=FindingDecision.Status.choices,
+    )
+    justification_type = forms.ChoiceField(
+        label="Tipo de justificación",
+        choices=FindingDecision.JustificationType.choices,
+        initial=FindingDecision.JustificationType.OTHER,
+        required=False,
+    )
+    assignee = forms.ModelChoiceField(
+        label="Responsable",
+        queryset=get_user_model().objects.filter(is_active=True).order_by("username"),
+        required=False,
+    )
+    reason = forms.CharField(
+        label="Motivo",
+        widget=forms.Textarea(attrs={"rows": 3}),
+        max_length=4000,
+    )
+    comment = forms.CharField(
+        label="Comentario",
+        widget=forms.Textarea(attrs={"rows": 2}),
+        max_length=4000,
+        required=False,
+    )
+    expires_at = forms.DateTimeField(
+        label="Vence (opcional)",
+        required=False,
+        widget=forms.DateTimeInput(attrs={"type": "datetime-local"}),
+    )
+
+    def clean_justification_type(self) -> str:
+        return (
+            self.cleaned_data.get("justification_type")
+            or FindingDecision.JustificationType.OTHER
+        )
 
 
 class HistoryFilterForm(forms.Form):
@@ -450,3 +646,24 @@ class HistoryFilterForm(forms.Form):
 class SBOMFilterForm(forms.Form):
     asset = forms.ModelChoiceField(label="Activo", queryset=Asset.objects.order_by("name"))
     scan_id = forms.IntegerField(label="ID del escaneo", required=False, min_value=1)
+    license_status = forms.ChoiceField(
+        label="Estado de licencia",
+        required=False,
+        choices=[
+            ("", "Todos"),
+            ("valid", "Expresión SPDX reconocida"),
+            ("custom", "Licencia personalizada"),
+            ("unknown", "Desconocida"),
+            ("invalid", "Inválida"),
+            ("no_assertion", "NOASSERTION"),
+            ("none", "NONE"),
+        ],
+    )
+
+    def __init__(
+        self, data: QueryDict | None = None, *, actor_id: int | None = None
+    ) -> None:
+        super().__init__(data)
+        asset_field = self.fields["asset"]
+        if isinstance(asset_field, forms.ModelChoiceField):
+            asset_field.queryset = visible_assets(actor_id).order_by("name")

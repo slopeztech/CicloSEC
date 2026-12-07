@@ -17,6 +17,13 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 from rest_framework.exceptions import PermissionDenied as DRFPermissionDenied
 
+from ciclosec.assets.access import (
+    project_ids_for_actor,
+    project_isolation_enabled,
+    visible_assets,
+    visible_findings,
+    visible_scans,
+)
 from ciclosec.assets.api.views import AssetViewSet, IPTargetViewSet, WebTargetViewSet
 from ciclosec.assets.ip_targets import update_ip_target
 from ciclosec.assets.models import (
@@ -45,7 +52,13 @@ from ciclosec.common.settings_service import (
     update_configuration,
 )
 from ciclosec.findings.models import Finding
-from ciclosec.findings.services import FindingDecisionError, review_finding
+from ciclosec.findings.services import (
+    FindingDecisionError,
+    effective_finding_decision,
+    recent_decision_events,
+    review_finding,
+    serialize_finding_decision,
+)
 from ciclosec.intelligence.manual_sync_service import (
     ManualSyncConfirmationRequired,
     ManualSyncProviderInvalid,
@@ -60,7 +73,12 @@ from ciclosec.intelligence.models import (
     SyncRun,
 )
 from ciclosec.intelligence.services import get_source_freshness
-from ciclosec.inventory.services import list_asset_components
+from ciclosec.inventory.services import (
+    get_license_catalog,
+    list_asset_components,
+    list_asset_licenses,
+    list_asset_services,
+)
 from ciclosec.project.celery import schedule_entries
 from ciclosec.scans.api.serializers import ScanRunSerializer
 from ciclosec.scans.api.views import ScanRunViewSet
@@ -209,9 +227,10 @@ def _page_links(request: HttpRequest, page: Any) -> dict[str, object]:
 
 @never_cache
 @login_required
+@transaction.atomic
 def assets(request: HttpRequest) -> HttpResponse:
     form = AssetSearchForm(request.GET)
-    queryset = Asset.objects.order_by("name", "id")
+    queryset = visible_assets(request.user.pk).order_by("name", "id")
     if form.is_valid() and form.cleaned_data["q"]:
         queryset = queryset.filter(name__icontains=form.cleaned_data["q"])
     if form.is_valid() and form.cleaned_data["kind"]:
@@ -232,8 +251,9 @@ def assets(request: HttpRequest) -> HttpResponse:
 
 @never_cache
 @login_required
+@transaction.atomic
 def asset_detail(request: HttpRequest, pk: int) -> HttpResponse:
-    asset = get_object_or_404(Asset, pk=pk)
+    asset = get_object_or_404(visible_assets(request.user.pk), pk=pk)
     scans = asset.scan_runs.order_by("-created_at", "-id")[:5]
     config = get_effective_config()
     manual_scans_enabled = config.scanning.execution.allow_on_demand
@@ -575,15 +595,19 @@ def request_scan(request: HttpRequest, pk: int) -> HttpResponse:
 
 @never_cache
 @login_required
+@transaction.atomic
 def findings(request: HttpRequest) -> HttpResponse:
     form = FindingFilterForm(request.GET)
-    queryset = Finding.objects.select_related(
-        "asset",
-        "asset__repository",
-        "asset__container_image",
-        "scan_run",
-        "vulnerability",
-        "risk_assessment",
+    queryset = visible_findings(
+        request.user.pk,
+        queryset=Finding.objects.select_related(
+            "asset",
+            "asset__repository",
+            "asset__container_image",
+            "scan_run",
+            "vulnerability",
+            "risk_assessment",
+        ),
     )
     if form.is_valid():
         query = form.cleaned_data["q"]
@@ -629,26 +653,46 @@ def findings(request: HttpRequest) -> HttpResponse:
 
 @never_cache
 @login_required
+@transaction.atomic
 def finding_detail(request: HttpRequest, pk: int) -> HttpResponse:
     finding = get_object_or_404(
-        Finding.objects.select_related(
-            "asset",
-            "asset__repository",
-            "asset__container_image",
-            "scan_run",
-            "vulnerability",
-            "risk_assessment",
-        ).prefetch_related("decision_events"),
+        visible_findings(
+            request.user.pk,
+            queryset=Finding.objects.select_related(
+                "asset",
+                "asset__repository",
+                "asset__container_image",
+                "scan_run",
+                "vulnerability",
+                "identity",
+                "risk_assessment",
+            ).prefetch_related("decision_events"),
+        ),
         pk=pk,
     )
-    decision = getattr(finding, "decision", None)
+    decision = effective_finding_decision(finding)
+    decision_summary = (
+        serialize_finding_decision(decision, finding_id=finding.pk)
+        if decision is not None else None
+    )
     initial = None
-    if decision is not None:
+    if decision_summary is not None:
         initial = {
-            "status": decision.status,
-            "assignee": decision.assignee_id,
-            "reason": decision.reason,
+            "status": decision_summary["effective_status"],
+            "assignee": decision_summary["assignee_id"],
+            "reason": decision_summary["reason"],
+            "justification_type": decision_summary["justification_type"],
+            "comment": decision_summary["comment"],
+            "expires_at": decision_summary["expires_at"],
         }
+    can_review = request.user.is_active and (
+        request.user.is_staff or request.user.is_superuser
+    )
+    if request.user.is_active and project_isolation_enabled():
+        project_ids = project_ids_for_actor(request.user.pk, permission="operate")
+        can_review = (
+            project_ids is None or finding.asset.project_id in project_ids
+        )
     return render(
         request,
         "web/finding_detail.html",
@@ -656,11 +700,9 @@ def finding_detail(request: HttpRequest, pk: int) -> HttpResponse:
             "active_nav": "findings",
             "finding": finding,
             "decision_form": FindingDecisionForm(initial=initial),
-            "can_review": request.user.is_active
-            and (request.user.is_staff or request.user.is_superuser),
-            "decision_events": finding.decision_events.select_related("actor", "assignee").order_by(
-                "-created_at", "-id"
-            )[:50],
+            "current_decision": decision_summary,
+            "can_review": can_review,
+            "decision_events": recent_decision_events(finding),
             "asset_source_status": scan_source_status_for_asset(
                 asset=finding.asset, metadata=finding.scan_run.metadata
             ),
@@ -671,9 +713,9 @@ def finding_detail(request: HttpRequest, pk: int) -> HttpResponse:
 @never_cache
 @login_required
 @require_POST
+@transaction.atomic
 def review_finding_view(request: HttpRequest, pk: int) -> HttpResponse:
-    _require_operator(request)
-    finding = get_object_or_404(Finding, pk=pk)
+    finding = get_object_or_404(visible_findings(request.user.pk), pk=pk)
     form = FindingDecisionForm(request.POST)
     if not form.is_valid():
         messages.error(request, "Revisa el estado, el responsable y el motivo.")
@@ -685,19 +727,29 @@ def review_finding_view(request: HttpRequest, pk: int) -> HttpResponse:
             reason=form.cleaned_data["reason"],
             actor=request.user,
             assignee=form.cleaned_data["assignee"],
+            justification_type=form.cleaned_data["justification_type"],
+            comment=form.cleaned_data["comment"],
+            expires_at=form.cleaned_data["expires_at"],
         )
     except FindingDecisionError as error:
         messages.error(request, str(error))
         return redirect("web-finding-detail", pk=finding.pk)
+    except PermissionDenied:
+        return HttpResponse("No tienes permiso para revisar este proyecto.", status=403)
     messages.success(request, "La decisión humana quedó registrada.")
     return redirect("web-finding-detail", pk=finding.pk)
 
 
 @never_cache
 @login_required
+@transaction.atomic
 def sbom(request: HttpRequest) -> HttpResponse:
-    form = SBOMFilterForm(request.GET or None)
+    form = SBOMFilterForm(request.GET or None, actor_id=request.user.pk)
     result = None
+    licenses = None
+    service_inventory = None
+    license_catalog = None
+    can_export_licenses = False
     pagination = None
     if form.is_valid():
         asset = form.cleaned_data["asset"]
@@ -716,6 +768,7 @@ def sbom(request: HttpRequest) -> HttpResponse:
                     scan_run_id=scan_id,
                     limit=PAGE_SIZE,
                     offset=(number - 1) * PAGE_SIZE,
+                    actor_id=request.user.pk,
                 )
                 page = Paginator(range(result["total"]), PAGE_SIZE).get_page(number)
                 if page.number != number:
@@ -724,22 +777,56 @@ def sbom(request: HttpRequest) -> HttpResponse:
                         scan_run_id=scan_id,
                         limit=PAGE_SIZE,
                         offset=(page.number - 1) * PAGE_SIZE,
+                        actor_id=request.user.pk,
+                    )
+                licenses = list_asset_licenses(
+                    asset_id=asset.pk,
+                    scan_run_id=scan_id,
+                    limit=PAGE_SIZE,
+                    offset=(page.number - 1) * PAGE_SIZE,
+                    status=form.cleaned_data["license_status"] or None,
+                    actor_id=request.user.pk,
+                )
+                if result["sbom_format"]:
+                    export_projects = project_ids_for_actor(
+                        request.user.pk, permission="export_sbom"
+                    )
+                    can_export_licenses = (
+                        export_projects is None or asset.project_id in export_projects
+                    )
+                    license_catalog = get_license_catalog()
+                    service_inventory = list_asset_services(
+                        asset_id=asset.pk,
+                        scan_run_id=scan_id,
+                        limit=100,
+                        offset=0,
+                        actor_id=request.user.pk,
                     )
                 pagination = _page_links(request, page)
     return render(
         request,
         "web/sbom.html",
-        {"active_nav": "sbom", "form": form, "result": result, "pagination": pagination},
+        {
+            "active_nav": "sbom",
+            "form": form,
+            "result": result,
+            "licenses": licenses,
+            "service_inventory": service_inventory,
+            "license_catalog": license_catalog,
+            "can_export_licenses": can_export_licenses,
+            "pagination": pagination,
+        },
         status=400 if form.is_bound and form.errors else 200,
     )
 
 
 @never_cache
 @login_required
+@transaction.atomic
 def history(request: HttpRequest) -> HttpResponse:
     form = HistoryFilterForm(request.GET)
     queryset = (
-        ScanRun.objects.select_related("asset")
+        visible_scans(request.user.pk, queryset=ScanRun.objects.select_related("asset"))
         .annotate(
             delivery_uncertain=Case(
                 When(uncertain_dispatch_condition(), then=Value(True)),
@@ -760,7 +847,7 @@ def history(request: HttpRequest) -> HttpResponse:
             "form": form,
             "page": page,
             "pagination": _page_links(request, page),
-            "queue_status": get_scan_queue_status(),
+            "queue_status": get_scan_queue_status(actor_id=request.user.pk),
         },
         status=200 if form.is_valid() else 400,
     )
@@ -785,8 +872,11 @@ def ip_target_authorization(request: HttpRequest, pk: int) -> HttpResponse:
 
 @never_cache
 @login_required
+@transaction.atomic
 def scan_detail(request: HttpRequest, pk: int) -> HttpResponse:
-    scan = get_object_or_404(ScanRun.objects.select_related("asset"), pk=pk)
+    scan = get_object_or_404(
+        visible_scans(request.user.pk, queryset=ScanRun.objects.select_related("asset")), pk=pk
+    )
     port_page = (
         _page(request, scan.ports.order_by("port"))
         if scan.scanner_name == "tcp-inventory"
@@ -816,9 +906,10 @@ def scan_detail(request: HttpRequest, pk: int) -> HttpResponse:
 @never_cache
 @login_required
 @require_POST
+@transaction.atomic
 def cancel_queued_scan(request: HttpRequest, pk: int) -> HttpResponse:
     _require_operator(request)
-    scan = get_object_or_404(ScanRun, pk=pk)
+    scan = get_object_or_404(visible_scans(request.user.pk), pk=pk)
     action = {
         "tcp-inventory": "cancel_ip",
         "web-posture": "cancel_web",

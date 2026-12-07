@@ -10,6 +10,12 @@ from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.db import transaction
 from rest_framework.exceptions import ValidationError
 
+from ciclosec.assets.access import (
+    current_project_actor_id,
+    project_isolation_enabled,
+    require_project_permission,
+    visible_assets,
+)
 from ciclosec.assets.api.serializers import (
     AssetSerializer,
     ContainerImageSerializer,
@@ -35,6 +41,22 @@ class ResourceNotFound(Exception):
     """The selected asset or source no longer exists."""
 
 
+def _require_project_access(asset_id: int, permission: Literal["read", "operate"]) -> Asset:
+    if not project_isolation_enabled():
+        asset = Asset.objects.filter(pk=asset_id).first()
+        if asset is None:
+            raise ResourceNotFound
+        return asset
+    actor_id = current_project_actor_id()
+    if actor_id is None:
+        raise PermissionDenied("MCP project access is not authorized.")
+    asset = visible_assets(actor_id).filter(pk=asset_id).first()
+    if asset is None:
+        raise ResourceNotFound
+    require_project_permission(actor_id, asset.project_id, permission)
+    return asset
+
+
 def get_source(*, resource: Resource, asset_id: int) -> dict[str, Any]:
     """Return a source's safe operational fields and its management identifier."""
     fields = {
@@ -54,6 +76,7 @@ def get_source(*, resource: Resource, asset_id: int) -> dict[str, Any]:
     }
     if resource == "asset":
         raise ValueError("Select an asset source, not an asset.")
+    _require_project_access(asset_id, "read")
     model, serializer_class = _RESOURCES[resource]
     obj = model.objects.filter(asset_id=asset_id).first()
     if obj is None:
@@ -94,6 +117,11 @@ def manage_resource(
             obj = queryset.get(pk=resource_id) if resource_id else None
         except ObjectDoesNotExist:
             raise ResourceNotFound from None
+        if obj is not None:
+            asset_id = obj.pk if resource == "asset" else obj.asset_id
+            if asset_id is None:
+                raise ResourceNotFound
+            _require_project_access(asset_id, "operate")
         if operation == "delete":
             if obj is None:
                 raise ResourceNotFound
@@ -115,6 +143,17 @@ def manage_resource(
         if set(values) - writable:
             raise ValidationError({"values": "Unsupported or read-only fields."})
         serializer.is_valid(raise_exception=True)
+        asset = serializer.validated_data.get("asset")
+        if isinstance(asset, Asset):
+            if asset.pk is None:
+                raise ResourceNotFound
+            _require_project_access(asset.pk, "operate")
+        elif resource == "asset" and operation == "create":
+            if project_isolation_enabled():
+                actor_id = current_project_actor_id()
+                if actor_id is None:
+                    raise PermissionDenied("MCP project access is not authorized.")
+                require_project_permission(actor_id, None, "operate")
         obj = serializer.save()
         record_asset_write(actor_id=actor.pk, obj=obj, created=operation == "create", channel="MCP")
         result = dict(serializer.data)

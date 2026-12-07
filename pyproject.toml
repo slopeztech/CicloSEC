@@ -7,10 +7,12 @@ requires-python = ">=3.12"
 dependencies = [
     "celery>=5.7.0",
     "cyclonedx-python-lib[json-validation]>=11.12.0",
+    "cryptography>=44.0.0",
     "dj-database-url>=3.1.2",
     "dnspython>=2.7,<3",
     "django>=5.2,<6.0",
     "djangorestframework>=3.18.3",
+    "license-expression>=30.4.4,<31",
     "mcp>=2.3.0,<3.0.0",
     "openpyxl>=3.1,<4",
     "packageurl-python>=0.17.6",
@@ -20,6 +22,7 @@ dependencies = [
     "pyyaml>=6.0.3",
     "reportlab>=4.0,<5",
     "redis>=8.1.0",
+    "rfc8785>=0.1.4,<1",
     "ruff>=0.17.6",
     "spdx-tools>=0.8.5",
     "uvicorn>=0.54,<1",
@@ -75,5 +78,5 @@ exclude = ["migrations"]
 django_settings_module = "ciclosec.project.settings"
 
 [[tool.mypy.overrides]]
-module = ["celery.*"]
+module = ["celery.*", "license_expression", "license_expression.*"]
 ignore_missing_imports = true

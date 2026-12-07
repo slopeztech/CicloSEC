@@ -1,0 +1,119 @@
+{% extends "web/base.html" %}
+{% block title %}Políticas · CicloSec{% endblock %}
+{% block content %}
+  {% include "web/partials/page_heading.html" with eyebrow="Gobierno de dependencias" title="Políticas y gates CI" description="Revisa evaluaciones versionadas. Los datos desconocidos y escaneos parciales no se convierten en aprobaciones." only %}
+  <section class="panel">
+    <h2>Evaluar un escaneo</h2>
+    <p class="field-help">La evaluación es idempotente para la misma versión de política y evidencia. Los cambios de reglas crean una versión nueva.</p>
+    <form method="post" class="filter-form">
+      {% csrf_token %}
+      <label class="form-field">
+        <span>Escaneo</span>
+        <select name="scan_run_id" required>
+          <option value="">Selecciona un escaneo</option>
+          {% for scan in scans %}
+            <option value="{{ scan.pk }}">{{ scan.asset.name }} · #{{ scan.pk }} · {{ scan.get_status_display }} · {{ scan.created_at }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="button button--primary" type="submit">Evaluar políticas</button>
+    </form>
+    {% if not scans %}
+      <p class="empty-state">No hay escaneos completados o parciales disponibles.</p>
+    {% endif %}
+    {% if user.is_superuser %}
+      <p class="field-help"><a href="{% url 'admin:index' %}">Consultar políticas y resultados en el admin</a>; los cambios administrativos se realizan mediante la API.</p>
+    {% endif %}
+  </section>
+  <section class="panel data-panel">
+    <h2>Violaciones y revisiones</h2>
+    <p class="field-help">La revisión humana queda asociada al resultado de regla y no altera el resultado técnico de la evaluación.</p>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>Activo</th><th>Política / regla</th><th>Resultado técnico</th><th>Decisión humana</th><th>Historial</th></tr></thead>
+        <tbody>
+          {% for violation in violations %}
+            <tr>
+              <td>{{ violation.evaluation.asset.name }}</td>
+              <td>{{ violation.evaluation.policy_version.policy.name }} · v{{ violation.evaluation.policy_version.version }} / {{ violation.rule_id }}</td>
+              <td>{{ violation.get_outcome_display }} · {{ violation.get_state_display }}</td>
+              <td>
+                {% if violation.review %}
+                  {% if violation.review.is_expired %}
+                    <strong>Abierta (revisión vencida)</strong>
+                  {% else %}
+                    <strong>{{ violation.review.get_status_display }}</strong>
+                  {% endif %}
+                  · {{ violation.review.get_justification_type_display }}
+                  {% if violation.review.expires_at %}<br>Vence: {{ violation.review.expires_at }}{% endif %}
+                  <p>{{ violation.review.reason }}</p>
+                  {% if violation.review.comment %}<p>{{ violation.review.comment }}</p>{% endif %}
+                {% else %}
+                  <span class="field-help">Sin revisar</span>
+                {% endif %}
+                {% if violation.evaluation.asset_id in reviewable_asset_ids %}
+                  <details>
+                    <summary>Registrar decisión</summary>
+                    <form method="post" class="filter-form">
+                      {% csrf_token %}
+                      <input type="hidden" name="violation_id" value="{{ violation.pk }}">
+                      {{ review_form.as_p }}
+                      <button class="button button--primary" type="submit">Guardar revisión</button>
+                    </form>
+                  </details>
+                {% endif %}
+              </td>
+              <td>
+                <ul>
+                  {% for event in violation.recent_review_events %}
+                    <li>{{ event.created_at|date:"DATETIME_FORMAT" }} · {{ event.get_event_type_display }} · {{ event.get_status_display }} · {{ event.actor.username }} · {{ event.reason }}</li>
+                  {% empty %}
+                    <li>Sin eventos.</li>
+                  {% endfor %}
+                </ul>
+              </td>
+            </tr>
+          {% empty %}
+            <tr><td class="empty-state" colspan="5">No hay violaciones de políticas registradas.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <section class="panel data-panel">
+    <h2>Evaluaciones recientes</h2>
+    <p class="field-help">`fail` y `warn` representan reglas activadas; `unknown` indica evidencia insuficiente. La columna de ejecución separa un escaneo parcial del resultado de cumplimiento.</p>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>Activo</th><th>Política</th><th>Escaneo</th><th>Resultado</th><th>Ejecución</th><th>Evidencia</th></tr></thead>
+        <tbody>
+          {% for evaluation in evaluations %}
+            <tr>
+              <td>{{ evaluation.asset.name }}</td>
+              <td>{{ evaluation.policy_version.policy.name }} · v{{ evaluation.policy_version.version }}</td>
+              <td>#{{ evaluation.scan_run_id }}</td>
+              <td>{{ evaluation.get_outcome_display }}</td>
+              <td>{{ evaluation.get_execution_status_display }}</td>
+              <td>
+                <details>
+                  <summary>Ver reglas ({{ evaluation.violations.count }})</summary>
+                  <ul>
+                    {% for violation in evaluation.violations.all %}
+                      <li><strong>{{ violation.rule_id }}</strong>: {{ violation.get_outcome_display }} · {{ violation.get_state_display }}
+                        {% if violation.evidence %}<pre>{{ violation.evidence|pprint }}</pre>{% endif %}
+                      </li>
+                    {% empty %}
+                      <li>Sin resultados de reglas.</li>
+                    {% endfor %}
+                  </ul>
+                </details>
+              </td>
+            </tr>
+          {% empty %}
+            <tr><td class="empty-state" colspan="6">Todavía no hay evaluaciones de políticas.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endblock %}

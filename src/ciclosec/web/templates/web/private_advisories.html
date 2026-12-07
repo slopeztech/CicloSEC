@@ -1,0 +1,104 @@
+{% extends "web/base.html" %}
+
+{% block title %}Avisos privados · CicloSec{% endblock %}
+
+{% block content %}
+  <section class="page-header">
+    <div>
+      <p class="eyebrow">Inteligencia confidencial</p>
+      <h1>Avisos privados</h1>
+      <p class="field-help">Los avisos y sus revisiones solo son visibles dentro del proyecto autorizado.</p>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Proyecto</h2>
+    {% if projects %}
+      <form method="get" action="{% url 'private-advisories' %}">
+        <label for="private-advisory-project">Proyecto autorizado</label>
+        <select id="private-advisory-project" name="project_id">
+          {% for project in projects %}
+            <option value="{{ project.pk }}"{% if selected_project.pk == project.pk %} selected{% endif %}>
+              {{ project.name }}
+            </option>
+          {% endfor %}
+        </select>
+        <button type="submit">Abrir</button>
+      </form>
+    {% else %}
+      <p>No tienes proyectos con acceso a avisos privados.</p>
+    {% endif %}
+  </section>
+
+  {% if selected_project %}
+    {% if can_manage %}
+      <section class="panel">
+        <h2>Crear aviso en {{ selected_project.name }}</h2>
+        <form method="post" action="{% url 'private-advisories' %}?project_id={{ selected_project.pk }}">
+          {% csrf_token %}
+          <input type="hidden" name="project_id" value="{{ selected_project.pk }}">
+          {{ create_form.as_p }}
+          <button type="submit">Crear aviso privado</button>
+        </form>
+      </section>
+    {% endif %}
+
+    <section class="panel">
+      <h2>Avisos del proyecto ({{ advisory_total }})</h2>
+      {% if advisory_total > advisory_rows|length %}
+        <p>Se muestran los primeros 50 avisos; usa la API paginada para consultar el resto.</p>
+      {% endif %}
+      {% for advisory in advisory_rows %}
+        <article class="card">
+          <h3>{{ advisory.advisory_id }} · {{ advisory.current_revision.title }}</h3>
+          <p>
+            <strong>{{ advisory.current_revision.severity|title }}</strong>
+            · {{ advisory.current_revision.ecosystem }} / {{ advisory.current_revision.package_name }}
+            · {{ advisory.current_revision.status|title }}
+          </p>
+          <p>{{ advisory.current_revision.description|linebreaksbr }}</p>
+          {% if advisory.current_revision.affected_versions %}
+            <p>Afectadas: {{ advisory.current_revision.affected_versions|join:", " }}</p>
+          {% else %}
+            <p>No se han enumerado versiones afectadas.</p>
+          {% endif %}
+          {% if not advisory.current_revision.affected_scope_complete %}
+            <p>El alcance de versiones es incompleto o desconocido.</p>
+          {% endif %}
+          {% if advisory.current_revision.fixed_version %}
+            <p>Versión corregida: {{ advisory.current_revision.fixed_version }}</p>
+          {% endif %}
+          {% if advisory.current_revision.related_vulnerability_id %}
+            <p>Vulnerabilidad pública relacionada: {{ advisory.current_revision.related_vulnerability_id }}</p>
+          {% endif %}
+          <details>
+            <summary>Historial de revisiones ({{ advisory.total_revisions }})</summary>
+            <ol>
+              {% for revision in advisory.revisions %}
+                <li>
+                  v{{ revision.version }} · {{ revision.action|title }} ·
+                  {{ revision.created_at|date:"Y-m-d H:i" }} ·
+                  {{ revision.change_reason }}
+                </li>
+              {% endfor %}
+            </ol>
+          </details>
+          {% if can_manage %}
+            <details>
+              <summary>Crear revisión</summary>
+              <form method="post" action="{% url 'private-advisories' %}?project_id={{ selected_project.pk }}">
+                {% csrf_token %}
+                <input type="hidden" name="project_id" value="{{ selected_project.pk }}">
+                <input type="hidden" name="advisory_pk" value="{{ advisory.id }}">
+                {{ advisory.revision_form.as_p }}
+                <button type="submit">Guardar nueva revisión</button>
+              </form>
+            </details>
+          {% endif %}
+        </article>
+      {% empty %}
+        <p>No hay avisos publicados para este proyecto.</p>
+      {% endfor %}
+    </section>
+  {% endif %}
+{% endblock %}

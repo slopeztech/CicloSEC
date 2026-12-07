@@ -7,7 +7,7 @@ from django import forms
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.http import HttpRequest, HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_datetime
@@ -23,7 +23,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ciclosec.assets.models import Asset
+from ciclosec.assets.access import visible_assets, visible_scans
 from ciclosec.common.permissions import ActiveAuthenticated
 from ciclosec.findings.models import Finding
 from ciclosec.scans import report_history
@@ -64,6 +64,21 @@ class ReportForm(forms.Form):
         label="Incluir evidencia de correlación normalizada (información sensible)",
         help_text="Incluye indicadores de correlación, nunca secretos ni evidencia cruda.",
     )
+    include_licenses = forms.BooleanField(
+        required=False,
+        label="Incluir evidencia de licencias (información sensible)",
+        help_text=(
+            "Incluye declaraciones normalizadas, procedencia y catálogo; no es asesoría legal."
+        ),
+    )
+    include_project_metrics = forms.BooleanField(
+        required=False,
+        label="Incluir métricas históricas agregadas del proyecto",
+        help_text=(
+            "Incluye las dos últimas instantáneas y su diferencia para el proyecto "
+            "asignado; si no hay instantáneas, no se añade una tendencia."
+        ),
+    )
 
     def clean(self) -> dict[str, object]:
         data = super().clean()
@@ -86,26 +101,41 @@ class ReportForm(forms.Form):
 
 class DashboardReportForm(ReportForm):
     def __init__(
-        self, data: QueryDict | None = None, *, initial: dict[str, object] | None = None
+        self,
+        data: QueryDict | None = None,
+        *,
+        initial: dict[str, object] | None = None,
+        actor_id: int | None = None,
     ) -> None:
         super().__init__(data=data, initial=initial)
         for name, label in (("start", "Desde"), ("end", "Hasta exclusivo")):
             self.fields[name] = forms.DateTimeField(
-                required=False, label=label,
+                required=False,
+                label=label,
                 widget=forms.DateTimeInput(
                     attrs={"type": "datetime-local"}, format="%Y-%m-%dT%H:%M"
                 ),
             )
-        self.fields["asset_id"].widget = forms.Select(choices=[
-            ("", "Selecciona un activo"),
-            *((asset.pk, f"{asset.name} (#{asset.pk})")
-              for asset in Asset.objects.order_by("name", "pk")),
-        ])
-        self.fields["scan_id"].widget = forms.Select(choices=[
-            ("", "Selecciona un escaneo"),
-            *((scan.pk, f"#{scan.pk} · {scan.asset.name} · {scan.get_status_display()}")
-              for scan in ScanRun.objects.select_related("asset").order_by("-created_at", "-pk")),
-        ])
+        self.fields["asset_id"].widget = forms.Select(
+            choices=[
+                ("", "Selecciona un activo"),
+                *(
+                    (asset.pk, f"{asset.name} (#{asset.pk})")
+                    for asset in visible_assets(actor_id).order_by("name", "pk")
+                ),
+            ]
+        )
+        self.fields["scan_id"].widget = forms.Select(
+            choices=[
+                ("", "Selecciona un escaneo"),
+                *(
+                    (scan.pk, f"#{scan.pk} · {scan.asset.name} · {scan.get_status_display()}")
+                    for scan in visible_scans(
+                        actor_id, queryset=ScanRun.objects.select_related("asset")
+                    ).order_by("-created_at", "-pk")
+                ),
+            ]
+        )
 
     def clean(self) -> dict[str, object]:
         data = super().clean()
@@ -120,11 +150,16 @@ def _output(form: ReportForm, *, actor_id: int, channel: str, record: bool = Tru
     data = form.cleaned_data
     try:
         report = build_report(
-            scan_id=data["scan_id"], asset_id=data["asset_id"],
-            start=data["start"], end=data["end"],
+            actor_id=actor_id,
+            scan_id=data["scan_id"],
+            asset_id=data["asset_id"],
+            start=data["start"],
+            end=data["end"],
             affected_status=data["affected_status"] or None,
             include_packages=data["include_packages"],
             include_evidence=data["include_evidence"],
+            include_licenses=data["include_licenses"],
+            include_project_metrics=data["include_project_metrics"],
         )
         format = cast(ReportFormat, data["format"])
         if data["include_packages"] and format not in {"html", "pdf", "markdown", "xlsx"}:
@@ -141,7 +176,8 @@ def _output(form: ReportForm, *, actor_id: int, channel: str, record: bool = Tru
     response["X-Content-Type-Options"] = "nosniff"
     response["Content-Security-Policy"] = (
         f"default-src 'none'; style-src 'sha256-{HTML_STYLE_HASH}'; sandbox"
-        if format == "html" else "default-src 'none'; style-src 'none'; sandbox"
+        if format == "html"
+        else "default-src 'none'; style-src 'none'; sandbox"
     )
     if record:
         record_report_history(report, actor_id=actor_id, format=format, channel=channel)
@@ -161,6 +197,7 @@ def _validate_query(form: ReportForm, request: HttpRequest) -> bool:
 
 def _report_context(request: HttpRequest, form: ReportForm) -> dict[str, object]:
     history = ReportHistoryEntry.objects.select_related("actor")
+    history = history.filter(asset_id_value__in=visible_assets(request.user.pk).values("pk"))
     if not request.user.is_superuser:
         history = history.filter(actor_id=request.user.pk)
     page = Paginator(history, 25).get_page(request.GET.get("page"))
@@ -182,9 +219,16 @@ def _report_context(request: HttpRequest, form: ReportForm) -> dict[str, object]
             query["include_packages"] = "on"
         if entry.include_evidence:
             query["include_evidence"] = "on"
+        if entry.include_licenses:
+            query["include_licenses"] = "on"
+        if entry.include_project_metrics:
+            query["include_project_metrics"] = "on"
         rows.append({"entry": entry, "regenerate_query": query.urlencode()})
     return {
-        "form": form, "active_nav": "reports", "report_history": page, "report_rows": rows,
+        "form": form,
+        "active_nav": "reports",
+        "report_history": page,
+        "report_rows": rows,
         "report_timezone": settings.TIME_ZONE,
     }
 
@@ -192,6 +236,7 @@ def _report_context(request: HttpRequest, form: ReportForm) -> dict[str, object]
 @never_cache
 @login_required
 @require_GET
+@transaction.atomic
 def reports_page(request: HttpRequest) -> HttpResponse:
     if not request.user.is_active:
         return HttpResponse(status=403)
@@ -199,17 +244,20 @@ def reports_page(request: HttpRequest) -> HttpResponse:
         key: request.GET.get(key) for key in ("scan_id", "asset_id") if request.GET.get(key)
     }
     return render(
-        request, "web/reports.html", _report_context(request, DashboardReportForm(initial=initial))
+        request,
+        "web/reports.html",
+        _report_context(request, DashboardReportForm(initial=initial, actor_id=request.user.pk)),
     )
 
 
 @never_cache
 @login_required
 @require_GET
+@transaction.atomic
 def reports_render(request: HttpRequest) -> HttpResponse:
     if not request.user.is_active:
         return HttpResponse(status=403)
-    form = DashboardReportForm(request.GET)
+    form = DashboardReportForm(request.GET, actor_id=request.user.pk)
     if _validate_query(form, request):
         try:
             return _output(
@@ -226,17 +274,20 @@ def reports_render(request: HttpRequest) -> HttpResponse:
 @never_cache
 @login_required
 @require_POST
+@transaction.atomic
 def reports_delete(request: HttpRequest, pk: int) -> HttpResponse:
     if not request.user.is_active:
         return HttpResponse(status=403)
     history = ReportHistoryEntry.objects.all()
     if not request.user.is_superuser:
         history = history.filter(actor_id=request.user.pk)
+    history = history.filter(asset_id_value__in=visible_assets(request.user.pk).values("pk"))
     get_object_or_404(history, pk=pk).delete()
     return redirect("reports")
 
 
 @method_decorator(never_cache, name="dispatch")
+@method_decorator(transaction.atomic, name="dispatch")
 class ReportAPIView(APIView):
     permission_classes: list[type[BasePermission]] = [ActiveAuthenticated]
     http_method_names = ["get", "head", "options"]
@@ -257,6 +308,8 @@ class ReportAPIView(APIView):
             OpenApiParameter("format", str, required=True, enum=list(FORMATS)),
             OpenApiParameter("include_packages", bool),
             OpenApiParameter("include_evidence", bool),
+            OpenApiParameter("include_licenses", bool),
+            OpenApiParameter("include_project_metrics", bool),
         ],
         responses={200: OpenApiTypes.BINARY, 400: None, 403: None, 503: None},
     )
@@ -267,7 +320,9 @@ class ReportAPIView(APIView):
         if _validate_query(form, request._request):
             try:
                 response = _output(
-                    form, actor_id=request.user.pk, channel=ReportHistoryEntry.Channel.API,
+                    form,
+                    actor_id=request.user.pk,
+                    channel=ReportHistoryEntry.Channel.API,
                     record=request.method != "HEAD",
                 )
                 response["Cache-Control"] = "no-store"
@@ -296,6 +351,8 @@ class ReportHistoryItem(serializers.Serializer[dict[str, object]]):
     format = serializers.CharField()
     include_packages = serializers.BooleanField()
     include_evidence = serializers.BooleanField()
+    include_licenses = serializers.BooleanField()
+    include_project_metrics = serializers.BooleanField()
     channel = serializers.CharField()
     created_at = serializers.DateTimeField()
 
@@ -312,6 +369,7 @@ class ReportHistoryConfirmation(serializers.Serializer[dict[str, object]]):
 
 
 @method_decorator(never_cache, name="dispatch")
+@method_decorator(transaction.atomic, name="dispatch")
 class ReportHistoryListAPIView(APIView):
     permission_classes = [ActiveAuthenticated]
 
@@ -321,13 +379,18 @@ class ReportHistoryListAPIView(APIView):
             return Response({"detail": "Active authentication required."}, status=403)
         query = ReportHistoryQuery(data=request.query_params)
         query.is_valid(raise_exception=True)
-        return Response(report_history.list_history(
-            request.user.pk, "API", limit=query.validated_data["limit"],
-            offset=query.validated_data["offset"],
-        ))
+        return Response(
+            report_history.list_history(
+                request.user.pk,
+                "API",
+                limit=query.validated_data["limit"],
+                offset=query.validated_data["offset"],
+            )
+        )
 
 
 @method_decorator(never_cache, name="dispatch")
+@method_decorator(transaction.atomic, name="dispatch")
 class ReportHistoryDetailAPIView(APIView):
     permission_classes = [ActiveAuthenticated]
 

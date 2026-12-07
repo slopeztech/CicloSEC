@@ -9,7 +9,11 @@ from ciclosec.findings.models import (
     Finding,
     RiskAssessment,
 )
-from ciclosec.findings.services import recent_decision_events
+from ciclosec.findings.services import (
+    effective_finding_decision,
+    recent_decision_events,
+    serialize_finding_decision,
+)
 
 
 class RiskAssessmentSerializer(serializers.ModelSerializer[RiskAssessment]):
@@ -48,24 +52,23 @@ class FindingSerializer(serializers.ModelSerializer[Finding]):
         )
 
     def get_decision(self, instance: Finding) -> Any:
-        decision = getattr(instance, "decision", None)
+        decision = effective_finding_decision(instance)
         if decision is None:
             return None
-        return {
-            "status": decision.status,
-            "assignee_id": decision.assignee_id,
-            "decided_by_id": decision.decided_by_id,
-            "reason": decision.reason,
-            "updated_at": decision.updated_at,
-        }
+        return serialize_finding_decision(decision, finding_id=instance.pk)
 
     def get_decision_events(self, instance: Finding) -> list[dict[str, Any]]:
         return [
             {
+                "event_type": event.event_type,
+                "finding_id": event.finding_id,
                 "status": event.status,
                 "assignee_id": event.assignee_id,
                 "actor_id": event.actor_id,
                 "reason": event.reason,
+                "justification_type": event.justification_type,
+                "comment": event.comment,
+                "expires_at": event.expires_at,
                 "created_at": event.created_at,
             }
             for event in recent_decision_events(instance)

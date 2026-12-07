@@ -1,0 +1,177 @@
+{% extends "web/base.html" %}
+{% block title %}Portafolio · CicloSec{% endblock %}
+{% block content %}
+  {% include "web/partials/page_heading.html" with eyebrow="Administración" title="Portafolio" description="Organiza proyectos, versiones, etiquetas y permisos. Los cambios requieren confirmación y quedan auditados." only %}
+  <section class="panel">
+    <h2>Crear proyecto</h2>
+    <form method="post" class="filter-form">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create_project">
+      {% include "web/partials/form_fields.html" with form=project_form only %}
+      <button class="button button--primary" type="submit">Crear proyecto</button>
+    </form>
+  </section>
+  <section class="panel">
+    <h2>Proyectos</h2>
+    {% for row in project_rows %}
+      <article class="panel">
+        <h3>{{ row.project.name }}{% if row.project.archived %} · Archivado{% endif %}</h3>
+        <form method="post" class="filter-form">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="update_project">
+          <input type="hidden" name="project_id" value="{{ row.project.pk }}">
+          {% include "web/partials/form_fields.html" with form=row.edit_form only %}
+          <button class="button button--secondary" type="submit">Guardar proyecto</button>
+        </form>
+
+        <h4>Versiones</h4>
+        {% for version_row in row.version_rows %}
+          <form method="post" class="filter-form">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="update_version">
+            <input type="hidden" name="version_id" value="{{ version_row.version.pk }}">
+            {% include "web/partials/form_fields.html" with form=version_row.form only %}
+            <button class="button button--quiet" type="submit">Guardar versión</button>
+          </form>
+        {% empty %}
+          <p class="field-help">Este proyecto aún no tiene versiones.</p>
+        {% endfor %}
+        <form method="post" class="filter-form">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="create_version">
+          {% include "web/partials/form_fields.html" with form=row.version_form only %}
+          <button class="button button--secondary" type="submit">Añadir versión</button>
+        </form>
+
+        <h4>Etiquetas</h4>
+        <ul class="field-help">
+          {% for tag in row.project.tags.all %}
+            <li>
+              {{ tag.name }}
+              <form method="post" class="inline-form">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="set_tag">
+                <input type="hidden" name="project" value="{{ row.project.pk }}">
+                <input type="hidden" name="tag" value="{{ tag.pk }}">
+                <input type="hidden" name="present" value="">
+                <label class="form-field form-field--check">
+                  <input type="checkbox" name="confirm" value="on" required>
+                  Confirmo retirar esta etiqueta
+                </label>
+                <button class="button button--quiet" type="submit">Retirar</button>
+              </form>
+            </li>
+          {% empty %}
+            <li>Sin etiquetas asignadas.</li>
+          {% endfor %}
+        </ul>
+        <form method="post" class="filter-form">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="set_tag">
+          {% include "web/partials/form_fields.html" with form=row.tag_form only %}
+          <button class="button button--secondary" type="submit">Asignar etiqueta</button>
+        </form>
+
+        <h4>Permisos de grupo</h4>
+        <ul class="field-help">
+          {% for grant in row.grants %}
+            <li>
+              {{ grant.group.name }} —
+              {% if grant.can_read %}lectura{% endif %}
+              {% if grant.can_operate %} operación{% endif %}
+              {% if grant.can_export_sbom %} exportar SBOM{% endif %}
+              <form method="post" class="inline-form">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="remove_grant">
+                <input type="hidden" name="project_id" value="{{ row.project.pk }}">
+                <input type="hidden" name="group_id" value="{{ grant.group_id }}">
+                <label class="form-field form-field--check">
+                  <input type="checkbox" name="confirm" value="on" required>
+                  Confirmo retirar este permiso
+                </label>
+                <button class="button button--quiet" type="submit">Retirar permiso</button>
+              </form>
+            </li>
+          {% empty %}
+            <li>Sin permisos asignados.</li>
+          {% endfor %}
+        </ul>
+        <form method="post" class="filter-form">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="save_grant">
+          {% include "web/partials/form_fields.html" with form=row.grant_form only %}
+          <button class="button button--secondary" type="submit">Guardar permisos de grupo</button>
+        </form>
+      </article>
+    {% empty %}
+      <p class="empty-state">No hay proyectos creados.</p>
+    {% endfor %}
+  </section>
+  <section class="panel">
+    <h2>Etiquetas globales</h2>
+    {% for tag_row in tag_rows %}
+      <form method="post" class="filter-form">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="update_tag">
+        <input type="hidden" name="tag_id" value="{{ tag_row.tag.pk }}">
+        {% include "web/partials/form_fields.html" with form=tag_row.form only %}
+        <button class="button button--secondary" type="submit">Guardar etiqueta</button>
+      </form>
+      <form method="post" class="inline-form">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="delete_tag">
+        <input type="hidden" name="tag_id" value="{{ tag_row.tag.pk }}">
+        <label class="form-field form-field--check">
+          <input type="checkbox" name="confirm" value="on" required>
+          Confirmo eliminar esta etiqueta
+        </label>
+        <button class="button button--quiet" type="submit">Eliminar etiqueta</button>
+      </form>
+    {% empty %}
+      <p class="field-help">No hay etiquetas.</p>
+    {% endfor %}
+    <form method="post" class="filter-form">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create_tag">
+      {% include "web/partials/form_fields.html" with form=tag_form only %}
+      <button class="button button--secondary" type="submit">Crear etiqueta</button>
+    </form>
+  </section>
+  <section class="panel">
+    <h2>Asignar activos a proyectos</h2>
+    <p class="field-help">Un activo con historial de escaneos no se puede mover de proyecto. Los activos sin proyecto solo son visibles para superadministradores cuando el aislamiento esté activo.</p>
+    <form method="post" class="filter-form">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="assign_asset">
+      {% include "web/partials/form_fields.html" with form=asset_form only %}
+      <button class="button button--primary" type="submit">Asignar activo</button>
+    </form>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>Activo</th><th>Proyecto</th></tr></thead>
+        <tbody>
+          {% for asset in assets %}
+            <tr><td>{{ asset.name }}</td><td>{{ asset.project.name|default:"Sin asignar" }}</td></tr>
+          {% empty %}
+            <tr><td colspan="2" class="empty-state">No hay activos.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>Clasificar escaneos históricos</h2>
+    <p class="field-help">Solo se muestran los 50 escaneos recientes sin versión asignada cuyos activos tienen proyecto.</p>
+    {% for row in scan_rows %}
+      <form method="post" class="filter-form">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="assign_scan_version">
+        {% include "web/partials/form_fields.html" with form=row.form only %}
+        <p>{{ row.scan.asset.name }} · escaneo #{{ row.scan.pk }}</p>
+        <button class="button button--secondary" type="submit">Clasificar escaneo</button>
+      </form>
+    {% empty %}
+      <p class="field-help">No hay escaneos recientes pendientes de clasificación.</p>
+    {% endfor %}
+  </section>
+{% endblock %}

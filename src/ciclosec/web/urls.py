@@ -4,7 +4,7 @@ from django.contrib.auth import views as auth_views
 from django.urls import path
 
 from ciclosec.scans.report_http import reports_delete, reports_page, reports_render
-from ciclosec.web import pages
+from ciclosec.web import pages, policies, portfolio, private_advisories, sbom_imports, trends, vex
 from ciclosec.web.api import DashboardSummaryView
 from ciclosec.web.live import live_events
 from ciclosec.web.navigation import navigation_counts
@@ -41,9 +41,25 @@ urlpatterns = [
         name="web-target-verification",
     ),
     path("findings/", pages.findings, name="findings"),
+    path("policies/", policies.policy_reviews, name="policy-reviews"),
     path("findings/<int:pk>/", pages.finding_detail, name="web-finding-detail"),
     path("findings/<int:pk>/review/", pages.review_finding_view, name="review-finding"),
     path("sbom/", pages.sbom, name="sbom"),
+    path("vex/", vex.vex_page, name="vex"),
+    path("vex/import/", vex.vex_import, name="vex-import"),
+    path("vex/export/", vex.vex_export, name="vex-export"),
+    path("vex/issuers/", vex.vex_add_issuer, name="vex-issuer-add"),
+    path("vex/issuers/<int:pk>/revoke/", vex.vex_revoke_issuer, name="vex-issuer-revoke"),
+    path("vex/statements/<int:pk>/review/", vex.vex_statement_review, name="vex-statement-review"),
+    path("sbom/imports/", sbom_imports.imports_page, name="sbom-imports"),
+    path(
+        "sbom/imports/<int:pk>/cancel/", sbom_imports.cancel_import_view,
+        name="sbom-import-cancel",
+    ),
+    path(
+        "sbom/imports/<int:pk>/original/", sbom_imports.download_import_view,
+        name="sbom-import-original",
+    ),
     path("history/", pages.history, name="history"),
     path("history/<int:pk>/", pages.scan_detail, name="web-scan-detail"),
     path("history/<int:pk>/cancel/", pages.cancel_queued_scan, name="cancel-queued-scan"),
@@ -51,6 +67,11 @@ urlpatterns = [
     path("reports/render/", reports_render, name="report-render"),
     path("reports/<int:pk>/delete/", reports_delete, name="report-delete"),
     path("intelligence/", pages.intelligence, name="intelligence"),
+    path(
+        "private-advisories/",
+        private_advisories.private_advisories_page,
+        name="private-advisories",
+    ),
     path("intelligence/update/", pages.request_intelligence_update, name="intelligence-update"),
     path(
         "intelligence/<str:provider>/",
@@ -59,4 +80,6 @@ urlpatterns = [
     ),
     path("integrations/", pages.integrations, name="integrations"),
     path("settings/", pages.configuration, name="settings"),
+    path("portfolio/", portfolio.portfolio, name="portfolio"),
+    path("trends/", trends.project_trends, name="project-trends"),
 ]

@@ -28,7 +28,20 @@ from ciclosec.assets.services import (
     ASSET_WRITE_AUDIT_MESSAGES,
 )
 from ciclosec.common.models import ConfigurationState
+from ciclosec.findings.models import (
+    SecurityPolicy,
+    SecurityPolicyEvaluation,
+    SecurityPolicyException,
+    SecurityPolicyVersion,
+    SecurityPolicyViolation,
+)
 from ciclosec.intelligence.models import ManualSyncAuditEntry
+from ciclosec.inventory.models import (
+    LicenseCatalogSnapshot,
+    LicenseExportAuditEntry,
+    LicenseGroup,
+    LicenseGroupMember,
+)
 from ciclosec.scans.models import ReportAuditEntry
 from ciclosec.scans.services import SCAN_AUDIT_MESSAGES, SCHEDULE_AUDIT_MESSAGES
 
@@ -464,3 +477,118 @@ admin_site.register(Group, ManagedGroupAdmin)
 admin_site.register(ManualSyncAuditEntry, ManualSyncAuditAdmin)
 admin_site.register(ReportAuditEntry, ReportAuditAdmin)
 admin_site.register(LogEntry, SecurityAuditAdmin)
+
+
+class LicenseGroupMemberInline(admin.TabularInline):  # type: ignore[type-arg]
+    model = LicenseGroupMember
+    extra = 1
+    readonly_fields = ("added_by", "created_at")
+
+
+class LicenseGroupAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
+    list_display = ("name", "description", "updated_at")
+    search_fields = ("name", "description", "members__license_identifier")
+    inlines = [LicenseGroupMemberInline]
+    readonly_fields = ("created_by", "updated_by", "created_at", "updated_at")
+
+    def save_model(self, request: HttpRequest, obj: LicenseGroup, form: Any, change: bool) -> None:
+        _lock_authorized_actor(request)
+        if not change:
+            obj.created_by_id = request.user.pk
+        obj.updated_by_id = request.user.pk
+        super().save_model(request, obj, form, change)
+
+
+class LicenseCatalogSnapshotAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
+    list_display = (
+        "spdx_version", "provider_version", "checksum_sha256", "is_active", "created_at"
+    )
+    readonly_fields = tuple(field.name for field in LicenseCatalogSnapshot._meta.fields)
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return False
+
+    def has_delete_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return False
+
+
+admin_site.register(LicenseGroup, LicenseGroupAdmin)
+admin_site.register(LicenseCatalogSnapshot, LicenseCatalogSnapshotAdmin)
+
+
+class LicenseExportAuditAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
+    list_display = (
+        "actor", "asset", "sbom_document", "row_count", "channel", "created_at"
+    )
+    readonly_fields = tuple(field.name for field in LicenseExportAuditEntry._meta.fields)
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return False
+
+    def has_delete_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return False
+
+
+admin_site.register(LicenseExportAuditEntry, LicenseExportAuditAdmin)
+
+
+class ReadOnlyPolicyAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_change_permission(
+        self, request: HttpRequest, obj: object | None = None,
+    ) -> bool:
+        return bool(request.user.is_active and request.user.is_superuser)
+
+    def has_delete_permission(
+        self, request: HttpRequest, obj: object | None = None,
+    ) -> bool:
+        return False
+
+    def get_readonly_fields(
+        self, request: HttpRequest, obj: object | None = None,
+    ) -> tuple[str, ...]:
+        if obj is None:
+            return ()
+        return tuple(field.name for field in obj._meta.fields)  # type: ignore[attr-defined]
+
+
+class SecurityPolicyAdmin(ReadOnlyPolicyAdmin):
+    list_display = ("name", "scope", "project", "tag", "enabled", "updated_at")
+    list_filter = ("scope", "enabled")
+
+
+class SecurityPolicyVersionAdmin(ReadOnlyPolicyAdmin):
+    list_display = ("policy", "version", "created_by", "created_at")
+    list_filter = ("policy__scope",)
+
+
+class SecurityPolicyExceptionAdmin(ReadOnlyPolicyAdmin):
+    list_display = ("policy_version", "rule_id", "scope", "expires_at", "revoked_at")
+    list_filter = ("scope", "revoked_at")
+
+
+class SecurityPolicyEvaluationAdmin(ReadOnlyPolicyAdmin):
+    list_display = (
+        "policy_version", "asset", "scan_run", "outcome", "execution_status", "created_at"
+    )
+    list_filter = ("outcome", "execution_status")
+
+
+class SecurityPolicyViolationAdmin(ReadOnlyPolicyAdmin):
+    list_display = ("evaluation", "rule_id", "outcome", "state")
+    list_filter = ("outcome", "state")
+
+
+admin_site.register(SecurityPolicy, SecurityPolicyAdmin)
+admin_site.register(SecurityPolicyVersion, SecurityPolicyVersionAdmin)
+admin_site.register(SecurityPolicyException, SecurityPolicyExceptionAdmin)
+admin_site.register(SecurityPolicyEvaluation, SecurityPolicyEvaluationAdmin)
+admin_site.register(SecurityPolicyViolation, SecurityPolicyViolationAdmin)

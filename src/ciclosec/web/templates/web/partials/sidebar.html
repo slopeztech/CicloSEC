@@ -9,6 +9,10 @@
       <svg class="icon" aria-hidden="true"><use href="#icon-dashboard"></use></svg>
       <span class="nav-label">Panel</span>
     </a>
+    <a class="nav-link{% if active_nav == 'trends' %} nav-link--active{% endif %}" href="{% url 'project-trends' %}" {% if active_nav == 'trends' %}aria-current="page"{% endif %} aria-label="Tendencias">
+      <svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>
+      <span class="nav-label">Tendencias</span>
+    </a>
     <a class="nav-link{% if active_nav == 'assets' %} nav-link--active{% endif %}" href="{% url 'assets' %}" {% if active_nav == 'assets' %}aria-current="page"{% endif %} aria-label="Activos · {{ navigation_counts.assets }} activos registrados" data-count-name="Activos" data-count-description="activos registrados">
       <svg class="icon" aria-hidden="true"><use href="#icon-box"></use></svg>
       <span class="nav-label">Activos</span>
@@ -19,9 +23,17 @@
       <span class="nav-label">Hallazgos</span>
       <span class="nav-badge" data-navigation-count="findings" title="{{ navigation_counts.findings }} hallazgos históricos" aria-hidden="true">{{ navigation_counts.findings }}</span>
     </a>
+    <a class="nav-link{% if active_nav == 'policies' %} nav-link--active{% endif %}" href="{% url 'policy-reviews' %}" {% if active_nav == 'policies' %}aria-current="page"{% endif %} aria-label="Políticas">
+      <svg class="icon" aria-hidden="true"><use href="#icon-alert"></use></svg>
+      <span class="nav-label">Políticas</span>
+    </a>
     <a class="nav-link{% if active_nav == 'sbom' %} nav-link--active{% endif %}" href="{% url 'sbom' %}" {% if active_nav == 'sbom' %}aria-current="page"{% endif %} aria-label="SBOM">
       <svg class="icon" aria-hidden="true"><use href="#icon-layers"></use></svg>
       <span class="nav-label">SBOM</span>
+    </a>
+    <a class="nav-link{% if active_nav == 'vex' %} nav-link--active{% endif %}" href="{% url 'vex' %}" {% if active_nav == 'vex' %}aria-current="page"{% endif %} aria-label="VEX/VDR">
+      <svg class="icon" aria-hidden="true"><use href="#icon-layers"></use></svg>
+      <span class="nav-label">VEX/VDR</span>
     </a>
     <a class="nav-link{% if active_nav == 'history' %} nav-link--active{% endif %}" href="{% url 'history' %}" {% if active_nav == 'history' %}aria-current="page"{% endif %} aria-label="Historial · {{ navigation_counts.running_scans }} escaneos en ejecución" data-count-name="Historial" data-count-description="escaneos en ejecución">
       <svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>
@@ -37,11 +49,19 @@
       <svg class="icon" aria-hidden="true"><use href="#icon-intelligence"></use></svg>
       <span class="nav-label">Inteligencia</span>
     </a>
+    <a class="nav-link{% if active_nav == 'private-advisories' %} nav-link--active{% endif %}" href="{% url 'private-advisories' %}" {% if active_nav == 'private-advisories' %}aria-current="page"{% endif %} aria-label="Avisos privados">
+      <svg class="icon" aria-hidden="true"><use href="#icon-alert"></use></svg>
+      <span class="nav-label">Avisos privados</span>
+    </a>
     <a class="nav-link{% if active_nav == 'integrations' %} nav-link--active{% endif %}" href="{% url 'integrations' %}" {% if active_nav == 'integrations' %}aria-current="page"{% endif %} aria-label="API y MCP">
       <svg class="icon" aria-hidden="true"><use href="#icon-code"></use></svg>
       <span class="nav-label">API y MCP</span>
     </a>
     {% if user.is_superuser %}
+      <a class="nav-link{% if active_nav == 'portfolio' %} nav-link--active{% endif %}" href="{% url 'portfolio' %}" {% if active_nav == 'portfolio' %}aria-current="page"{% endif %} aria-label="Portafolio">
+        <svg class="icon" aria-hidden="true"><use href="#icon-layers"></use></svg>
+        <span class="nav-label">Portafolio</span>
+      </a>
       <a class="nav-link{% if active_nav == 'settings' %} nav-link--active{% endif %}" href="{% url 'settings' %}" {% if active_nav == 'settings' %}aria-current="page"{% endif %} aria-label="Configuración">
         <svg class="icon" aria-hidden="true"><use href="#icon-code"></use></svg>
         <span class="nav-label">Configuración</span>
