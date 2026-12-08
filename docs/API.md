@@ -459,6 +459,10 @@ puerto de servicio registrado. Después, `POST /api/web-targets/{id}/verify/`
 con `{"confirm":true}` comprueba el desafío. Los resultados son `verified`
 (200), `mismatch` (422), `stale` (409) o `unavailable` (503). La comprobación
 requiere resolución DNS y, para HTTPS, conexión saliente explícita.
+Un resultado DNS `mismatch` también puede deberse a un TXT anterior conservado
+por una caché; comprueba el nombre y el valor publicados y espera antes de
+reintentar el mismo desafío. El resultado no demuestra por sí solo que exista
+un problema de caché, ni confirma cuándo se propagará el cambio.
 
 HTTPS resuelve direcciones IPv4 públicas y conecta a una IP validada sin
 resolverla de nuevo; conserva SNI y validación TLS, no usa proxies ni sigue

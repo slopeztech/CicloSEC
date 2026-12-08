@@ -12,6 +12,7 @@ from celery.exceptions import Reject
 from ciclosec.common.settings_service import get_effective_config
 from ciclosec.findings.models import Finding, SecurityPolicy
 from ciclosec.findings.tasks import evaluate_security_policy_scan_task
+from ciclosec.scanners import worker_inventory  # noqa: F401
 from ciclosec.scanners.services import (
     ScanAlreadyClaimed,
     ScanCapacityExceeded,

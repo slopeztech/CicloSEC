@@ -317,7 +317,8 @@ def test_web_asset_verification_and_diagnostics_are_localized(client: Client) ->
     assert "Verification lasts 30 days" in english
     assert "Publish a TXT record at" in english
     assert "_ciclosec-verification.example.com" in english
-    assert "Challenge not found" in english and "HTTPS file" in english
+    assert "Challenge did not match" in english and "HTTPS file" in english
+    assert "DNS resolvers may cache an earlier TXT value" in english
     assert "external references are not allowed" in english
     assert "I authorize this source and an immediate first scan." in english
     english_scan = " ".join(client.get(f"/history/{scan.pk}/").content.decode().split())
@@ -334,7 +335,8 @@ def test_web_asset_verification_and_diagnostics_are_localized(client: Client) ->
     assert "La verificación dura 30 días" in spanish
     assert "Publica un registro TXT en" in spanish
     assert "_ciclosec-verification.example.com" in spanish
-    assert "Desafío no encontrado" in spanish and "Archivo HTTPS" in spanish
+    assert "El desafío no coincidió" in spanish and "Archivo HTTPS" in spanish
+    assert "Los resolvedores DNS pueden conservar en caché" in spanish
     assert "no se admiten referencias externas" in spanish
     assert "Autorizo esta fuente y un primer escaneo inmediato." in spanish
     spanish_scan = " ".join(client.get(f"/history/{scan.pk}/").content.decode().split())

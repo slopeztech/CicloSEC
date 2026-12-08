@@ -7,6 +7,7 @@ html[data-theme="light"] {
   --text: #172935; --muted: #465e6b; --muted-dim: #526977;
   --theme-accent: #086c56; --theme-accent-hover: #075744;
   --theme-on-accent: #ffffff; --theme-soft: #d8eee7;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23526977' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E");
 }
 
 html[data-theme="dark"] {
@@ -57,6 +58,7 @@ html[data-theme="kawaii"] {
   --text: #422437; --muted: #704b60; --muted-dim: #785267;
   --theme-accent: #9d356d; --theme-accent-hover: #782451;
   --theme-on-accent: #ffffff; --theme-soft: #f8dbea;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23785267' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E");
 }
 
 html[data-theme="universe"] {
@@ -77,6 +79,7 @@ html[data-theme="high-contrast"] {
   --text: #ffffff; --muted: #f0f0f0; --muted-dim: #e0e0e0;
   --theme-accent: #ffe66d; --theme-accent-hover: #fff3b0;
   --theme-on-accent: #000000; --theme-soft: #292400;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23ffffff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E");
 }
 
 html[data-theme]:not([data-theme="green"]),
@@ -176,7 +179,7 @@ html[data-theme]:not([data-theme="green"]) :where(.button--secondary, .button--q
 
 html[data-theme]:not([data-theme="green"]) :where(.form-field input:not([type="checkbox"]), .form-field select, .form-field textarea, .filter-form input, .filter-form select, .table-tools input, .table-tools select) {
   border-color: var(--border);
-  background: var(--surface-raised);
+  background-color: var(--surface-raised);
   color: var(--text);
 }
 

@@ -20,6 +20,8 @@
   --orange: #ff963e;
   --yellow: #f5c84b;
   --red: #f26464;
+  --card-gap: 16px;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%2391a69d' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E");
 }
 
 * {
@@ -130,6 +132,23 @@ button,
 input,
 select {
   font: inherit;
+}
+
+select:not([multiple]):not([size]),
+select:not([multiple])[size="1"] {
+  appearance: none;
+  padding-right: 36px;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+}
+
+@media (forced-colors: active) {
+  select:not([multiple]):not([size]),
+  select:not([multiple])[size="1"] {
+    appearance: auto;
+    background-image: none;
+  }
 }
 
 .icon-library {
@@ -378,7 +397,7 @@ select {
 .overview-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.7fr) minmax(150px, 0.8fr);
-  gap: 12px;
+  gap: var(--card-gap);
 }
 
 .hero-card,
@@ -603,7 +622,7 @@ select {
 .metric-grid {
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--card-gap);
 }
 
 .metric-card {
@@ -658,7 +677,7 @@ select {
 .activity-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(150px, 0.8fr);
-  gap: 12px;
+  gap: var(--card-gap);
 }
 
 .panel {
@@ -848,7 +867,7 @@ select {
 .provider-detail-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
-  gap: 12px;
+  gap: var(--card-gap);
   margin: 18px 0;
 }
 
@@ -1235,7 +1254,7 @@ select {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
-  gap: 12px;
+  gap: var(--card-gap);
 }
 
 .detail-list {
@@ -1412,7 +1431,7 @@ select {
 
 .option-list {
   display: grid;
-  gap: 10px;
+  gap: var(--card-gap);
   margin: 14px 0 20px;
 }
 
@@ -1603,7 +1622,7 @@ select {
   }
 
   #page-live-content {
-    gap: 11px;
+    gap: var(--card-gap);
   }
 
   .topbar {
@@ -1671,10 +1690,6 @@ select {
 
   .scope-note {
     display: none;
-  }
-
-  .metric-grid {
-    gap: 6px;
   }
 
   .panel {
@@ -1988,6 +2003,12 @@ body {
   display: none !important;
 }
 
+[data-tab-panel]:not(.panel) > .panel + .panel,
+.panel:not(#page-live-content) > :is(.panel, article.card) + :is(.panel, article.card),
+#workflow-steps > .workflow-step + .workflow-step {
+  margin-top: var(--card-gap);
+}
+
 .option-tab,
 .project-tab,
 .provider-tab {
@@ -2044,7 +2065,7 @@ body {
 
 .table-tools {
   display: grid;
-  grid-template-columns: minmax(210px, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: 12px;
   margin: 12px 0 10px;
@@ -2072,7 +2093,7 @@ body {
 }
 
 .table-tools__summary {
-  grid-column: 1 / 3;
+  grid-column: 1;
   margin: 0;
   color: var(--muted);
   font-size: 11px;
@@ -2080,6 +2101,8 @@ body {
 
 .table-tools__pagination {
   display: flex;
+  grid-column: 2;
+  grid-row: 2;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;

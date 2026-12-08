@@ -80,6 +80,16 @@ async function login(page, username, password) {
         await page.locator("#id_theme").selectOption(theme);
         await preferenceForm.locator("button[type=submit]").click();
         assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+        const selectStyle = await page.locator("#id_theme").evaluate(element => {
+          const style = getComputedStyle(element);
+          return {
+            image: style.backgroundImage, position: style.backgroundPositionX,
+            padding: style.paddingRight,
+          };
+        });
+        assert.match(selectStyle.image, /^url\(/);
+        assert.match(selectStyle.position, /12px/);
+        assert.ok(parseFloat(selectStyle.padding) >= 36);
       }
       for (const language of ["en", "es"]) {
         await page.goto(`${origin}/settings/interface/`);
@@ -93,7 +103,11 @@ async function login(page, username, password) {
         await page.evaluate(() => {
           const section = document.createElement("section");
           section.id = "localization-table-test";
-          section.innerHTML = `<table data-enhance-table><thead><tr><th>Name</th></tr></thead><tbody>${
+          section.innerHTML = `<div data-tab-panel><section class="panel">
+            <article class="panel" id="layout-nested-first">First</article>
+            <article class="panel" id="layout-nested-second">Second</article>
+            </section><section class="panel" id="layout-second-panel">Second panel</section></div>
+            <table data-enhance-table><thead><tr><th>Name</th></tr></thead><tbody>${
             Array.from({ length: 12 }, (_, index) => `<tr><td>Item ${index + 1}</td></tr>`).join("")
           }</tbody></table>`;
           document.getElementById("page-live-content").append(section);
@@ -103,6 +117,38 @@ async function login(page, username, password) {
           name: language === "en" ? "Filter rows in this table" : "Filtrar las filas de esta tabla",
         });
         await filter.waitFor();
+        const controlLayout = await testTable.locator(".table-tools").evaluate(element => {
+          const controls = element.getBoundingClientRect();
+          const search = element.querySelector(".table-tools__search").getBoundingClientRect();
+          const size = element.querySelector(".table-tools__size").getBoundingClientRect();
+          return { controlsRight: controls.right, searchRight: search.right, sizeLeft: size.left, sizeRight: size.right };
+        });
+        assert.ok(Math.abs(controlLayout.controlsRight - controlLayout.sizeRight) < 1);
+        assert.ok(controlLayout.searchRight <= controlLayout.sizeLeft);
+        const cardGaps = await testTable.evaluate(element => {
+          const first = element.querySelector("[data-tab-panel] > .panel");
+          const second = element.querySelector("#layout-second-panel");
+          const nestedFirst = element.querySelector("#layout-nested-first");
+          const nestedSecond = element.querySelector("#layout-nested-second");
+          return [
+            second.getBoundingClientRect().top - first.getBoundingClientRect().bottom,
+            nestedSecond.getBoundingClientRect().top - nestedFirst.getBoundingClientRect().bottom,
+          ];
+        });
+        assert.ok(cardGaps.every(gap => Math.abs(gap - 16) < 1));
+        await page.setViewportSize({ width: 390, height: 800 });
+        const mobileLayout = await testTable.locator(".table-tools").evaluate(element => {
+          const controls = element.getBoundingClientRect();
+          const search = element.querySelector(".table-tools__search").getBoundingClientRect();
+          const size = element.querySelector(".table-tools__size").getBoundingClientRect();
+          return {
+            searchBottom: search.bottom, sizeTop: size.top,
+            controlsRight: controls.right, sizeRight: size.right,
+          };
+        });
+        assert.ok(mobileLayout.searchBottom <= mobileLayout.sizeTop);
+        assert.ok(Math.abs(mobileLayout.controlsRight - mobileLayout.sizeRight) < 1);
+        await page.setViewportSize({ width: 1280, height: 720 });
         assert.equal(await testTable.locator(".table-tools__summary").textContent(),
           language === "en" ? "12 of 12 rows · page 1 of 2" : "12 de 12 filas · página 1 de 2");
         await filter.fill("no matching item");

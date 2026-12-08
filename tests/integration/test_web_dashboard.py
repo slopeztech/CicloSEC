@@ -9,14 +9,15 @@ import pytest
 from django.conf import settings
 from django.contrib.admin.models import ADDITION, CHANGE, LogEntry
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Group, Permission
 from django.db import DatabaseError, IntegrityError
 from django.test import Client
 from django.utils import timezone, translation
 from django.utils.formats import date_format
 from rest_framework.test import APIClient
 
-from ciclosec.assets.models import Asset, ContainerImage, Repository
+from ciclosec.assets.models import Asset, ContainerImage, Project, ProjectGroupGrant, Repository
+from ciclosec.common.models import ConfigurationState, ToolReleaseCheck, WorkerToolObservation
 from ciclosec.findings.models import Finding, FindingDecision, RiskAssessment
 from ciclosec.intelligence.manual_sync_service import ManualSyncConfirmationRequired
 from ciclosec.intelligence.models import (
@@ -29,8 +30,153 @@ from ciclosec.intelligence.models import (
 )
 from ciclosec.inventory.sbom import ingest_sbom
 from ciclosec.scans.models import ReportHistoryEntry, ScanRun
+from ciclosec.web.models import WebPreferences
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("configuration_state")]
+
+
+def test_tool_inventory_keeps_historical_versions_distinct_from_installed(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user = get_user_model().objects.create_user(username="inventory-reader")
+    client.force_login(user)
+    asset = Asset.objects.create(name="inventory", kind=Asset.Kind.REPOSITORY)
+    now = timezone.now()
+    ScanRun.objects.create(
+        asset=asset,
+        scanner_name="repository-security",
+        started_at=now,
+        finished_at=now,
+        metadata={"scanner_executions": {"trivy": {"version": "historical-1"}}},
+    )
+    monkeypatch.setattr(
+        "ciclosec.web.tool_inventory._latest_release",
+        lambda repository: pytest.fail("GET must not contact a release source"),
+    )
+
+    response = client.get("/intelligence/")
+    assert response.status_code == 200
+    assert "Nmap" in response.content.decode()
+    trivy = next(item for item in response.context["tools"] if item["tool"].key == "trivy")
+    assert trivy["history"]["version"] == "historical-1"
+    assert trivy["check"] is None
+    assert "Observaciones al iniciar trabajadores" in response.content.decode()
+    assert "Sin comprobar" in response.content.decode()
+
+
+def test_tool_release_check_requires_administrator_confirmation_and_records_result(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    operator = get_user_model().objects.create_user(username="release-operator", is_staff=True)
+    admin = get_user_model().objects.create_superuser(username="release-admin", password="test")
+    calls = []
+    monkeypatch.setattr(
+        "ciclosec.web.tool_inventory._latest_release",
+        lambda repository: calls.append(repository) or "v1.2.3",
+    )
+    client.force_login(operator)
+    assert client.post(
+        "/intelligence/tools/check/", {"tool": "trivy", "confirm": "true"}
+    ).status_code == 403
+    client.force_login(admin)
+    assert client.post("/intelligence/tools/check/", {"tool": "trivy"}).status_code == 302
+    assert client.post(
+        "/intelligence/tools/check/", {"tool": "unknown", "confirm": "true"}
+    ).status_code == 400
+    assert not calls
+    assert ToolReleaseCheck.objects.count() == 0
+
+    response = client.post(
+        "/intelligence/tools/check/", {"tool": "trivy", "confirm": "true"}
+    )
+    assert response.status_code == 302
+    assert calls == ["aquasecurity/trivy"]
+    check = ToolReleaseCheck.objects.get()
+    assert (check.actor, check.status, check.version) == (admin, "succeeded", "v1.2.3")
+    assert check.finished_at is not None
+    assert check.source == "https://github.com/aquasecurity/trivy/releases"
+
+
+def test_tool_release_failure_is_recorded_and_reported(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin = get_user_model().objects.create_superuser(username="release-failure", password="test")
+    client.force_login(admin)
+
+    def fail(repository: str) -> str:
+        raise OSError("network unavailable")
+
+    monkeypatch.setattr("ciclosec.web.tool_inventory._latest_release", fail)
+    response = client.post(
+        "/intelligence/tools/check/", {"tool": "trivy", "confirm": "true"}, follow=True
+    )
+    check = ToolReleaseCheck.objects.get()
+    assert (check.status, check.version) == ("failed", "")
+    assert "Falló la consulta de versión" in response.content.decode()
+
+
+def test_tool_history_obeys_project_isolation(client: Client) -> None:
+    user = get_user_model().objects.create_user(username="inventory-scoped")
+    group = Group.objects.create(name="inventory-readers")
+    user.groups.add(group)
+    visible_project = Project.objects.create(name="Visible inventory")
+    hidden_project = Project.objects.create(name="Hidden inventory")
+    ProjectGroupGrant.objects.create(project=visible_project, group=group, can_read=True)
+    now = timezone.now()
+    for project, release in (
+        (visible_project, "visible-release"),
+        (hidden_project, "secret-release"),
+    ):
+        asset = Asset.objects.create(name=release, kind=Asset.Kind.REPOSITORY, project=project)
+        ScanRun.objects.create(
+            asset=asset,
+            scanner_name="repository-security",
+            started_at=now,
+            finished_at=now,
+            metadata={"scanner_executions": {"trivy": {"version": release}}},
+        )
+    ConfigurationState.objects.update_or_create(
+        pk=1, defaults={"overrides": {"access.project_isolation_enabled": True}}
+    )
+    client.force_login(user)
+    html = client.get("/intelligence/").content.decode()
+    assert "visible-release" in html
+    assert "secret-release" not in html
+
+
+def test_worker_observations_are_admin_only_and_distinct_from_scan_history(client: Client) -> None:
+    reader = get_user_model().objects.create_user(username="worker-observation-reader")
+    admin = get_user_model().objects.create_superuser(username="worker-observation-admin")
+    WorkerToolObservation.objects.create(
+        worker="worker-private", tools={"nmap": "nmap-observed", "trivy": None}
+    )
+    client.force_login(reader)
+    html = client.get("/intelligence/").content.decode()
+    assert "worker-private" not in html
+    assert "nmap-observed" not in html
+    client.force_login(admin)
+    html = client.get("/intelligence/").content.decode()
+    assert "worker-private" in html
+    assert "nmap-observed" in html
+    assert "No disponible al observar" in html
+
+
+@pytest.mark.parametrize(
+    ("language", "heading", "configuration"),
+    [
+        ("es", "Herramientas de análisis", "Configuración"),
+        ("en", "Analysis tools", "Configuration"),
+    ],
+)
+def test_tool_inventory_is_localized(
+    client: Client, language: str, heading: str, configuration: str
+) -> None:
+    user = get_user_model().objects.create_user(username=f"inventory-{language}")
+    WebPreferences.objects.create(user=user, language=language)
+    client.force_login(user)
+    html = client.get("/intelligence/").content.decode()
+    assert heading in html
+    assert configuration in html
 
 
 def test_navigation_counts_are_global_and_report_history_is_private(client: Client) -> None:
@@ -713,7 +859,7 @@ def test_dashboard_live_refresh_returns_only_the_server_rendered_panels(
     assert response.status_code == 200
     assert b'id="dashboard-live-content"' in response.content
     assert b'id="running-title"' in response.content
-    assert b"web/dashboard-home.css?v=20261207-3" in response.content
+    assert b"web/dashboard-home.css?v=20261208-1" in response.content
     assert b"<html" not in response.content
 
 

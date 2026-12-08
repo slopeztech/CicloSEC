@@ -38,3 +38,27 @@ class BeatObservation(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     revision = models.PositiveBigIntegerField()
     last_seen_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+
+class ToolReleaseCheck(models.Model):
+    """Audit record of an explicitly requested external release lookup."""
+
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    tool = models.CharField(max_length=32, db_index=True)
+    source = models.CharField(max_length=200)
+    status = models.CharField(max_length=16, default="pending")
+    version = models.CharField(max_length=80, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+
+class WorkerToolObservation(models.Model):
+    """Versions observed on one worker at a particular point in time."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    worker = models.CharField(max_length=255)
+    observed_at = models.DateTimeField(default=timezone.now, db_index=True)
+    tools = models.JSONField(default=dict)

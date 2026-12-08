@@ -83,6 +83,7 @@ urlpatterns = [
         name="private-advisories",
     ),
     path("intelligence/update/", pages.request_intelligence_update, name="intelligence-update"),
+    path("intelligence/tools/check/", pages.request_tool_release_check, name="tool-release-check"),
     path(
         "intelligence/<str:provider>/",
         pages.intelligence_provider,

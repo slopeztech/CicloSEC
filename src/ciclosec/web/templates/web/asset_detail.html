@@ -99,6 +99,7 @@
           <p>{% blocktranslate with expires=web_target.challenge_expires_at|date:"DATETIME_FORMAT" %}Challenge valid until {{ expires }}.{% endblocktranslate %}</p>
           {% if web_target.challenge_method == 'dns' %}
             <p>{% blocktranslate with host=web_target.host %}Publish a TXT record at <code>_ciclosec-verification.{{ host }}</code> with the exact value:{% endblocktranslate %}</p>
+            <p class="field-help">{% translate "DNS resolvers may cache an earlier TXT value after a change. Check the name and exact value; if correct, wait for caches to expire and retry without creating a new challenge." %}</p>
           {% else %}
             <p>{% blocktranslate with host=web_target.host %}Publish an HTTPS file without redirects at <code>https://{{ host }}/.well-known/ciclosec-verification.txt</code> with the exact value:{% endblocktranslate %}</p>
           {% endif %}

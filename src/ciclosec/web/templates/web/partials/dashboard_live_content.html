@@ -1,6 +1,6 @@
 {% load static i18n %}
 <div id="dashboard-live-content">
-  <link rel="stylesheet" href="{% static 'web/dashboard-home.css' %}?v=20261207-3">
+  <link rel="stylesheet" href="{% static 'web/dashboard-home.css' %}?v=20261208-1">
   {% if filter_form.cleaned_data.asset_id or filter_form.cleaned_data.affected_status %}
     <div class="notice notice--info">{% translate "URL filters are active." %} <a href="{% url 'dashboard' %}">{% translate "View all data" %}</a></div>
   {% endif %}

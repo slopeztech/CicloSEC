@@ -5,6 +5,102 @@ msgstr ""
 "Language: es\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+msgid "Challenge did not match"
+msgstr "El desafío no coincidió"
+
+msgid "The retrieved value did not match the current challenge. Check the method, name and exact value. If using DNS, an earlier record may still be cached; wait and retry without creating a new challenge."
+msgstr "El valor consultado no coincidió con el desafío actual. Comprueba el método, el nombre y el valor exacto. Si usas DNS, un registro anterior puede seguir en caché; espera y vuelve a intentarlo sin crear otro desafío."
+
+msgid "DNS resolvers may cache an earlier TXT value after a change. Check the name and exact value; if correct, wait for caches to expire and retry without creating a new challenge."
+msgstr "Los resolvedores DNS pueden conservar en caché un valor TXT anterior tras un cambio. Comprueba el nombre y el valor exacto; si son correctos, espera a que caduquen las cachés y vuelve a intentarlo sin crear otro desafío."
+
+msgid "Sources and tools"
+msgstr "Fuentes y herramientas"
+
+msgid "Monitor intelligence sources and analysis tools separately."
+msgstr "Consulta por separado las fuentes de inteligencia y las herramientas de análisis."
+
+msgid "Analysis tools show historical versions, worker startup observations and explicitly requested release checks. Observations do not establish current worker status."
+msgstr "Las herramientas de análisis muestran versiones históricas, observaciones al iniciar trabajadores y consultas solicitadas expresamente. Las observaciones no determinan el estado actual de los trabajadores."
+
+msgid "Worker versions are observed at startup and shown only to administrators. A previous observation does not prove that the worker is active or still has that version. Up to 20 observations are shown."
+msgstr "Las versiones de los trabajadores se observan al arrancar y solo se muestran a administradores. Una observación anterior no demuestra que el trabajador siga activo ni conserve esa versión. Se muestran hasta 20 observaciones."
+
+msgid "Historical versions are taken from up to 200 recent visible scans and do not establish what is installed now."
+msgstr "Las versiones históricas proceden de hasta 200 escaneos recientes visibles y no indican qué hay instalado ahora."
+
+msgid "Worker startup observations"
+msgstr "Observaciones al iniciar trabajadores"
+
+msgid "Unavailable at observation"
+msgstr "No disponible al observar"
+
+msgid "Analysis tools show historical versions and explicitly requested release checks; installed worker versions remain unverified."
+msgstr "Las herramientas de análisis muestran versiones históricas y consultas de versiones solicitadas expresamente; las versiones instaladas en los trabajadores siguen sin verificarse."
+
+msgid "Intelligence sources"
+msgstr "Fuentes de inteligencia"
+
+msgid "Analysis tools"
+msgstr "Herramientas de análisis"
+
+msgid "Infrastructure"
+msgstr "Infraestructura"
+
+msgid "Configuration"
+msgstr "Configuración"
+
+msgid "These versions describe only the web process, not workers or other services."
+msgstr "Estas versiones corresponden solo al proceso web, no a los trabajadores u otros servicios."
+
+msgid "PostgreSQL, Redis and Docker: current versions not checked."
+msgstr "PostgreSQL, Redis y Docker: versiones actuales sin comprobar."
+
+msgid "Worker installations and availability are not verified. Historical versions are taken from up to 200 recent visible scans and do not establish what is installed now."
+msgstr "La instalación y disponibilidad en los trabajadores no están verificadas. Las versiones históricas proceden de hasta 200 escaneos recientes visibles y no indican qué hay instalado ahora."
+
+msgid "Release checks contact GitHub only after administrator confirmation. A release tag is not proof of compatibility or that a worker needs an update. Rules and vulnerability databases are separate."
+msgstr "La consulta de versiones contacta con GitHub solo tras la confirmación de un administrador. Una etiqueta de versión no demuestra compatibilidad ni que un trabajador necesite actualizarse. Las reglas y bases de vulnerabilidades se gestionan por separado."
+
+msgid "Installed on workers"
+msgstr "Instalada en trabajadores"
+
+msgid "Last visible execution"
+msgstr "Última ejecución visible"
+
+msgid "Latest release check"
+msgstr "Última consulta de versión"
+
+msgid "Depends on scan type"
+msgstr "Depende del tipo de escaneo"
+
+msgid "Not checked"
+msgstr "Sin comprobar"
+
+msgid "Unconfirmed"
+msgstr "Sin confirmar"
+
+msgid "Confirm external lookup"
+msgstr "Confirmar consulta externa"
+
+msgid "Check release"
+msgstr "Consultar versión"
+
+msgid "Installing updates from this page is not available. Deployments must be performed separately by an administrator."
+msgstr "La instalación de actualizaciones desde esta página no está disponible. Un administrador debe desplegarlas por separado."
+
+msgid "Confirm the external release lookup."
+msgstr "Confirma la consulta externa de versión."
+
+msgid "Select a supported tool."
+msgstr "Selecciona una herramienta admitida."
+
+msgid "Release lookup completed."
+msgstr "Consulta de versión completada."
+
+msgid "Release lookup failed; check the source and retry."
+msgstr "Falló la consulta de versión; comprueba la fuente y vuelve a intentarlo."
+
 msgid "{filtered} of {total} row · page {page} of {pages}"
 msgstr "{filtered} de {total} fila · página {page} de {pages}"
 

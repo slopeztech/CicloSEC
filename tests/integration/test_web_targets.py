@@ -16,6 +16,7 @@ from ciclosec.assets.services import get_asset_coverage
 from ciclosec.assets.verification import VerificationError
 from ciclosec.mcp.server import get_web_target
 from ciclosec.scans.models import ScanRun
+from ciclosec.web.models import WebPreferences
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("configuration_state")]
 
@@ -150,6 +151,44 @@ def test_verification_mismatch_unavailable_and_expired_are_audited(
     assert set(
         WebVerificationEvent.objects.filter(asset_id=asset_id).values_list("outcome", flat=True)
     ) == {"challenge", "mismatch", "error", "stale"}
+
+
+@pytest.mark.parametrize("method", ["dns", "https"])
+@pytest.mark.parametrize(
+    ("language", "mismatch", "dns_guidance"),
+    [
+        ("es", "El valor consultado no coincidió con el desafío actual.", "Los resolvedores DNS"),
+        ("en", "The retrieved value did not match the current challenge.", "DNS resolvers"),
+    ],
+)
+def test_dashboard_verification_mismatch_explains_possible_dns_cache(
+    api: APIClient, operator: object, monkeypatch: pytest.MonkeyPatch,
+    method: str, language: str, mismatch: str, dns_guidance: str,
+) -> None:
+    asset_id, target_id = create_target(api, "web_service")
+    response = api.post(
+        f"/api/web-targets/{target_id}/challenge/",
+        {"method": method, "confirm": True},
+        format="json",
+    )
+    token = response.data["challenge"]
+    monkeypatch.setattr(
+        web_targets, f"verify_{'dns_txt' if method == 'dns' else 'https_file'}", lambda *_: False
+    )
+    WebPreferences.objects.create(user=operator, language=language)
+    client = Client()
+    client.force_login(operator)
+    result = client.post(
+        f"/assets/{asset_id}/verification/verify/", {"confirm": "true"}, follow=True
+    )
+    html = result.content.decode()
+    assert result.status_code == 200
+    assert mismatch in html
+    assert (dns_guidance in html) == (method == "dns")
+    target = WebTarget.objects.get(pk=target_id)
+    assert target.challenge == token
+    assert not target.is_verified
+    assert WebVerificationEvent.objects.filter(asset_id=asset_id, outcome="mismatch").exists()
 
 
 def test_dashboard_create_filter_and_verify(

@@ -1,11 +1,13 @@
 {% extends "web/base.html" %}
 {% load i18n %}
-{% block title %}{% translate "Intelligence" %} · CicloSec{% endblock %}
+{% block title %}{% translate "Sources and tools" %} · CicloSec{% endblock %}
 {% block content %}
   {% translate "External sources" as heading_eyebrow %}
-  {% translate "Intelligence" as heading_title %}
-  {% translate "Monitor provider freshness and recent synchronizations." as heading_description %}
+  {% translate "Sources and tools" as heading_title %}
+  {% translate "Monitor intelligence sources and analysis tools separately." as heading_description %}
   {% include "web/partials/page_heading.html" with eyebrow=heading_eyebrow title=heading_title description=heading_description only %}
+  <div class="content-tabs" data-tabs data-tab-key="sources-tools" data-tabs-label="{% translate 'Sources and tools' %}"{% if request.GET.section == 'tools' %} data-initial-tab="tools"{% endif %}>
+  <div data-tab-panel data-tab-id="sources" data-tab-title="{% translate 'Intelligence sources' %}" data-tab-icon="icon-intelligence">
   {% if can_sync %}
     <section class="panel">
       <h2>{% translate "Update providers" %}</h2>
@@ -84,4 +86,17 @@
       </tr>{% empty %}<tr><td class="empty-state" colspan="5">{% translate "No synchronizations recorded yet." %}</td></tr>{% endfor %}</tbody>
     </table></div>
   </section>
+  </div>
+  <div data-tab-panel data-tab-id="tools" data-tab-title="{% translate 'Analysis tools' %}" data-tab-icon="icon-settings">
+    {% include "web/partials/tool_inventory.html" %}
+  </div>
+  <div data-tab-panel data-tab-id="infrastructure" data-tab-title="{% translate 'Infrastructure' %}" data-tab-icon="icon-dashboard">
+    <section class="panel">
+      <h2>{% translate "Infrastructure" %}</h2>
+      <p class="field-help">{% translate "These versions describe only the web process, not workers or other services." %}</p>
+      <ul>{% for item in infrastructure %}<li>{{ item.name }}: {{ item.version|default:"—" }}</li>{% endfor %}</ul>
+      <p>{% translate "PostgreSQL, Redis and Docker: current versions not checked." %}</p>
+    </section>
+  </div>
+  </div>
 {% endblock %}

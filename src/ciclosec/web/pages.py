@@ -116,6 +116,7 @@ from ciclosec.web.labels import (
     review_error_message,
 )
 from ciclosec.web.preferences import InterfacePreferenceForm, preference_initial
+from ciclosec.web.tool_inventory import check_release, infrastructure, inventory
 
 PAGE_SIZE = 25
 logger = logging.getLogger(__name__)
@@ -128,7 +129,7 @@ IP_AUTHORIZATION_LABELS = {
 WEB_VERIFICATION_LABELS: dict[str, str] = {
     WebVerificationEvent.Outcome.CHALLENGE: gettext_noop("Challenge created"),
     WebVerificationEvent.Outcome.VERIFIED: gettext_noop("Verified"),
-    WebVerificationEvent.Outcome.MISMATCH: gettext_noop("Challenge not found"),
+    WebVerificationEvent.Outcome.MISMATCH: gettext_noop("Challenge did not match"),
     WebVerificationEvent.Outcome.ERROR: gettext_noop("Verification unavailable"),
     WebVerificationEvent.Outcome.STALE: gettext_noop("Challenge changed or expired"),
     WebVerificationEvent.Outcome.SOURCE_CHANGED: gettext_noop("Source changed"),
@@ -566,7 +567,14 @@ def web_target_verification(request: HttpRequest, pk: int, operation: str) -> Ht
         else:
             messages.success(request, gettext("Ownership verified for 30 days."))
     elif response.status_code == 422:
-        messages.error(request, gettext("The exact challenge value was not found."))
+        messages.error(
+            request,
+            gettext(
+                "The retrieved value did not match the current challenge. Check the method, "
+                "name and exact value. If using DNS, an earlier record may still be cached; "
+                "wait and retry without creating a new challenge."
+            ),
+        )
     elif response.status_code == 503:
         messages.error(request, gettext("Verification could not be completed safely."))
     elif response.status_code == 409:
@@ -1039,8 +1047,30 @@ def intelligence(request: HttpRequest) -> HttpResponse:
             "runs": runs,
             "can_sync": can_sync,
             "manual_sync": get_manual_sync_status(actor=request.user) if can_sync else None,
+            "tools": inventory(request.user.pk, include_workers=request.user.is_superuser),
+            "infrastructure": infrastructure(),
         },
     )
+
+
+@never_cache
+@login_required
+@require_POST
+def request_tool_release_check(request: HttpRequest) -> HttpResponse:
+    if not request.user.is_active or not request.user.is_superuser:
+        raise PermissionDenied
+    if request.POST.get("confirm") != "true":
+        messages.error(request, gettext("Confirm the external release lookup."))
+        return redirect("/intelligence/?section=tools")
+    try:
+        check = check_release(actor_id=request.user.pk, key=request.POST.get("tool", ""))
+    except ValueError:
+        return HttpResponse(gettext("Select a supported tool."), status=400)
+    if check.status == "succeeded":
+        messages.success(request, gettext("Release lookup completed."))
+    else:
+        messages.error(request, gettext("Release lookup failed; check the source and retry."))
+    return redirect("/intelligence/?section=tools")
 
 
 @never_cache

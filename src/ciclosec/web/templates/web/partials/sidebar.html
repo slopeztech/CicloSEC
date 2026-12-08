@@ -37,9 +37,9 @@
     </div>
     <div class="nav-group">
       <p class="nav-group-label">{% translate "Analysis" %}</p>
-      <a class="nav-link{% if active_nav == 'intelligence' %} nav-link--active{% endif %}" href="{% url 'intelligence' %}" {% if active_nav == 'intelligence' %}aria-current="page"{% endif %} aria-label="{% translate 'Intelligence' %}">
+      <a class="nav-link{% if active_nav == 'intelligence' %} nav-link--active{% endif %}" href="{% url 'intelligence' %}" {% if active_nav == 'intelligence' %}aria-current="page"{% endif %} aria-label="{% translate 'Sources and tools' %}">
         <svg class="icon" aria-hidden="true"><use href="#icon-intelligence"></use></svg>
-        <span class="nav-label">{% translate "Intelligence" %}</span>
+        <span class="nav-label">{% translate "Sources and tools" %}</span>
       </a>
       <a class="nav-link{% if active_nav == 'sbom' %} nav-link--active{% endif %}" href="{% url 'sbom' %}" {% if active_nav == 'sbom' %}aria-current="page"{% endif %} aria-label="SBOM">
         <svg class="icon" aria-hidden="true"><use href="#icon-package"></use></svg>

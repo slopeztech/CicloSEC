@@ -1,0 +1,35 @@
+{% load i18n %}
+<section class="panel data-panel">
+  <h2>{% translate "Analysis tools" %}</h2>
+  <p class="field-help">{% translate "Worker versions are observed at startup and shown only to administrators. A previous observation does not prove that the worker is active or still has that version. Up to 20 observations are shown." %}</p>
+  <p class="field-help">{% translate "Historical versions are taken from up to 200 recent visible scans and do not establish what is installed now." %}</p>
+  <p class="field-help">{% translate "Release checks contact GitHub only after administrator confirmation. A release tag is not proof of compatibility or that a worker needs an update. Rules and vulnerability databases are separate." %}</p>
+  <div class="table-wrap"><table class="data-table">
+    <thead><tr><th>{% translate "Tool" %}</th><th>{% translate "Configuration" %}</th><th>{% translate "Worker startup observations" %}</th><th>{% translate "Last visible execution" %}</th><th>{% translate "Latest release check" %}</th>{% if user.is_superuser %}<th>{% translate "Action" %}</th>{% endif %}</tr></thead>
+    <tbody>{% for item in tools %}
+      <tr>
+        <td>{{ item.tool.name }}</td>
+        <td>{% if item.enabled == True %}{% translate "Enabled" %}{% elif item.enabled == False %}{% translate "Disabled" %}{% else %}{% translate "Depends on scan type" %}{% endif %}</td>
+        <td>{% if user.is_superuser and item.workers %}<ul>{% for worker in item.workers %}<li>{{ worker.name }} · {% if worker.version %}{{ worker.version }}{% else %}{% translate "Unavailable at observation" %}{% endif %} · {{ worker.date|date:"DATETIME_FORMAT" }}</li>{% endfor %}</ul>{% else %}{% translate "Not checked" %}{% endif %}</td>
+        <td>{% if item.history %}{{ item.history.version|default:"—" }} · {{ item.history.date|date:"DATETIME_FORMAT" }}{% else %}—{% endif %}</td>
+        <td>
+          {% if item.check %}
+            {% if item.check.status == 'succeeded' %}{{ item.check.version }}{% elif item.check.status == 'failed' %}{% translate "Failed" %}{% else %}{% translate "Unconfirmed" %}{% endif %}
+            · {{ item.check.created_at|date:"DATETIME_FORMAT" }} · <a href="{{ item.check.source }}" rel="noopener noreferrer">GitHub</a>
+          {% else %}{% translate "Not checked" %}{% endif %}
+        </td>
+        {% if user.is_superuser %}<td>
+          {% if item.tool.repository %}
+          <form method="post" action="{% url 'tool-release-check' %}">
+            {% csrf_token %}
+            <input type="hidden" name="tool" value="{{ item.tool.key }}">
+            <label class="confirmation"><input type="checkbox" name="confirm" value="true" required> {% translate "Confirm external lookup" %}</label>
+            <button type="submit" class="button">{% translate "Check release" %}</button>
+          </form>
+          {% else %}—{% endif %}
+        </td>{% endif %}
+      </tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <p class="field-help">{% translate "Installing updates from this page is not available. Deployments must be performed separately by an administrator." %}</p>
+</section>

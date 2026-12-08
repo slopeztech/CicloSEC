@@ -325,6 +325,19 @@ theme in the interface section of `/settings/`; operational settings remain
 restricted to superusers. Before sign-in, the login page uses the browser language
 when it is English or Spanish, otherwise Spanish. Dashboard translations remain in progress. Color themes
 are selected per account and are applied server-side before the page is shown.
+
+The intelligence page also lists analysis tools and web-process infrastructure.
+Historical versions come from at most 200 recent scans visible to the requesting
+user. Each worker also attempts to record local executable versions at startup,
+without inherited application credentials. Only superusers can see these
+observations; at most 20 are shown, and they neither prove that a worker is still
+running nor that the version remains installed. Image-isolated tools are not
+probed by this mechanism. Superusers may
+explicitly confirm a release lookup for supported tools. Each lookup sends an
+unauthenticated request to the fixed GitHub API endpoint and records the actor,
+source, result and timestamps. A release tag does not establish compatibility,
+worker availability, rule freshness or vulnerability database freshness.
+The dashboard cannot install or deploy tool updates.
 The high-contrast theme increases contrast for text, controls, status indicators,
 and scrollbars without changing the meanings of status colors.
 
