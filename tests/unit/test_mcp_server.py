@@ -359,7 +359,7 @@ def test_mcp_portfolio_management_is_opted_in_confirmed_and_audited(
     assert detail["tags"] == [{"id": tag_id, "name": "production"}]
     assert detail["group_grants"] == [{
         "group_id": group.pk, "can_read": True, "can_operate": False,
-        "can_export_sbom": True,
+        "can_export_sbom": True, "can_export_vex": False,
     }]
     assert mcp_server.list_projects()["total"] == 1
     assert Project.objects.filter(pk=project_id).exists()
