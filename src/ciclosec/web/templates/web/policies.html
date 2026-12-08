@@ -1,65 +1,69 @@
 {% extends "web/base.html" %}
-{% block title %}Políticas · CicloSec{% endblock %}
+{% load i18n %}
+{% block title %}{% translate "Policies" %} · CicloSec{% endblock %}
 {% block content %}
-  {% include "web/partials/page_heading.html" with eyebrow="Gobierno de dependencias" title="Políticas y gates CI" description="Revisa evaluaciones versionadas. Los datos desconocidos y escaneos parciales no se convierten en aprobaciones." only %}
-  <div class="content-tabs" data-tabs data-tab-key="policy-sections" data-tabs-label="Secciones de políticas">
-  <section class="panel" data-tab-panel data-tab-title="Evaluar escaneo" data-tab-icon="icon-shield">
-    <h2>Evaluar un escaneo</h2>
-    <p class="field-help">La evaluación es idempotente para la misma versión de política y evidencia. Los cambios de reglas crean una versión nueva.</p>
+  {% translate "Dependency governance" as heading_eyebrow %}
+  {% translate "Policies and CI gates" as heading_title %}
+  {% translate "Review versioned evaluations. Unknown data and partial scans are not converted into approvals." as heading_description %}
+  {% include "web/partials/page_heading.html" with eyebrow=heading_eyebrow title=heading_title description=heading_description only %}
+  <div class="content-tabs" data-tabs data-tab-key="policy-sections" data-tabs-label="{% translate 'Policy sections' %}">
+  <section class="panel" data-tab-panel data-tab-title="{% translate 'Evaluate scan' %}" data-tab-icon="icon-shield" data-card-help="{% translate 'Request a policy evaluation for the selected scan.' %}">
+    <h2>{% translate "Evaluate a scan" %}</h2>
+    <p class="field-help">{% translate "Evaluation is idempotent for the same policy version and evidence. Rule changes create a new version." %}</p>
     <form method="post" class="filter-form">
       {% csrf_token %}
       <label class="form-field">
-        <span>Escaneo</span>
+        <span>{% translate "Scan" %}</span>
         <select name="scan_run_id" required>
-          <option value="">Selecciona un escaneo</option>
+          <option value="">{% translate "Select a scan" %}</option>
           {% for scan in scans %}
-            <option value="{{ scan.pk }}">{{ scan.asset.name }} · #{{ scan.pk }} · {{ scan.get_status_display }} · {{ scan.created_at }}</option>
+            <option value="{{ scan.pk }}">{{ scan.asset.name }} · #{{ scan.pk }} · {% include "web/partials/scan_status.html" with status=scan.status only %} · {{ scan.created_at }}</option>
           {% endfor %}
         </select>
       </label>
-      <button class="button button--primary" type="submit">Evaluar políticas</button>
+      <button class="button button--primary" type="submit">{% translate "Evaluate policies" %}</button>
     </form>
     {% if not scans %}
-      <p class="empty-state">No hay escaneos completados o parciales disponibles.</p>
+      <p class="empty-state">{% translate "No completed or partial scans are available." %}</p>
     {% endif %}
     {% if user.is_superuser %}
-      <p class="field-help"><a href="{% url 'admin:index' %}">Consultar políticas y resultados en el admin</a>; los cambios administrativos se realizan mediante la API.</p>
+      <p class="field-help">{% url 'admin:index' as admin_url %}{% blocktranslate %}<a href="{{ admin_url }}">View policies and results in admin</a>; administrative changes are made through the API.{% endblocktranslate %}</p>
     {% endif %}
   </section>
-  <section class="panel data-panel" data-tab-panel data-tab-title="Violaciones y revisiones" data-tab-icon="icon-alert">
-    <h2>Violaciones y revisiones</h2>
-    <p class="field-help">La revisión humana queda asociada al resultado de regla y no altera el resultado técnico de la evaluación.</p>
+  <section class="panel data-panel" data-tab-panel data-tab-title="{% translate 'Violations and reviews' %}" data-tab-icon="icon-alert" data-card-help="{% translate 'Examine violations and record reviews when authorized.' %}">
+    <h2>{% translate "Violations and reviews" %}</h2>
+    <p class="field-help">{% translate "The human review is associated with the rule result and does not change the technical evaluation result." %}</p>
     <div class="table-wrap">
       <table class="data-table">
-        <thead><tr><th>Activo</th><th>Política / regla</th><th>Resultado técnico</th><th>Decisión humana</th><th>Historial</th></tr></thead>
+        <thead><tr><th>{% translate "Asset" %}</th><th>{% translate "Policy / rule" %}</th><th>{% translate "Technical result" %}</th><th>{% translate "Human decision" %}</th><th>{% translate "History" %}</th></tr></thead>
         <tbody>
           {% for violation in violations %}
             <tr>
               <td>{{ violation.evaluation.asset.name }}</td>
               <td>{{ violation.evaluation.policy_version.policy.name }} · v{{ violation.evaluation.policy_version.version }} / {{ violation.rule_id }}</td>
-              <td>{{ violation.get_outcome_display }} · {{ violation.get_state_display }}</td>
+              <td>{% translate violation.get_outcome_display %} · {% include "web/partials/policy_state.html" with state=violation.state only %}</td>
               <td>
                 {% if violation.review %}
                   {% if violation.review.is_expired %}
-                    <strong>Abierta (revisión vencida)</strong>
+                    <strong>{% translate "Open (review expired)" %}</strong>
                   {% else %}
-                    <strong>{{ violation.review.get_status_display }}</strong>
+                    <strong>{% include "web/partials/decision_status.html" with status=violation.review.status only %}</strong>
                   {% endif %}
-                  · {{ violation.review.get_justification_type_display }}
-                  {% if violation.review.expires_at %}<br>Vence: {{ violation.review.expires_at }}{% endif %}
+                  · {% include "web/partials/decision_justification.html" with justification=violation.review.justification_type only %}
+                  {% if violation.review.expires_at %}<br>{% translate "Expires" %}: {{ violation.review.expires_at }}{% endif %}
                   <p>{{ violation.review.reason }}</p>
                   {% if violation.review.comment %}<p>{{ violation.review.comment }}</p>{% endif %}
                 {% else %}
-                  <span class="field-help">Sin revisar</span>
+                  <span class="field-help">{% translate "Not reviewed" %}</span>
                 {% endif %}
                 {% if violation.evaluation.asset_id in reviewable_asset_ids %}
                   <details>
-                    <summary>Registrar decisión</summary>
+                    <summary>{% translate "Record decision" %}</summary>
                     <form method="post" class="filter-form">
                       {% csrf_token %}
                       <input type="hidden" name="violation_id" value="{{ violation.pk }}">
                       {{ review_form.as_p }}
-                      <button class="button button--primary" type="submit">Guardar revisión</button>
+                      <button class="button button--primary" type="submit">{% translate "Save review" %}</button>
                     </form>
                   </details>
                 {% endif %}
@@ -67,51 +71,51 @@
               <td>
                 <ul>
                   {% for event in violation.recent_review_events %}
-                    <li>{{ event.created_at|date:"DATETIME_FORMAT" }} · {{ event.get_event_type_display }} · {{ event.get_status_display }} · {{ event.actor.username }} · {{ event.reason }}</li>
+                    <li>{{ event.created_at|date:"DATETIME_FORMAT" }} · {% translate event.get_event_type_display %} · {% include "web/partials/decision_status.html" with status=event.status only %} · {{ event.actor.username }} · {{ event.reason }}</li>
                   {% empty %}
-                    <li>Sin eventos.</li>
+                    <li>{% translate "No events." %}</li>
                   {% endfor %}
                 </ul>
               </td>
             </tr>
           {% empty %}
-            <tr><td class="empty-state" colspan="5">No hay violaciones de políticas registradas.</td></tr>
+            <tr><td class="empty-state" colspan="5">{% translate "No policy violations have been recorded." %}</td></tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
   </section>
-  <section class="panel data-panel" data-tab-panel data-tab-title="Evaluaciones recientes" data-tab-icon="icon-history">
-    <h2>Evaluaciones recientes</h2>
-    <p class="field-help">`fail` y `warn` representan reglas activadas; `unknown` indica evidencia insuficiente. La columna de ejecución separa un escaneo parcial del resultado de cumplimiento.</p>
+  <section class="panel data-panel" data-tab-panel data-tab-title="{% translate 'Recent evaluations' %}" data-tab-icon="icon-history" data-card-help="{% translate 'Review recorded policy evaluations and their results.' %}">
+    <h2>{% translate "Recent evaluations" %}</h2>
+    <p class="field-help">{% translate "`fail` and `warn` represent triggered rules; `unknown` indicates insufficient evidence. The execution column separates a partial scan from the compliance result." %}</p>
     <div class="table-wrap">
       <table class="data-table">
-        <thead><tr><th>Activo</th><th>Política</th><th>Escaneo</th><th>Resultado</th><th>Ejecución</th><th>Evidencia</th></tr></thead>
+        <thead><tr><th>{% translate "Asset" %}</th><th>{% translate "Policy" %}</th><th>{% translate "Scan" %}</th><th>{% translate "Result" %}</th><th>{% translate "Execution" %}</th><th>{% translate "Evidence" %}</th></tr></thead>
         <tbody>
           {% for evaluation in evaluations %}
             <tr>
               <td>{{ evaluation.asset.name }}</td>
               <td>{{ evaluation.policy_version.policy.name }} · v{{ evaluation.policy_version.version }}</td>
               <td>#{{ evaluation.scan_run_id }}</td>
-              <td>{{ evaluation.get_outcome_display }}</td>
-              <td>{{ evaluation.get_execution_status_display }}</td>
+              <td>{% translate evaluation.get_outcome_display %}</td>
+              <td>{% translate evaluation.get_execution_status_display %}</td>
               <td>
                 <details>
-                  <summary>Ver reglas ({{ evaluation.violations.count }})</summary>
+                  <summary>{% blocktranslate with count=evaluation.violations.count %}View rules ({{ count }}){% endblocktranslate %}</summary>
                   <ul>
                     {% for violation in evaluation.violations.all %}
-                      <li><strong>{{ violation.rule_id }}</strong>: {{ violation.get_outcome_display }} · {{ violation.get_state_display }}
+                      <li><strong>{{ violation.rule_id }}</strong>: {% translate violation.get_outcome_display %} · {% include "web/partials/policy_state.html" with state=violation.state only %}
                         {% if violation.evidence %}<pre>{{ violation.evidence|pprint }}</pre>{% endif %}
                       </li>
                     {% empty %}
-                      <li>Sin resultados de reglas.</li>
+                      <li>{% translate "No rule results." %}</li>
                     {% endfor %}
                   </ul>
                 </details>
               </td>
             </tr>
           {% empty %}
-            <tr><td class="empty-state" colspan="6">Todavía no hay evaluaciones de políticas.</td></tr>
+            <tr><td class="empty-state" colspan="6">{% translate "There are no policy evaluations yet." %}</td></tr>
           {% endfor %}
         </tbody>
       </table>

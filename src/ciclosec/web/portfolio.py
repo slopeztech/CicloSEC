@@ -8,6 +8,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import DatabaseError
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.translation import gettext, gettext_noop
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
@@ -32,6 +33,42 @@ from ciclosec.web.forms import (
 )
 
 logger = logging.getLogger(__name__)
+
+_VALIDATION_MESSAGES = frozenset((
+    gettext_noop("A project name is required."),
+    gettext_noop("An archived project cannot be a parent."),
+    gettext_noop("Project hierarchy cannot contain cycles."),
+    gettext_noop("An archived project cannot receive new versions."),
+    gettext_noop("A version of an archived project cannot be active."),
+    gettext_noop("Remove the tag from all projects before deleting it."),
+    gettext_noop("Project hierarchy contains a cycle."),
+    gettext_noop("The project is archived."),
+    gettext_noop("An asset with scan history cannot be moved."),
+    gettext_noop("The project or version is archived."),
+    gettext_noop("The version must belong to the asset's project."),
+    gettext_noop("A classified scan cannot be reassigned."),
+))
+_VALIDATION_FIELDS = {
+    "name": gettext_noop("Name"),
+    "parent": gettext_noop("Parent project"),
+    "project": gettext_noop("Project"),
+    "archived": gettext_noop("Archived"),
+    "tag": gettext_noop("Tag"),
+    "version": gettext_noop("Version"),
+}
+
+
+def _validation_details(error: ValidationError) -> str:
+    def translate_message(message: str) -> str:
+        return gettext(message) if message in _VALIDATION_MESSAGES else message
+
+    if hasattr(error, "message_dict"):
+        return "; ".join(
+            f"{gettext(_VALIDATION_FIELDS[field]) if field in _VALIDATION_FIELDS else field}: "
+            + ", ".join(translate_message(message) for message in messages_for_field)
+            for field, messages_for_field in error.message_dict.items()
+        )
+    return "; ".join(translate_message(message) for message in error.messages)
 
 
 def _actor_id(request: HttpRequest) -> int:
@@ -110,7 +147,10 @@ def portfolio(request: HttpRequest) -> HttpResponse:
                 project = get_object_or_404(Project, pk=project_id)
             project_form = ProjectForm(request.POST, instance=project)
             if not project_form.is_valid():
-                messages.error(request, f"Revisa el proyecto: {_form_message(project_form)}")
+                messages.error(
+                    request, gettext("Check the project: %(details)s")
+                    % {"details": _form_message(project_form)}
+                )
                 return redirect("portfolio")
             parent = project_form.cleaned_data["parent"]
             portfolio_services.save_project(
@@ -124,7 +164,10 @@ def portfolio(request: HttpRequest) -> HttpResponse:
         elif action == "create_version":
             version_form = ProjectVersionCreateForm(request.POST)
             if not version_form.is_valid():
-                messages.error(request, f"Revisa la versión: {_form_message(version_form)}")
+                messages.error(
+                    request, gettext("Check the version: %(details)s")
+                    % {"details": _form_message(version_form)}
+                )
                 return redirect("portfolio")
             portfolio_services.create_project_version(
                 actor_id=actor_id,
@@ -140,7 +183,8 @@ def portfolio(request: HttpRequest) -> HttpResponse:
             version_update_form = ProjectVersionUpdateForm(request.POST, instance=version)
             if not version_update_form.is_valid():
                 messages.error(
-                    request, f"Revisa la versión: {_form_message(version_update_form)}"
+                    request, gettext("Check the version: %(details)s")
+                    % {"details": _form_message(version_update_form)}
                 )
                 return redirect("portfolio")
             portfolio_services.update_project_version(
@@ -159,7 +203,10 @@ def portfolio(request: HttpRequest) -> HttpResponse:
                 tag = get_object_or_404(ProjectTag, pk=tag_id)
             tag_form = ProjectTagForm(request.POST, instance=tag)
             if not tag_form.is_valid():
-                messages.error(request, f"Revisa la etiqueta: {_form_message(tag_form)}")
+                messages.error(
+                    request, gettext("Check the tag: %(details)s")
+                    % {"details": _form_message(tag_form)}
+                )
                 return redirect("portfolio")
             portfolio_services.save_tag(
                 actor_id=actor_id,
@@ -169,7 +216,7 @@ def portfolio(request: HttpRequest) -> HttpResponse:
             )
         elif action == "delete_tag":
             if not _confirm(request):
-                messages.error(request, "Confirma la eliminación de la etiqueta.")
+                messages.error(request, gettext("Confirm deletion of the tag."))
                 return redirect("portfolio")
             portfolio_services.delete_tag(
                 actor_id=actor_id, tag_id=int(request.POST.get("tag_id", "")), channel="UI"
@@ -177,7 +224,10 @@ def portfolio(request: HttpRequest) -> HttpResponse:
         elif action == "set_tag":
             assignment_form = ProjectTagAssignmentForm(request.POST)
             if not assignment_form.is_valid():
-                messages.error(request, f"Revisa la asignación: {_form_message(assignment_form)}")
+                messages.error(
+                    request, gettext("Check the assignment: %(details)s")
+                    % {"details": _form_message(assignment_form)}
+                )
                 return redirect("portfolio")
             portfolio_services.set_project_tag(
                 actor_id=actor_id,
@@ -189,7 +239,10 @@ def portfolio(request: HttpRequest) -> HttpResponse:
         elif action == "save_grant":
             grant_form = ProjectGrantForm(request.POST)
             if not grant_form.is_valid():
-                messages.error(request, f"Revisa los permisos: {_form_message(grant_form)}")
+                messages.error(
+                    request, gettext("Check the permissions: %(details)s")
+                    % {"details": _form_message(grant_form)}
+                )
                 return redirect("portfolio")
             portfolio_services.set_group_grant(
                 actor_id=actor_id,
@@ -203,7 +256,7 @@ def portfolio(request: HttpRequest) -> HttpResponse:
             )
         elif action == "remove_grant":
             if not _confirm(request):
-                messages.error(request, "Confirma la retirada del permiso.")
+                messages.error(request, gettext("Confirm removal of the permission."))
                 return redirect("portfolio")
             portfolio_services.remove_group_grant(
                 actor_id=actor_id,
@@ -214,7 +267,10 @@ def portfolio(request: HttpRequest) -> HttpResponse:
         elif action == "assign_asset":
             asset_form = AssetProjectAssignmentForm(request.POST)
             if not asset_form.is_valid():
-                messages.error(request, f"Revisa la asignación: {_form_message(asset_form)}")
+                messages.error(
+                    request, gettext("Check the assignment: %(details)s")
+                    % {"details": _form_message(asset_form)}
+                )
                 return redirect("portfolio")
             portfolio_services.assign_asset_project(
                 actor_id=actor_id,
@@ -227,7 +283,10 @@ def portfolio(request: HttpRequest) -> HttpResponse:
             scan = get_object_or_404(ScanRun.objects.select_related("asset"), pk=scan_id)
             scan_form = ScanVersionAssignmentForm(request.POST, scan=scan)
             if not scan_form.is_valid():
-                messages.error(request, f"Revisa la clasificación: {_form_message(scan_form)}")
+                messages.error(
+                    request, gettext("Check the classification: %(details)s")
+                    % {"details": _form_message(scan_form)}
+                )
                 return redirect("portfolio")
             portfolio_services.assign_scan_version(
                 actor_id=actor_id,
@@ -236,19 +295,21 @@ def portfolio(request: HttpRequest) -> HttpResponse:
                 channel="UI",
             )
         else:
-            return HttpResponse("Operación de portafolio no disponible.", status=400)
+            return HttpResponse(gettext("Portfolio operation unavailable."), status=400)
     except (Project.DoesNotExist, ProjectVersion.DoesNotExist, ProjectTag.DoesNotExist,
             ProjectGroupGrant.DoesNotExist, Asset.DoesNotExist, ScanRun.DoesNotExist):
-        messages.error(request, "El recurso de portafolio ya no existe.")
+        messages.error(request, gettext("The portfolio resource no longer exists."))
         return redirect("portfolio")
     except ValidationError as error:
-        details = error.message_dict if hasattr(error, "message_dict") else error.messages
-        messages.error(request, f"No se guardó el cambio: {details}")
+        messages.error(
+            request, gettext("The change was not saved: %(details)s")
+            % {"details": _validation_details(error)}
+        )
         return redirect("portfolio")
     except (TypeError, ValueError):
-        return HttpResponse("Identificador de portafolio no válido.", status=400)
+        return HttpResponse(gettext("Invalid portfolio identifier."), status=400)
     except DatabaseError:
         logger.exception("Portfolio administration storage is unavailable.")
-        return HttpResponse("El portafolio no está disponible.", status=503)
-    messages.success(request, "Cambio del portafolio guardado y auditado.")
+        return HttpResponse(gettext("The portfolio is unavailable."), status=503)
+    messages.success(request, gettext("Portfolio change saved and audited."))
     return redirect("portfolio")

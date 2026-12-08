@@ -13,6 +13,7 @@ from ciclosec.assets.ci_identities import create_ci_identity
 from ciclosec.assets.models import Asset, CIIdentity, Project
 from ciclosec.mcp import server
 from ciclosec.scans.models import ScanRun
+from ciclosec.web.models import WebPreferences
 from ciclosec.workflows.execution import claim_ready_steps, complete_step, create_run
 from ciclosec.workflows.models import WorkflowPolicyResult, WorkflowRun, WorkflowScanAttempt
 from ciclosec.workflows.orchestration import process_workflow_run
@@ -74,6 +75,23 @@ def test_policy_step_rechecks_scan_project_before_evaluation():
     with pytest.raises(PermissionDenied):
         evaluate_policy_step(run_id=run.pk, step_id="policy", token=claim.token)
     assert not WorkflowPolicyResult.objects.exists()
+
+
+def test_policy_result_is_translated_in_workflow_history(client: Client) -> None:
+    admin, _, _, _, workflow = _workflow()
+    preference = WebPreferences.objects.create(user=admin, language="en")
+    run = create_run(actor_id=admin.pk, workflow_id=workflow.pk)
+    claim = claim_ready_steps(run_id=run.pk)[0]
+    evaluate_policy_step(run_id=run.pk, step_id="policy", token=claim.token)
+    client.force_login(admin)
+
+    english = client.get("/workflows/").content.decode()
+    assert "Policies: Unknown" in english and "evaluation: Complete" in english
+
+    preference.language = "es"
+    preference.save(update_fields=["language"])
+    spanish = client.get("/workflows/").content.decode()
+    assert "Políticas: Desconocido" in spanish and "evaluación: Completa" in spanish
 
 
 def test_policy_step_can_use_a_completed_scan_step():
@@ -150,8 +168,8 @@ def test_policy_step_can_be_saved_run_and_viewed_in_dashboard(client: Client):
     run = WorkflowRun.objects.get(version__workflow=workflow)
     process_workflow_run(run.pk)
     dashboard = client.get(reverse("workflows")).content.decode()
-    assert "Políticas: unknown" in dashboard
-    assert "evaluación: complete" in dashboard
+    assert "Políticas: Desconocido" in dashboard
+    assert "evaluación: Completa" in dashboard
 
 
 def test_mcp_policy_step_requires_separate_permission(monkeypatch):

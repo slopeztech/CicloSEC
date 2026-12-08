@@ -51,7 +51,7 @@ def test_offline_recovery_preserves_history_and_rejects_late_delivery() -> None:
     assert scan.metadata["source"] == "original"
     assert scan.metadata["manual_recovery"]["operator"] == "operator"
     assert scan.metadata["diagnostic_codes"] == ["unknown", "manually_recovered"]
-    assert any("operador" in message.lower() for message in scan_diagnostic_messages(scan))
+    assert any("operator" in message.lower() for message in scan_diagnostic_messages(scan))
     assert "no new scan" in output.getvalue().lower()
     with pytest.raises(ScanAlreadyClaimed):
         _start_scan(scan.pk, kind=Asset.Kind.REPOSITORY, scanner_name="test")

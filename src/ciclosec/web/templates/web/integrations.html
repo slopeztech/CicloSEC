@@ -1,11 +1,15 @@
 {% extends "web/base.html" %}
-{% block title %}API y MCP · CicloSec{% endblock %}
+{% load i18n %}
+{% block title %}{% translate "API and MCP" %} · CicloSec{% endblock %}
 {% block content %}
-  {% include "web/partials/page_heading.html" with eyebrow="Integraciones" title="API y MCP" description="Accede a los datos del sistema desde herramientas autorizadas." only %}
-  <div class="content-tabs" data-tabs data-tab-key="integration-sections" data-tabs-label="Integraciones">
-    <section class="panel" data-tab-panel data-tab-title="API local" data-tab-icon="icon-code">
-      <h2>API local</h2>
-      <p class="detail-copy">La API requiere una cuenta activa mediante sesión o autenticación Basic. Las escrituras con sesión requieren CSRF; operaciones y permisos dependen del rol y la configuración.</p>
+  {% translate "Integrations" as heading_eyebrow %}
+  {% translate "API and MCP" as heading_title %}
+  {% translate "Access system data from authorized tools." as heading_description %}
+  {% include "web/partials/page_heading.html" with eyebrow=heading_eyebrow title=heading_title description=heading_description only %}
+  <div class="content-tabs" data-tabs data-tab-key="integration-sections" data-tabs-label="{% translate 'Integrations' %}">
+    <section class="panel" data-tab-panel data-tab-title="{% translate 'Local API' %}" data-tab-icon="icon-code">
+      <h2>{% translate "Local API" %}</h2>
+      <p class="detail-copy">{% translate "The API requires an active account using session or Basic authentication. Session writes require CSRF; operations and permissions depend on the role and configuration." %}</p>
       <a class="endpoint-link" href="/api/assets/"><code>GET /api/assets/</code><span>↗</span></a>
       <a class="endpoint-link" href="/api/repositories/"><code>GET /api/repositories/</code><span>↗</span></a>
       <a class="endpoint-link" href="/api/container-images/"><code>GET /api/container-images/</code><span>↗</span></a>
@@ -13,24 +17,24 @@
       <a class="endpoint-link" href="/api/scans/"><code>GET /api/scans/</code><span>↗</span></a>
       <a class="endpoint-link" href="{% url 'api-dashboard' %}"><code>GET /api/dashboard/</code><span>↗</span></a>
       <a class="endpoint-link" href="/api/scans/queue-status/"><code>GET /api/scans/queue-status/</code><span>↗</span></a>
-      <p class="field-help">También: <code>GET /api/assets/{id}/sbom/</code>, <code>GET /api/reports/</code>, programación de escaneos, cancelación en cola, decisiones de hallazgos y sincronización de inteligencia. Consulta parámetros, límites y permisos antes de operar.</p>
-      <p class="field-help">Ejemplo: <code>GET /api/reports/?scan_id=1&amp;format=json</code>. Elige un escaneo o un activo; las fechas de API deben incluir zona horaria. El informe está limitado y puede contener información sensible si se solicitan paquetes.</p>
-      <a class="button button--secondary api-doc-link" href="/api/docs/">Documentación del contrato</a>
+      <p class="field-help">{% blocktranslate %}Also: <code>GET /api/assets/{id}/sbom/</code>, <code>GET /api/reports/</code>, scan scheduling, queued cancellation, finding decisions and intelligence synchronization. Check parameters, limits and permissions before operating.{% endblocktranslate %}</p>
+      <p class="field-help">{% blocktranslate %}Example: <code>GET /api/reports/?scan_id=1&amp;format=json</code>. Choose a scan or an asset; API dates must include a time zone. The report is limited and may contain sensitive information if packages are requested.{% endblocktranslate %}</p>
+      <a class="button button--secondary api-doc-link" href="/api/docs/">{% translate "Contract documentation" %}</a>
       <a class="button button--secondary api-doc-link" href="/api/openapi.json">OpenAPI JSON</a>
     </section>
-    <section class="panel" data-tab-panel data-tab-title="Servidor MCP" data-tab-icon="icon-flow">
-      <h2>Servidor MCP</h2>
-      <p class="detail-copy">Servidor local por stdio, de consulta por defecto y sin puerto de red. Los accesos opcionales requieren habilitación y credenciales de una cuenta staff activa; el servidor no ejecuta escáneres directamente.</p>
-      <p class="status {% if mcp_enabled %}status--current{% else %}status--disabled{% endif %}">{% if mcp_enabled %}Habilitado en la configuración{% else %}Deshabilitado en la configuración{% endif %}</p>
-      <p class="field-help">Habilítalo en la configuración local y arráncalo desde el directorio del proyecto:</p>
+    <section class="panel" data-tab-panel data-tab-title="{% translate 'MCP server' %}" data-tab-icon="icon-flow">
+      <h2>{% translate "MCP server" %}</h2>
+      <p class="detail-copy">{% translate "Local stdio server, read-only by default and without a network port. Optional access requires enabling it and credentials for an active staff account; the server does not run scanners directly." %}</p>
+      <p class="status {% if mcp_enabled %}status--current{% else %}status--disabled{% endif %}">{% if mcp_enabled %}{% translate "Enabled in configuration" %}{% else %}{% translate "Disabled in configuration" %}{% endif %}</p>
+      <p class="field-help">{% translate "Enable it in local configuration and start it from the project directory:" %}</p>
       <pre class="code-block"><code>uv run ciclosec-mcp</code></pre>
-      <h3>Herramientas de consulta</h3>
-      <p class="field-help"><code>list_assets</code>, <code>get_asset_coverage</code>, <code>list_scan_history</code>, <code>list_sbom_components</code>, <code>list_findings</code> y <code>get_intelligence_freshness</code>. <code>get_manual_intelligence_sync_status</code> requiere permisos adicionales.</p>
-      <h3>Operaciones opcionales</h3>
-      <p class="field-help"><code>generate_report</code>, <code>run_scan</code>, <code>review_finding</code> y <code>request_intelligence_sync</code> requieren sus permisos específicos. Las escrituras requieren confirmación; la generación de informes no.</p>
-      <p class="field-help">Las opciones son <code>mcp.allow_report_generation</code>, <code>mcp.allow_run_scan</code>, <code>mcp.allow_finding_decisions</code> y <code>mcp.allow_intelligence_sync</code>. Las operaciones protegidas usan <code>CICLOSEC_MCP_ADMIN_USERNAME</code> y <code>CICLOSEC_MCP_ADMIN_PASSWORD</code> en el entorno del servidor. Nunca publiques sus valores.</p>
-      <p class="field-help">Ejemplo de herramienta: <code>generate_report</code> con <code>{"scan_id": 1, "format": "json"}</code>. Las consultas paginadas admiten hasta 100 registros. El informe queda registrado sin guardar el archivo.</p>
-      <p class="field-help">El host MCP puede acceder a los datos que devuelven sus herramientas y no aplica permisos por activo. Conecta solo hosts de confianza. No hay exportación SBOM completa ni acceso arbitrario al sistema de archivos.</p>
+      <h3>{% translate "Read-only tools" %}</h3>
+      <p class="field-help">{% blocktranslate %}<code>list_assets</code>, <code>get_asset_coverage</code>, <code>list_scan_history</code>, <code>list_sbom_components</code>, <code>list_findings</code> and <code>get_intelligence_freshness</code>. <code>get_manual_intelligence_sync_status</code> requires additional permissions.{% endblocktranslate %}</p>
+      <h3>{% translate "Optional operations" %}</h3>
+      <p class="field-help">{% blocktranslate %}<code>generate_report</code>, <code>run_scan</code>, <code>review_finding</code> and <code>request_intelligence_sync</code> require their specific permissions. Writes require confirmation; report generation does not.{% endblocktranslate %}</p>
+      <p class="field-help">{% blocktranslate %}The options are <code>mcp.allow_report_generation</code>, <code>mcp.allow_run_scan</code>, <code>mcp.allow_finding_decisions</code> and <code>mcp.allow_intelligence_sync</code>. Protected operations use <code>CICLOSEC_MCP_ADMIN_USERNAME</code> and <code>CICLOSEC_MCP_ADMIN_PASSWORD</code> in the server environment. Never publish their values.{% endblocktranslate %}</p>
+      <p class="field-help">{% blocktranslate %}Tool example: <code>generate_report</code> with <code>{"scan_id": 1, "format": "json"}</code>. Paginated queries support up to 100 records. The report is recorded without saving the file.{% endblocktranslate %}</p>
+      <p class="field-help">{% translate "The MCP host can access the data returned by its tools and does not apply per-asset permissions. Connect only trusted hosts. There is no full SBOM export or arbitrary filesystem access." %}</p>
     </section>
   </div>
 {% endblock %}

@@ -117,7 +117,7 @@ def test_report_includes_safe_diagnostics_in_all_formats() -> None:
     )
     report = build_report(scan_id=scan.pk)
     message = report.scans[0].diagnostic_messages[0]
-    assert "comprobaciones web" in message
+    assert "web checks" in message
     for format in ("html", "markdown", "json", "csv", "sarif"):
         data = render_report(report, format).decode()  # type: ignore[arg-type]
         assert message in data
@@ -129,7 +129,7 @@ def test_report_includes_safe_diagnostics_in_all_formats() -> None:
     text = "".join(
         page.extract_text() for page in PdfReader(io.BytesIO(render_report(report, "pdf"))).pages
     )
-    assert "comprobaciones web" in text
+    assert "web checks" in text
     assert "raw private error" not in text
     assert "private-secret" not in text
 

@@ -1,25 +1,31 @@
 {% extends "web/base.html" %}
-{% block title %}{% if asset %}Editar{% else %}Registrar{% endif %} activo · CicloSec{% endblock %}
+{% load i18n %}
+{% block title %}{% if asset %}{% translate "Edit asset" %}{% else %}{% translate "Register asset" %}{% endif %} · CicloSec{% endblock %}
 {% block content %}
-  <a class="back-link" href="{% if asset %}{% url 'web-asset-detail' asset.pk %}{% else %}{% url 'assets' %}{% endif %}">← Volver a activos</a>
+  <a class="back-link" href="{% if asset %}{% url 'web-asset-detail' asset.pk %}{% else %}{% url 'assets' %}{% endif %}">← {% translate "Back to assets" %}</a>
+  {% translate "Asset management" as heading_eyebrow %}
   {% if asset %}
-    {% include "web/partials/page_heading.html" with eyebrow="Gestión de activos" title="Editar activo" description="Actualiza sus datos y la fuente autorizada." only %}
+    {% translate "Edit asset" as heading_title %}
+    {% translate "Update its details and authorized source." as heading_description %}
+    {% include "web/partials/page_heading.html" with eyebrow=heading_eyebrow title=heading_title description=heading_description only %}
   {% else %}
-    {% include "web/partials/page_heading.html" with eyebrow="Gestión de activos" title="Registrar activo" description="Añade únicamente activos que estés autorizado a analizar." only %}
-    <nav class="choice-tabs" aria-label="Tipo de activo">
-      <a class="{% if kind == 'repository' %}is-selected{% endif %}" href="{% url 'asset-create' %}?kind=repository">Repositorio GitHub</a>
-      <a class="{% if kind == 'container_image' %}is-selected{% endif %}" href="{% url 'asset-create' %}?kind=container_image">Imagen local</a>
-      <a class="{% if kind == 'domain' %}is-selected{% endif %}" href="{% url 'asset-create' %}?kind=domain">Dominio</a>
-      <a class="{% if kind == 'web_service' %}is-selected{% endif %}" href="{% url 'asset-create' %}?kind=web_service">Servicio web</a>
-      <a class="{% if kind == 'ip_address' %}is-selected{% endif %}" href="{% url 'asset-create' %}?kind=ip_address">IP pública</a>
+    {% translate "Register asset" as heading_title %}
+    {% translate "Only add assets you are authorized to analyze." as heading_description %}
+    {% include "web/partials/page_heading.html" with eyebrow=heading_eyebrow title=heading_title description=heading_description only %}
+    <nav class="choice-tabs" aria-label="{% translate 'Asset type' %}">
+      <a class="{% if kind == 'repository' %}is-selected{% endif %}" href="{% url 'asset-create' %}?kind=repository">{% translate "GitHub repository" %}</a>
+      <a class="{% if kind == 'container_image' %}is-selected{% endif %}" href="{% url 'asset-create' %}?kind=container_image">{% translate "Local image" %}</a>
+      <a class="{% if kind == 'domain' %}is-selected{% endif %}" href="{% url 'asset-create' %}?kind=domain">{% translate "Domain" %}</a>
+      <a class="{% if kind == 'web_service' %}is-selected{% endif %}" href="{% url 'asset-create' %}?kind=web_service">{% translate "Web service" %}</a>
+      <a class="{% if kind == 'ip_address' %}is-selected{% endif %}" href="{% url 'asset-create' %}?kind=ip_address">{% translate "Public IP" %}</a>
     </nav>
   {% endif %}
   <form class="panel editor-form" method="post">
     {% csrf_token %}
-    <h2>Datos del activo</h2>
+    <h2>{% translate "Asset details" %}</h2>
     <div class="form-grid">{% include "web/partials/form_fields.html" with form=asset_form only %}</div>
-    <h2>{% if kind == 'repository' %}Fuente GitHub{% elif kind == 'container_image' %}Imagen de contenedor{% elif kind == 'domain' %}Dominio{% elif kind == 'ip_address' %}Alcance IP{% else %}Servicio web{% endif %}</h2>
+    <h2>{% if kind == 'repository' %}{% translate "GitHub source" %}{% elif kind == 'container_image' %}{% translate "Container image" %}{% elif kind == 'domain' %}{% translate "Domain" %}{% elif kind == 'ip_address' %}{% translate "IP scope" %}{% else %}{% translate "Web service" %}{% endif %}</h2>
     <div class="form-grid">{% include "web/partials/form_fields.html" with form=source_form only %}</div>
-    <div class="form-actions"><button class="button button--primary" type="submit">Guardar activo</button><a class="button button--secondary" href="{% if asset %}{% url 'web-asset-detail' asset.pk %}{% else %}{% url 'assets' %}{% endif %}">Cancelar</a></div>
+    <div class="form-actions"><button class="button button--primary" type="submit">{% translate "Save asset" %}</button><a class="button button--secondary" href="{% if asset %}{% url 'web-asset-detail' asset.pk %}{% else %}{% url 'assets' %}{% endif %}">{% translate "Cancel" %}</a></div>
   </form>
 {% endblock %}

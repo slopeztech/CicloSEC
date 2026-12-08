@@ -13,6 +13,7 @@ from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import BooleanField, Case, F, Q, Value, When
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.translation import gettext, gettext_noop
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 from rest_framework.exceptions import PermissionDenied as DRFPermissionDenied
@@ -33,6 +34,7 @@ from ciclosec.assets.models import (
     IPTarget,
     Repository,
     WebTarget,
+    WebVerificationEvent,
 )
 from ciclosec.assets.services import (
     record_asset_write,
@@ -104,9 +106,37 @@ from ciclosec.web.forms import (
     SBOMFilterForm,
     WebTargetForm,
 )
+from ciclosec.web.labels import (
+    ASSET_ENVIRONMENT_LABELS,
+    ASSET_EXPOSURE_LABELS,
+    ASSET_KIND_LABELS,
+    PROVIDER_LABELS,
+    display_label,
+    provider_warning,
+    review_error_message,
+)
+from ciclosec.web.preferences import InterfacePreferenceForm, preference_initial
 
 PAGE_SIZE = 25
 logger = logging.getLogger(__name__)
+
+IP_AUTHORIZATION_LABELS = {
+    "authorized": gettext_noop("Authorization granted"),
+    "revoked": gettext_noop("Authorization revoked"),
+    "scope_changed": gettext_noop("Scope changed"),
+}
+WEB_VERIFICATION_LABELS: dict[str, str] = {
+    WebVerificationEvent.Outcome.CHALLENGE: gettext_noop("Challenge created"),
+    WebVerificationEvent.Outcome.VERIFIED: gettext_noop("Verified"),
+    WebVerificationEvent.Outcome.MISMATCH: gettext_noop("Challenge not found"),
+    WebVerificationEvent.Outcome.ERROR: gettext_noop("Verification unavailable"),
+    WebVerificationEvent.Outcome.STALE: gettext_noop("Challenge changed or expired"),
+    WebVerificationEvent.Outcome.SOURCE_CHANGED: gettext_noop("Source changed"),
+}
+WEB_VERIFICATION_METHOD_LABELS: dict[str, str] = {
+    WebTarget.Method.DNS: "DNS TXT",
+    WebTarget.Method.HTTPS: gettext_noop("HTTPS file"),
+}
 
 
 def _require_operator(request: HttpRequest) -> None:
@@ -118,18 +148,20 @@ def _require_operator(request: HttpRequest) -> None:
 @login_required
 @require_http_methods(["GET", "POST"])
 def configuration(request: HttpRequest) -> HttpResponse:
-    if not request.user.is_active or not request.user.is_superuser:
+    if not request.user.is_active:
         raise PermissionDenied
 
     if request.method == "POST":
+        if not request.user.is_superuser:
+            raise PermissionDenied
         key = request.POST.get("option", "")
         if key not in SETTINGS_OPTIONS:
-            return HttpResponse("Opción de configuración no disponible.", status=400)
+            return HttpResponse(gettext("Configuration option unavailable."), status=400)
         form = ConfigurationOptionForm(
             request.POST, key=key, revision=0, value=None, prefix=key.replace(".", "-")
         )
         if not form.is_valid():
-            return HttpResponse("Revisa el valor y confirma el cambio.", status=400)
+            return HttpResponse(gettext("Check the value and confirm the change."), status=400)
         try:
             revision = update_configuration(
                 actor=request.user,
@@ -139,24 +171,36 @@ def configuration(request: HttpRequest) -> HttpResponse:
                 base=settings.CICLOSEC_CONFIG,
             )
         except ConfigurationConflict:
-            return HttpResponse("La configuración cambió; recarga la página.", status=409)
+            return HttpResponse(gettext("Configuration changed; reload the page."), status=409)
         except ConfigurationError:
-            return HttpResponse("El valor no es válido para esta configuración.", status=400)
+            return HttpResponse(gettext("The value is invalid for this setting."), status=400)
         except (DatabaseError, ConfigurationState.DoesNotExist):
             logger.error("Configuration storage is unavailable or missing its state.")
-            return HttpResponse("La configuración no está disponible.", status=503)
+            return HttpResponse(gettext("Configuration is unavailable."), status=503)
         if revision == form.cleaned_data["revision"]:
-            messages.info(request, "El valor no cambió; no se creó un evento de auditoría.")
+            messages.info(request, gettext("The value did not change; no audit event was created."))
         else:
-            messages.success(request, "Cambio guardado y registrado en la auditoría.")
+            messages.success(request, gettext("Change saved and recorded in the audit log."))
         return redirect("settings")
+
+    return render_configuration(request)
+
+
+def render_configuration(
+    request: HttpRequest, preference_form: InterfacePreferenceForm | None = None, status: int = 200
+) -> HttpResponse:
+    if preference_form is None:
+        preference_form = InterfacePreferenceForm(initial=preference_initial(request))
+    context: dict[str, Any] = {"active_nav": "settings", "preference_form": preference_form}
+    if not request.user.is_superuser:
+        return render(request, "web/settings.html", context, status=status)
 
     try:
         revision, config = configuration_snapshot(settings.CICLOSEC_CONFIG)
         beat_instances = beat_instance_statuses(revision)
     except (DatabaseError, ConfigurationError, ConfigurationState.DoesNotExist):
         logger.error("Configuration storage or its contents are unavailable.")
-        return HttpResponse("La configuración no está disponible.", status=503)
+        return HttpResponse(gettext("Configuration is unavailable."), status=503)
     values = config.model_dump(mode="python")
     forms: list[dict[str, object]] = []
     provider_forms: list[dict[str, object]] = []
@@ -183,28 +227,26 @@ def configuration(request: HttpRequest) -> HttpResponse:
             {
                 "key": key,
                 "group": {
-                    "scanning": "Escaneos",
-                    "docker": "Imágenes locales",
-                    "intelligence": "Inteligencia",
-                    "notifications": "Notificaciones",
+                    "scanning": gettext("Scans"),
+                    "docker": gettext("Local images"),
+                    "intelligence": gettext("Intelligence"),
+                    "notifications": gettext("Notifications"),
                     "mcp": "MCP",
-                }.get(key.split(".")[0], "Otras opciones"),
+                }.get(key.split(".")[0], gettext("Other options")),
                 "form": ConfigurationOptionForm(
                     key=key, revision=revision, value=current, prefix=key.replace(".", "-")
                 ),
             }
         )
-    return render(
-        request,
-        "web/settings.html",
+    context.update(
         {
-            "active_nav": "settings",
             "revision": revision,
             "options": forms,
             "provider_options": provider_forms,
             "beat_instances": beat_instances,
-        },
+        }
     )
+    return render(request, "web/settings.html", context, status=status)
 
 
 def _page(request: HttpRequest, queryset: Any) -> Any:
@@ -242,6 +284,15 @@ def assets(request: HttpRequest) -> HttpResponse:
         {
             "active_nav": "assets",
             "page": page,
+            "asset_rows": [
+                {
+                    "asset": asset,
+                    "kind_label": display_label(ASSET_KIND_LABELS, asset.kind),
+                    "environment_label": display_label(ASSET_ENVIRONMENT_LABELS, asset.environment),
+                    "exposure_label": display_label(ASSET_EXPOSURE_LABELS, asset.exposure),
+                }
+                for asset in page
+            ],
             "pagination": _page_links(request, page),
             "form": form,
         },
@@ -280,19 +331,35 @@ def asset_detail(request: HttpRequest, pk: int) -> HttpResponse:
         {
             "active_nav": "assets",
             "asset": asset,
+            "kind_label": display_label(ASSET_KIND_LABELS, asset.kind),
+            "environment_label": display_label(ASSET_ENVIRONMENT_LABELS, asset.environment),
+            "exposure_label": display_label(ASSET_EXPOSURE_LABELS, asset.exposure),
             "web_target": web_target,
             "ip_target": ip_target,
-            "ip_authorization_events": (
-                IPAuthorizationEvent.objects.filter(asset_id_snapshot=asset.pk).order_by(
-                    "-created_at", "-id"
-                )[:20]
-                if ip_target
-                else []
-            ),
+            "ip_authorization_events": [
+                {
+                    "event": event,
+                    "outcome_label": display_label(IP_AUTHORIZATION_LABELS, event.outcome),
+                }
+                for event in (
+                    IPAuthorizationEvent.objects.filter(asset_id_snapshot=asset.pk).order_by(
+                        "-created_at", "-id"
+                    )[:20]
+                    if ip_target
+                    else []
+                )
+            ],
             "openapi_document": openapi_document,
-            "verification_events": (
-                asset.verification_events.all()[:20] if web_target is not None else []
-            ),
+            "verification_events": [
+                {
+                    "event": event,
+                    "outcome_label": display_label(WEB_VERIFICATION_LABELS, event.outcome),
+                    "method_label": display_label(WEB_VERIFICATION_METHOD_LABELS, event.method),
+                }
+                for event in (
+                    asset.verification_events.all()[:20] if web_target is not None else []
+                )
+            ],
             "scans": scans,
             "manual_scans_enabled": manual_scans_enabled,
             "scanner_network_authorized": scanner_network_authorized,
@@ -323,28 +390,30 @@ def change_scan_schedule(request: HttpRequest, pk: int) -> HttpResponse:
         request, pk=str(pk), audit_channel="dashboard"
     )
     if response.status_code == 403 and response.data.get("code") == OPERATOR_REVOKED:
-        return HttpResponse("La cuenta ya no tiene permisos de operador.", status=403)
+        return HttpResponse(gettext("The account no longer has operator permissions."), status=403)
     if response.status_code == 202:
-        messages.success(request, "Programación habilitada y primer escaneo solicitado.")
+        messages.success(request, gettext("Schedule enabled and first scan requested."))
     elif response.status_code == 200:
-        messages.success(request, "Programación deshabilitada; no se cancelan escaneos activos.")
+        messages.success(request, gettext("Schedule disabled; active scans are not cancelled."))
     elif response.status_code == 503:
-        messages.error(request, "Programación habilitada, pero no se pudo confirmar el envío.")
+        messages.error(request, gettext("Schedule enabled, but delivery could not be confirmed."))
     elif response.status_code == 409:
         messages.error(
             request,
-            "La fuente cambió, ya existe un escaneo activo o la programación está habilitada.",
+            gettext("The source changed, a scan is already active or the schedule is enabled."),
         )
     elif response.status_code == 429:
-        messages.error(request, "La cola está llena; no se habilitó la programación.")
+        messages.error(request, gettext("The queue is full; the schedule was not enabled."))
     elif response.status_code == 400:
-        messages.error(request, "Revisa la confirmación y la configuración del activo.")
+        messages.error(request, gettext("Check the confirmation and the asset configuration."))
     elif (
         response.status_code == 403
         and response.data.get("code")
         == ScanRun.Diagnostic.REPOSITORY_SCANNER_NETWORK_NOT_AUTHORIZED
     ):
-        messages.error(request, "Autorización de red para escáneres de repositorios deshabilitada.")
+        messages.error(
+            request, gettext("Network authorization for repository scanners is disabled.")
+        )
     else:
         return response
     return redirect("web-asset-detail", pk=pk)
@@ -357,7 +426,7 @@ def asset_edit(request: HttpRequest, pk: int | None = None) -> HttpResponse:
     asset = get_object_or_404(Asset, pk=pk) if pk is not None else None
     kind = asset.kind if asset else request.GET.get("kind", Asset.Kind.REPOSITORY)
     if kind not in Asset.Kind.values:
-        return HttpResponse("Tipo de activo no válido.", status=400)
+        return HttpResponse(gettext("Invalid asset type."), status=400)
     source: Repository | ContainerImage | WebTarget | IPTarget | None = None
     if asset:
         if kind == Asset.Kind.REPOSITORY:
@@ -444,7 +513,7 @@ def asset_edit(request: HttpRequest, pk: int | None = None) -> HttpResponse:
                             saved_source.save()
                 except IntegrityError:
                     source_form.add_error(
-                        None, "No se pudo guardar el activo por un conflicto de datos."
+                        None, gettext("The asset could not be saved due to a data conflict.")
                     )
                 else:
                     record_asset_write(
@@ -459,12 +528,14 @@ def asset_edit(request: HttpRequest, pk: int | None = None) -> HttpResponse:
                         created=source is None,
                         channel="dashboard",
                     )
-                    messages.success(request, "Activo guardado correctamente.")
+                    messages.success(request, gettext("Asset saved successfully."))
                     return redirect("web-asset-detail", pk=saved_asset.pk)
         except DRFPermissionDenied as error:
             if not isinstance(error.detail, dict) or error.detail.get("code") != OPERATOR_REVOKED:
                 raise
-            return HttpResponse("La cuenta ya no tiene permisos de operador.", status=403)
+            return HttpResponse(
+                gettext("The account no longer has operator permissions."), status=403
+            )
     return render(
         request,
         "web/asset_form.html",
@@ -489,17 +560,21 @@ def web_target_verification(request: HttpRequest, pk: int, operation: str) -> Ht
     response = WebTargetViewSet.as_view({"post": operation})(request, pk=str(target.pk))
     if response.status_code == 200:
         if operation == "challenge":
-            messages.success(request, "Desafío creado. Publícalo y solicita la comprobación.")
+            messages.success(
+                request, gettext("Challenge created. Publish it and request verification.")
+            )
         else:
-            messages.success(request, "Propiedad verificada durante 30 días.")
+            messages.success(request, gettext("Ownership verified for 30 days."))
     elif response.status_code == 422:
-        messages.error(request, "No se encontró el valor exacto del desafío.")
+        messages.error(request, gettext("The exact challenge value was not found."))
     elif response.status_code == 503:
-        messages.error(request, "No se pudo completar la comprobación de forma segura.")
+        messages.error(request, gettext("Verification could not be completed safely."))
     elif response.status_code == 409:
-        messages.error(request, "El desafío caducó o la fuente cambió; genera uno nuevo.")
+        messages.error(
+            request, gettext("The challenge expired or the source changed; create a new one.")
+        )
     elif response.status_code == 400:
-        messages.error(request, "Selecciona un método y confirma la operación.")
+        messages.error(request, gettext("Select a method and confirm the operation."))
     else:
         return response
     return redirect("web-asset-detail", pk=pk)
@@ -515,11 +590,15 @@ def web_target_openapi(request: HttpRequest, pk: int) -> HttpResponse:
         request, pk=str(target.pk), audit_channel="dashboard"
     )
     if response.status_code == 200:
-        messages.success(request, "Documento OpenAPI actualizado.")
+        messages.success(request, gettext("OpenAPI document updated."))
     elif response.status_code == 400:
-        messages.error(request, "Documento inválido, demasiado grande o con referencias externas.")
+        messages.error(
+            request, gettext("Document invalid, too large or contains external references.")
+        )
     elif response.status_code == 409:
-        messages.error(request, "El alcance cambió. Revísalo antes de actualizar el documento.")
+        messages.error(
+            request, gettext("The scope changed. Review it before updating the document.")
+        )
     else:
         return response
     return redirect("web-asset-detail", pk=pk)
@@ -533,29 +612,32 @@ def request_scan(request: HttpRequest, pk: int) -> HttpResponse:
     asset = get_object_or_404(Asset, pk=pk)
     live_request = request.headers.get("X-CicloSec-Live") == "dashboard"
     if request.POST.get("asset") != str(pk):
+        detail = gettext("The specified asset does not match.")
         if live_request:
-            return JsonResponse({"detail": "El activo indicado no coincide."}, status=400)
-        return HttpResponse("El activo indicado no coincide.", status=400)
+            return JsonResponse({"detail": detail}, status=400)
+        return HttpResponse(detail, status=400)
     response = ScanRunViewSet.as_view({"post": "create"})(request, audit_channel="dashboard")
     if response.status_code == 404:
-        detail = "El activo ya no existe."
+        detail = gettext("The asset no longer exists.")
         if live_request:
             return JsonResponse({"detail": detail}, status=404)
         return HttpResponse(detail, status=404)
     if response.status_code == 403 and response.data.get("code") == OPERATOR_REVOKED:
-        detail = "La cuenta ya no tiene permisos de operador."
+        detail = gettext("The account no longer has operator permissions.")
         if live_request:
             return JsonResponse({"detail": detail}, status=403)
         return HttpResponse(detail, status=403)
     if response.status_code == 202:
         scan_id = response.data["id"]
-        detail = f"Escaneo #{scan_id} solicitado."
+        detail = gettext("Scan #%(scan_id)s requested.") % {"scan_id": scan_id}
         if live_request:
             return JsonResponse({"detail": detail, "scan_id": scan_id}, status=202)
         messages.success(request, detail)
         return redirect("web-scan-detail", pk=response.data["id"])
     if response.status_code == 503:
-        detail = "No se pudo confirmar el envío. Revisa el escaneo y el worker antes de actuar."
+        detail = gettext(
+            "Delivery could not be confirmed. Check the scan and worker before acting."
+        )
         if live_request:
             return JsonResponse(
                 {"detail": detail, "scan_id": response.data["scan_id"]},
@@ -571,17 +653,17 @@ def request_scan(request: HttpRequest, pk: int) -> HttpResponse:
             response.data.get("code")
             == ScanRun.Diagnostic.REPOSITORY_SCANNER_NETWORK_NOT_AUTHORIZED
         ):
-            detail = "Autorización de red para escáneres de repositorios deshabilitada."
+            detail = gettext("Network authorization for repository scanners is disabled.")
         else:
-            detail = "Los escaneos bajo demanda están deshabilitados."
+            detail = gettext("On-demand scans are disabled.")
     elif response.status_code == 409:
-        detail = "Ya hay un escaneo activo para este activo. Consulta su historial."
+        detail = gettext("There is already an active scan for this asset. Check its history.")
     elif response.status_code == 429:
-        detail = "La cola de escaneos está llena. Revisa el historial antes de reintentar."
+        detail = gettext("The scan queue is full. Check history before retrying.")
     else:
-        detail = (
-            "No se pudo solicitar el escaneo. Comprueba que el activo y su fuente estén "
-            "habilitados y autorizados en la configuración."
+        detail = gettext(
+            "The scan could not be requested. Check that the asset and its source are "
+            "enabled and authorized in the configuration."
         )
     if live_request:
         payload: dict[str, object] = {"detail": detail}
@@ -718,7 +800,7 @@ def review_finding_view(request: HttpRequest, pk: int) -> HttpResponse:
     finding = get_object_or_404(visible_findings(request.user.pk), pk=pk)
     form = FindingDecisionForm(request.POST)
     if not form.is_valid():
-        messages.error(request, "Revisa el estado, el responsable y el motivo.")
+        messages.error(request, gettext("Check the status, assignee and reason."))
         return redirect("web-finding-detail", pk=finding.pk)
     try:
         review_finding(
@@ -732,11 +814,13 @@ def review_finding_view(request: HttpRequest, pk: int) -> HttpResponse:
             expires_at=form.cleaned_data["expires_at"],
         )
     except FindingDecisionError as error:
-        messages.error(request, str(error))
+        messages.error(request, review_error_message(str(error)))
         return redirect("web-finding-detail", pk=finding.pk)
     except PermissionDenied:
-        return HttpResponse("No tienes permiso para revisar este proyecto.", status=403)
-    messages.success(request, "La decisión humana quedó registrada.")
+        return HttpResponse(
+            gettext("You do not have permission to review this project."), status=403
+        )
+    messages.success(request, gettext("The human decision was recorded."))
     return redirect("web-finding-detail", pk=finding.pk)
 
 
@@ -755,13 +839,13 @@ def sbom(request: HttpRequest) -> HttpResponse:
         asset = form.cleaned_data["asset"]
         scan_id = form.cleaned_data["scan_id"]
         if scan_id and not asset.scan_runs.filter(pk=scan_id).exists():
-            form.add_error("scan_id", "El escaneo no pertenece a este activo.")
+            form.add_error("scan_id", gettext("The scan does not belong to this asset."))
         else:
             page_number = request.GET.get("page", "1")
             try:
                 number = max(1, int(page_number))
             except ValueError:
-                form.add_error(None, "La página indicada no es válida.")
+                form.add_error(None, gettext("The specified page is invalid."))
             else:
                 result = list_asset_components(
                     asset_id=asset.pk,
@@ -862,9 +946,9 @@ def ip_target_authorization(request: HttpRequest, pk: int) -> HttpResponse:
     target = get_object_or_404(IPTarget, asset_id=pk)
     response = IPTargetViewSet.as_view({"post": "authorization"})(request, pk=str(target.pk))
     if response.status_code == 200:
-        messages.success(request, "Autorización IP actualizada y auditada.")
+        messages.success(request, gettext("IP authorization updated and audited."))
     elif response.status_code == 400:
-        messages.error(request, "Revisa la confirmación, el alcance y la referencia.")
+        messages.error(request, gettext("Check the confirmation, scope and reference."))
     else:
         return response
     return redirect("web-asset-detail", pk=pk)
@@ -890,7 +974,7 @@ def scan_detail(request: HttpRequest, pk: int) -> HttpResponse:
             "scan": scan,
             "port_page": port_page,
             "port_pagination": _page_links(request, port_page) if port_page else None,
-            "diagnostic_messages": scan_diagnostic_messages(scan),
+            "diagnostic_messages": [gettext(message) for message in scan_diagnostic_messages(scan)],
             "dispatch_uncertain": (
                 scan.status == ScanRun.Status.QUEUED
                 and isinstance(scan.metadata, dict)
@@ -918,15 +1002,15 @@ def cancel_queued_scan(request: HttpRequest, pk: int) -> HttpResponse:
         request, pk=str(pk), audit_channel="dashboard"
     )
     if response.status_code == 403 and response.data.get("code") == OPERATOR_REVOKED:
-        return HttpResponse("La cuenta ya no tiene permisos de operador.", status=403)
+        return HttpResponse(gettext("The account no longer has operator permissions."), status=403)
     if response.status_code == 200:
-        messages.success(request, "Escaneo en cola cancelado. No se ha iniciado otro escaneo.")
+        messages.success(request, gettext("Queued scan cancelled. No other scan has started."))
     elif response.status_code == 202:
-        messages.success(request, "Cancelación solicitada; espera a que el proceso se detenga.")
+        messages.success(request, gettext("Cancellation requested; wait for the process to stop."))
     elif response.status_code == 400:
-        messages.error(request, "Confirma que deseas cancelar el escaneo en cola.")
+        messages.error(request, gettext("Confirm that you want to cancel the queued scan."))
     elif response.status_code == 409:
-        messages.error(request, "El escaneo ya no está en cola o podría haber comenzado.")
+        messages.error(request, gettext("The scan is no longer queued or may have started."))
     else:
         return response
     return redirect("web-scan-detail", pk=pk)
@@ -936,9 +1020,13 @@ def cancel_queued_scan(request: HttpRequest, pk: int) -> HttpResponse:
 @login_required
 def intelligence(request: HttpRequest) -> HttpResponse:
     can_sync = request.user.is_active and (request.user.is_staff or request.user.is_superuser)
+    provider_choices = [
+        (provider, display_label(PROVIDER_LABELS, provider))
+        for provider, _ in AdvisoryRecord.Provider.choices
+    ]
     sources = [
         {"label": label, "freshness": get_source_freshness(provider)}
-        for provider, label in AdvisoryRecord.Provider.choices
+        for provider, label in provider_choices
     ]
     runs = SyncRun.objects.order_by("-started_at", "-id")[:20]
     return render(
@@ -947,7 +1035,7 @@ def intelligence(request: HttpRequest) -> HttpResponse:
         {
             "active_nav": "intelligence",
             "sources": sources,
-            "provider_choices": AdvisoryRecord.Provider.choices,
+            "provider_choices": provider_choices,
             "runs": runs,
             "can_sync": can_sync,
             "manual_sync": get_manual_sync_status(actor=request.user) if can_sync else None,
@@ -974,6 +1062,7 @@ def intelligence_provider(request: HttpRequest, provider: str) -> HttpResponse:
 
     records = AdvisoryRecord.objects.filter(provider=provider)
     runs = SyncRun.objects.filter(provider=provider).order_by("-started_at", "-id")
+    freshness = get_source_freshness(provider)
     distribution_sources = {
         "debian_osv": (
             "Debian",
@@ -1006,8 +1095,9 @@ def intelligence_provider(request: HttpRequest, provider: str) -> HttpResponse:
         {
             "active_nav": "intelligence",
             "provider": provider,
-            "provider_label": labels[provider],
-            "freshness": get_source_freshness(provider),
+            "provider_label": display_label(PROVIDER_LABELS, provider),
+            "freshness": freshness,
+            "latest_warning": provider_warning(freshness.last_error),
             "version": version,
             "distribution_source": distribution_sources.get(provider),
             "osv_review_required": (
@@ -1017,7 +1107,10 @@ def intelligence_provider(request: HttpRequest, provider: str) -> HttpResponse:
             "record_count": records.count(),
             "active_record_count": records.filter(is_active=True).count(),
             "run_count": runs.count(),
-            "runs": runs[:50],
+            "runs": [
+                {"run": run, "warning": provider_warning(run.error_summary)}
+                for run in runs[:50]
+            ],
         },
     )
 
@@ -1035,12 +1128,12 @@ def request_intelligence_update(request: HttpRequest) -> HttpResponse:
             provider=request.POST.get("provider") or None,
         )
     except ManualSyncConfirmationRequired:
-        messages.error(request, "Confirma que deseas consultar las fuentes externas.")
+        messages.error(request, gettext("Confirm that you want to query external sources."))
     except ManualSyncProviderInvalid:
-        messages.error(request, "Selecciona un proveedor de inteligencia válido.")
+        messages.error(request, gettext("Select a valid intelligence provider."))
     except (DatabaseError, ManualSyncUnavailable):
         messages.error(
-            request, "No se pudo verificar la solicitud; revisa el estado antes de repetir."
+            request, gettext("The request could not be verified; check its status before retrying.")
         )
     else:
         providers = result["providers"]
@@ -1049,14 +1142,20 @@ def request_intelligence_update(request: HttpRequest) -> HttpResponse:
             or item["error"] in {"followup_delivery_pending", "followup_delivery_uncertain"}
             for item in providers
         ):
-            messages.error(request, "Algún envío no se pudo confirmar; revisa el estado.")
+            messages.error(
+                request, gettext("Some deliveries could not be confirmed; check their status.")
+            )
         elif any(item["duplicate"] for item in providers):
             messages.warning(
                 request,
-                "Algunos proveedores ya tenían una solicitud activa; revisa el estado de cada uno.",
+                gettext(
+                    "Some providers already had an active request; check each provider's status."
+                ),
             )
         else:
-            messages.success(request, "Solicitudes enviadas; revisa su progreso por proveedor.")
+            messages.success(
+                request, gettext("Requests sent; check the progress of each provider.")
+            )
     return redirect("intelligence")
 
 

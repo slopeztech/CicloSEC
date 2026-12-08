@@ -1,6 +1,7 @@
 (() => {
   "use strict";
 
+  const messages = document.getElementById("ui-translations").dataset;
   const status = document.getElementById("page-live-status") ||
     document.getElementById("dashboard-live-sync");
   const isDashboard = Boolean(document.getElementById("dashboard-live-content"));
@@ -43,7 +44,8 @@
       for (const badge of badges) {
         const value = counts[badge.dataset.navigationCount];
         const link = badge.closest("a");
-        const description = `${value} ${link.dataset.countDescription}`;
+        const label = value === 1 ? link.dataset.countOne : link.dataset.countOther;
+        const description = `${value} ${label}`;
         badge.textContent = String(value);
         badge.title = description;
         if (badge.dataset.navigationCount === "running_scans") badge.hidden = value === 0;
@@ -51,7 +53,7 @@
       }
       if (countsStatus) countsStatus.hidden = true;
     } catch (error) {
-      console.error("No se pudieron actualizar los contadores de navegación.", error);
+      console.error("Could not update navigation counts.", error);
       if (countsStatus) countsStatus.hidden = false;
     } finally {
       countsInFlight = false;
@@ -88,7 +90,7 @@
     const current = content();
     if (!current || dirty || current.contains(document.activeElement)) {
       pending = true;
-      setStatus("Actualización pendiente mientras editas o interactúas con la página.");
+      setStatus(messages.refreshPending);
       return;
     }
     if (inFlight) {
@@ -115,10 +117,10 @@
       }
       current.replaceWith(next);
       rememberFields();
-      setStatus(fallback ? "Actualización de respaldo activa." : "Actualización en directo activa.");
+      setStatus(fallback ? messages.fallbackActive : messages.liveActive);
     } catch (error) {
-      console.error("No se pudieron actualizar los datos.", error);
-      setStatus("No se pudieron actualizar los datos; se reintentará automáticamente.");
+      console.error("Could not refresh data.", error);
+      setStatus(messages.refreshFailed);
       startFallback();
     } finally {
       inFlight = false;
@@ -144,7 +146,7 @@
 
   function startFallback() {
     if (fallback) return;
-    setStatus("Conexión en directo interrumpida; actualización de respaldo activa.");
+    setStatus(messages.liveInterrupted);
     if (status) status.dataset.liveMode = "fallback";
     fallback = setInterval(scheduleRefresh, 10_000);
     scheduleRefresh();
@@ -160,7 +162,7 @@
       if (fallback) clearInterval(fallback);
       fallback = undefined;
       if (status) status.dataset.liveMode = "live";
-      setStatus("Actualización en directo activa.");
+      setStatus(messages.liveActive);
       scheduleRefresh();
     });
     connection.addEventListener("changed", scheduleRefresh);

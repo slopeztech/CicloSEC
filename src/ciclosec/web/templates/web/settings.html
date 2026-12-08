@@ -1,42 +1,66 @@
 {% extends "web/base.html" %}
-{% block title %}Configuración · CicloSec{% endblock %}
+{% load i18n %}
+{% block title %}{% translate "Settings" %} · CicloSec{% endblock %}
 {% block content %}
-  {% include "web/partials/page_heading.html" with eyebrow="Administración" title="Configuración" description="Opciones operativas accesibles únicamente a superadministradores." only %}
-  <div class="content-tabs" data-tabs data-tab-key="settings-sections" data-tabs-label="Secciones de configuración">
-  <section class="panel" data-tab-panel data-tab-title="Estado operativo" data-tab-icon="icon-dashboard">
-    <h2>Estado de aplicación</h2>
-    <p>Revisión deseada: {{ revision }}.</p>
+  {% translate "Settings" as settings_title %}
+  {% translate "Personal preferences and, for superusers, operational settings." as settings_description %}
+  {% include "web/partials/page_heading.html" with title=settings_title description=settings_description only %}
+  <div class="content-tabs" data-tabs data-tab-key="settings-sections" data-tabs-label="{% translate 'Settings sections' %}"{% if request.GET.section == 'interface' or preference_form.errors %} data-initial-tab="interface"{% endif %}>
+  {% if user.is_superuser %}
+  <section class="panel" data-tab-panel data-tab-title="{% translate 'Operational status' %}" data-tab-icon="icon-dashboard">
+    <h2>{% translate "Application status" %}</h2>
+    <p>{% blocktranslate %}Desired revision: {{ revision }}.{% endblocktranslate %}</p>
     <ul class="field-help">
-      <li>Web: <strong>Desconocido</strong></li>
-      <li>Workers: <strong>Desconocido</strong></li>
-      <li>Beat: {% if beat_instances %}últimas señales abajo{% else %}<strong>Desconocido</strong>{% endif %}</li>
-      <li>MCP externo: <strong>Desconocido</strong></li>
+      <li>Web: <strong>{% translate "Unknown status" %}</strong></li>
+      <li>{% translate "Workers" %}: <strong>{% translate "Unknown status" %}</strong></li>
+      <li>Beat: {% if beat_instances %}{% translate "latest signals below" %}{% else %}<strong>{% translate "Unknown status" %}</strong>{% endif %}</li>
+      <li>{% translate "External MCP" %}: <strong>{% translate "Unknown status" %}</strong></li>
     </ul>
-    <h3>Señales observadas de Beat</h3>
+    <h3>{% translate "Observed Beat signals" %}</h3>
     {% if beat_instances %}
       <ul class="field-help">
         {% for item in beat_instances %}
-          <li><code>{{ item.instance.id }}</code> · revisión de arranque {{ item.instance.revision }} · última señal {{ item.instance.last_seen_at|date:"DATETIME_FORMAT" }} ·
-            {% if item.status == "matching" %}señal reciente, revisión coincidente{% elif item.status == "pending" %}señal reciente, revisión anterior: reinicio pendiente{% else %}estado desconocido{% endif %}
+          <li><code>{{ item.instance.id }}</code> · {% blocktranslate with revision=item.instance.revision %}startup revision {{ revision }}{% endblocktranslate %} · {% blocktranslate with date=item.instance.last_seen_at|date:"DATETIME_FORMAT" %}last signal {{ date }}{% endblocktranslate %} ·
+            {% if item.status == "matching" %}{% translate "recent signal, matching revision" %}{% elif item.status == "pending" %}{% translate "recent signal, previous revision: restart pending" %}{% else %}{% translate "status unknown" %}{% endif %}
           </li>
         {% endfor %}
       </ul>
-    {% else %}<p class="field-help">No hay señales registradas; el estado es desconocido.</p>{% endif %}
-    <p class="field-help">Estados calculados al cargar esta página; recárgala para actualizarlos. Se muestran hasta 50 señales. Una señal reciente solo confirma una iteración anterior del programador, no que siga activo ni que otras instancias estén actualizadas. Las instancias antiguas o sin señal, y otras instancias que no informan, permanecen desconocidas. La revisión identifica los overrides de arranque, no verifica que el YAML sea igual en todos los procesos.</p>
-    <p class="field-help">No se puede verificar qué versión usan web, workers o servidores MCP externos. Comprueba los trabajos en curso antes de reiniciar manualmente los procesos afectados. No inicies Beat sin revisar sus tareas programadas. MCP debe reiniciarse en su entorno de ejecución.</p>
-    <p class="field-help">Para revisar los servicios y la actividad del worker en Docker:</p>
+    {% else %}<p class="field-help">{% translate "No signals recorded; status is unknown." %}</p>{% endif %}
+    <p class="field-help">{% translate "Statuses are calculated when this page loads; reload it to refresh them. Up to 50 signals are shown. A recent signal only confirms a previous scheduler iteration, not that it remains active or that other instances are up to date. Old or missing signals and instances that do not report remain unknown. The revision identifies startup overrides; it does not verify that YAML is identical across processes." %}</p>
+    <p class="field-help">{% translate "The version used by web, workers or external MCP servers cannot be verified. Check running jobs before manually restarting affected processes. Do not start Beat without reviewing its scheduled tasks. MCP must be restarted in its runtime environment." %}</p>
+    <p class="field-help">{% translate "To inspect services and worker activity in Docker:" %}</p>
     <pre class="code-block"><code>docker compose ps
 docker compose exec worker celery -A ciclosec.project inspect active
 docker compose exec worker celery -A ciclosec.project inspect reserved</code></pre>
-    <p class="field-help">Si no hay trabajos activos ni pendientes y corresponde reiniciarlos: <code>docker compose restart web worker</code>. Comprueba también la cola y los escaneos en curso antes de hacerlo. Este comando no inicia Beat ni reinicia MCP externo.</p>
-    <p class="field-help">Los cambios no detienen procesos o solicitudes ya iniciados. Las opciones de idioma, cuentas y otras capacidades todavía no están disponibles en esta sección.</p>
-    <p class="field-help">Las notificaciones solo funcionan para canales ya configurados. Usar bases locales no impide toda comunicación de red.</p>
+    <p class="field-help">{% blocktranslate %}If there are no active or pending jobs and a restart is appropriate: <code>docker compose restart web worker</code>. Also check the queue and ongoing scans first. This command does not start Beat or restart external MCP.{% endblocktranslate %}</p>
+    <p class="field-help">{% translate "Changes do not stop processes or requests already started. Account settings and other capabilities are not yet available in this section." %}</p>
+    <p class="field-help">{% translate "Notifications only work for channels already configured. Using local databases does not prevent all network communication." %}</p>
   </section>
-  <section class="panel" data-tab-panel data-tab-title="Opciones" data-tab-icon="icon-settings">
-    <h2>Opciones disponibles</h2>
-    <p class="field-help">Cada cambio requiere confirmación y queda registrado. Los valores efectivos combinan el YAML con las sobrescrituras persistentes; no introduzcas credenciales aquí.</p>
+  {% endif %}
+  <section class="panel" data-tab-panel data-tab-id="interface" data-tab-title="{% translate 'Interface' %}" data-tab-icon="icon-palette" data-card-help="{% translate 'Choose the dashboard language and color theme for your account. API and background processes do not use these preferences.' %}">
+    <h2>{% translate "Interface preferences" %}</h2>
+    <p>{% translate "These preferences apply to your account on every device." %}</p>
+    <p class="field-help">{% translate "Translation is in progress. Some dashboard sections are still displayed in Spanish." %}</p>
+    <form method="post" action="{% url 'interface-preferences' %}">
+      {% csrf_token %}
+      <div class="form-grid">
+        {% for field in preference_form %}
+          <div class="form-field">
+            {{ field.label_tag }}
+            {{ field }}
+            {% if field.errors %}<div class="field-errors" role="alert">{{ field.errors }}</div>{% endif %}
+          </div>
+        {% endfor %}
+      </div>
+      <button class="button button--primary" type="submit">{% translate "Save preferences" %}</button>
+    </form>
+  </section>
+  {% if user.is_superuser %}
+  <section class="panel" data-tab-panel data-tab-title="{% translate 'Options' %}" data-tab-icon="icon-settings">
+    <h2>{% translate "Available options" %}</h2>
+    <p class="field-help">{% translate "Every change requires confirmation and is recorded. Effective values combine YAML with persistent overrides; do not enter credentials here." %}</p>
     {% regroup options by group as option_groups %}
-    <div class="content-tabs content-tabs--nested" data-tabs data-tab-key="settings-options" data-tabs-label="Grupos de opciones">
+    <div class="content-tabs content-tabs--nested" data-tabs data-tab-key="settings-options" data-tabs-label="{% translate 'Option groups' %}">
       {% for group in option_groups %}
         <section class="option-tab" data-tab-panel data-tab-title="{{ group.grouper }}" data-tab-icon="icon-settings">
           <h3>{{ group.grouper }}</h3>
@@ -45,13 +69,14 @@ docker compose exec worker celery -A ciclosec.project inspect reserved</code></p
       {% endfor %}
     </div>
   </section>
-  <section class="panel" data-tab-panel data-tab-title="Programación de inteligencia" data-tab-icon="icon-intelligence">
-    <h2>Programación de inteligencia</h2>
-    <p class="field-help">Estos controles solo modifican la programación que Beat carga al arrancar. Para aplicarlos hay que reiniciar manualmente Beat si está en ejecución; no lo inicies si estaba detenido. Una programación anterior puede seguir enviando trabajos hasta ese reinicio.</p>
-    <p class="field-help"><strong>Deshabilitar una programación no bloquea la sincronización manual</strong>, que solicita todos los proveedores, ni cancela trabajos en cola, en ejecución o reintentos. Habilitarla puede causar solicitudes a servicios externos cuando Beat esté activo. Un intervalo guardado no habilita por sí solo un proveedor.</p>
+  <section class="panel" data-tab-panel data-tab-title="{% translate 'Intelligence scheduling' %}" data-tab-icon="icon-intelligence">
+    <h2>{% translate "Intelligence scheduling" %}</h2>
+    <p class="field-help">{% translate "These controls only modify the schedule loaded when Beat starts. To apply them, manually restart Beat if it is running; do not start it if it was stopped. An earlier schedule may continue submitting jobs until that restart." %}</p>
+    <p class="field-help">{% blocktranslate %}<strong>Disabling a schedule does not block manual synchronization</strong>, which requests all providers, or cancel queued, running or retrying jobs. Enabling it may cause requests to external services when Beat is active. A saved interval does not enable a provider by itself.{% endblocktranslate %}</p>
     <div class="option-list">
       {% for option in provider_options %}{% include "web/partials/configuration_option.html" with option=option %}{% endfor %}
     </div>
   </section>
+  {% endif %}
   </div>
 {% endblock %}

@@ -1,16 +1,20 @@
 {% extends "web/base.html" %}
+{% load i18n %}
 
-{% block title %}Avisos privados · CicloSec{% endblock %}
+{% block title %}{% translate "Private advisories" %} · CicloSec{% endblock %}
 
 {% block content %}
-  {% include "web/partials/page_heading.html" with eyebrow="Inteligencia confidencial" title="Avisos privados" description="Los avisos y sus revisiones solo son visibles dentro del proyecto autorizado." only %}
+  {% translate "Confidential intelligence" as heading_eyebrow %}
+  {% translate "Private advisories" as heading_title %}
+  {% translate "Advisories and their revisions are visible only within the authorized project." as heading_description %}
+  {% include "web/partials/page_heading.html" with eyebrow=heading_eyebrow title=heading_title description=heading_description only %}
 
-  <section class="panel">
-    <h2>Proyecto</h2>
+  <section class="panel" data-card-help="{% translate 'Select an authorized project to view and manage its private advisories.' %}">
+    <h2>{% translate "Project" %}</h2>
     {% if projects %}
       <form class="inline-form" method="get" action="{% url 'private-advisories' %}">
         <div class="form-field">
-        <label for="private-advisory-project">Proyecto autorizado</label>
+        <label for="private-advisory-project">{% translate "Authorized project" %}</label>
         <select id="private-advisory-project" name="project_id">
           {% for project in projects %}
             <option value="{{ project.pk }}"{% if selected_project.pk == project.pk %} selected{% endif %}>
@@ -19,61 +23,61 @@
           {% endfor %}
         </select>
         </div>
-        <button class="button button--primary" type="submit">Abrir</button>
+        <button class="button button--primary" type="submit">{% translate "Open project" %}</button>
       </form>
     {% else %}
-      <p>No tienes proyectos con acceso a avisos privados.</p>
+      <p>{% translate "You have no projects with access to private advisories." %}</p>
     {% endif %}
   </section>
 
   {% if selected_project %}
-    <div class="content-tabs" data-tabs data-tab-key="private-advisories" data-tabs-label="Gestión de avisos privados">
+    <div class="content-tabs" data-tabs data-tab-key="private-advisories" data-tabs-label="{% translate 'Private advisory management' %}">
     {% if can_manage %}
-      <section class="panel" data-tab-panel data-tab-title="Crear aviso" data-tab-icon="icon-file" data-card-help="Registra un aviso privado para este proyecto. La confirmación es obligatoria y su contenido solo es visible dentro del ámbito autorizado.">
-        <h2>Crear aviso en {{ selected_project.name }}</h2>
+      <section class="panel" data-tab-panel data-tab-title="{% translate 'Create advisory' %}" data-tab-icon="icon-file" data-card-help="{% translate 'Register a private advisory for this project. Confirmation is required and its contents are visible only within the authorized scope.' %}">
+        <h2>{% blocktranslate with name=selected_project.name %}Create advisory in {{ name }}{% endblocktranslate %}</h2>
         <form method="post" action="{% url 'private-advisories' %}?project_id={{ selected_project.pk }}">
           {% csrf_token %}
           <input type="hidden" name="project_id" value="{{ selected_project.pk }}">
           {% include "web/partials/form_fields.html" with form=create_form only %}
-          <button class="button button--primary" type="submit">Crear aviso privado</button>
+          <button class="button button--primary" type="submit">{% translate "Create private advisory" %}</button>
         </form>
       </section>
     {% endif %}
 
-    <section class="panel" data-tab-panel data-tab-title="Avisos del proyecto" data-tab-icon="icon-lock" data-card-help="Consulta los avisos privados visibles del proyecto y sus revisiones. Los usuarios autorizados pueden crear nuevas revisiones.">
-      <h2>Avisos del proyecto ({{ advisory_total }})</h2>
+    <section class="panel" data-tab-panel data-tab-title="{% translate 'Project advisories' %}" data-tab-icon="icon-lock" data-card-help="{% translate 'View the project’s visible private advisories and their revisions. Authorized users can create new revisions.' %}">
+      <h2>{% blocktranslate with count=advisory_total %}Project advisories ({{ count }}){% endblocktranslate %}</h2>
       {% if advisory_total > advisory_rows|length %}
-        <p>Se muestran los primeros 50 avisos; usa la API paginada para consultar el resto.</p>
+        <p>{% translate "The first 50 advisories are shown; use the paginated API to view the rest." %}</p>
       {% endif %}
       {% for advisory in advisory_rows %}
-        <article class="card" data-card-help="Consulta los datos y el historial de este aviso privado. Los usuarios autorizados pueden registrar una nueva revisión.">
+        <article class="card" data-card-help="{% translate 'View this private advisory’s details and history. Authorized users can record a new revision.' %}">
           <h3>{{ advisory.advisory_id }} · {{ advisory.current_revision.title }}</h3>
           <p>
-            <strong>{{ advisory.current_revision.severity|title }}</strong>
+            <strong>{% with severity=advisory.current_revision.severity|title %}{% translate severity %}{% endwith %}</strong>
             · {{ advisory.current_revision.ecosystem }} / {{ advisory.current_revision.package_name }}
-            · {{ advisory.current_revision.status|title }}
+            · {% with status=advisory.current_revision.status|title %}{% translate status %}{% endwith %}
           </p>
           <p>{{ advisory.current_revision.description|linebreaksbr }}</p>
           {% if advisory.current_revision.affected_versions %}
-            <p>Afectadas: {{ advisory.current_revision.affected_versions|join:", " }}</p>
+            <p>{% translate "Affected versions" %}: {{ advisory.current_revision.affected_versions|join:", " }}</p>
           {% else %}
-            <p>No se han enumerado versiones afectadas.</p>
+            <p>{% translate "No affected versions have been listed." %}</p>
           {% endif %}
           {% if not advisory.current_revision.affected_scope_complete %}
-            <p>El alcance de versiones es incompleto o desconocido.</p>
+            <p>{% translate "The version scope is incomplete or unknown." %}</p>
           {% endif %}
           {% if advisory.current_revision.fixed_version %}
-            <p>Versión corregida: {{ advisory.current_revision.fixed_version }}</p>
+            <p>{% translate "Fixed version" %}: {{ advisory.current_revision.fixed_version }}</p>
           {% endif %}
           {% if advisory.current_revision.related_vulnerability_id %}
-            <p>Vulnerabilidad pública relacionada: {{ advisory.current_revision.related_vulnerability_id }}</p>
+            <p>{% translate "Related public vulnerability" %}: {{ advisory.current_revision.related_vulnerability_id }}</p>
           {% endif %}
           <details>
-            <summary>Historial de revisiones ({{ advisory.total_revisions }})</summary>
+            <summary>{% blocktranslate with count=advisory.total_revisions %}Revision history ({{ count }}){% endblocktranslate %}</summary>
             <ol>
               {% for revision in advisory.revisions %}
                 <li>
-                  v{{ revision.version }} · {{ revision.action|title }} ·
+                  v{{ revision.version }} · {% with action=revision.action|title %}{% translate action %}{% endwith %} ·
                   {{ revision.created_at|date:"Y-m-d H:i" }} ·
                   {{ revision.change_reason }}
                 </li>
@@ -82,19 +86,19 @@
           </details>
           {% if can_manage %}
             <details>
-              <summary>Crear revisión</summary>
+              <summary>{% translate "Create revision" %}</summary>
               <form method="post" action="{% url 'private-advisories' %}?project_id={{ selected_project.pk }}">
                 {% csrf_token %}
                 <input type="hidden" name="project_id" value="{{ selected_project.pk }}">
                 <input type="hidden" name="advisory_pk" value="{{ advisory.id }}">
                 {% include "web/partials/form_fields.html" with form=advisory.revision_form only %}
-                <button class="button button--primary" type="submit">Guardar nueva revisión</button>
+                <button class="button button--primary" type="submit">{% translate "Save new revision" %}</button>
               </form>
             </details>
           {% endif %}
         </article>
       {% empty %}
-        <p>No hay avisos publicados para este proyecto.</p>
+        <p>{% translate "There are no published advisories for this project." %}</p>
       {% endfor %}
     </section>
     </div>

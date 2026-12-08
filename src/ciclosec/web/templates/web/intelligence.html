@@ -1,33 +1,37 @@
 {% extends "web/base.html" %}
-{% block title %}Inteligencia · CicloSec{% endblock %}
+{% load i18n %}
+{% block title %}{% translate "Intelligence" %} · CicloSec{% endblock %}
 {% block content %}
-  {% include "web/partials/page_heading.html" with eyebrow="Fuentes externas" title="Inteligencia" description="Supervisa la frescura y las últimas sincronizaciones de los proveedores." only %}
+  {% translate "External sources" as heading_eyebrow %}
+  {% translate "Intelligence" as heading_title %}
+  {% translate "Monitor provider freshness and recent synchronizations." as heading_description %}
+  {% include "web/partials/page_heading.html" with eyebrow=heading_eyebrow title=heading_title description=heading_description only %}
   {% if can_sync %}
     <section class="panel">
-      <h2>Actualizar proveedores</h2>
-      <p class="field-help">La actualización consulta fuentes externas y puede tardar. Enviar una solicitud no confirma que haya terminado.</p>
+      <h2>{% translate "Update providers" %}</h2>
+      <p class="field-help">{% translate "Updating queries external sources and may take time. Submitting a request does not confirm that it has finished." %}</p>
       <form class="provider-update-form" method="post" action="{% url 'intelligence-update' %}">
         {% csrf_token %}
-        <div class="form-field"><label for="intelligence-provider">Proveedor</label>
+        <div class="form-field"><label for="intelligence-provider">{% translate "Provider" %}</label>
           <select id="intelligence-provider" name="provider">
-            <option value="">Todos los proveedores</option>
+            <option value="">{% translate "All providers" %}</option>
             {% for provider, label in provider_choices %}<option value="{{ provider }}">{{ label }}</option>{% endfor %}
           </select>
         </div>
-        <label class="confirmation"><input type="checkbox" name="confirm" value="true" required> Confirmo la consulta a los proveedores externos seleccionados.</label>
-        <button class="button button--primary" type="submit">Solicitar actualización</button>
+        <label class="confirmation"><input type="checkbox" name="confirm" value="true" required> {% translate "I confirm querying the selected external providers." %}</label>
+        <button class="button button--primary" type="submit">{% translate "Request update" %}</button>
       </form>
       {% if manual_sync %}
-        <h3>Última solicitud manual por proveedor</h3>
+        <h3>{% translate "Latest manual request by provider" %}</h3>
         <div class="table-wrap"><table class="data-table provider-table">
-          <thead><tr><th scope="col">Proveedor</th><th scope="col">Última solicitud</th><th scope="col">Observaciones</th></tr></thead>
+          <thead><tr><th scope="col">{% translate "Provider" %}</th><th scope="col">{% translate "Latest request" %}</th><th scope="col">{% translate "Notes" %}</th></tr></thead>
           <tbody>{% for item in manual_sync.providers %}
             <tr>
               <td><span class="provider-name"><svg class="icon" aria-hidden="true"><use href="#icon-intelligence"></use></svg>{% for provider, label in provider_choices %}{% if provider == item.provider %}{{ label }}{% endif %}{% endfor %}</span></td>
               <td><span class="status status-pill status--{{ item.status }}"><span class="status-dot" aria-hidden="true"></span>
-                {% if item.status == 'never_requested' %}Sin solicitud{% elif item.status == 'dispatching' %}Envío pendiente{% elif item.status == 'queued' %}En cola{% elif item.status == 'uncertain' %}Envío sin confirmar{% elif item.status == 'running' %}En ejecución{% elif item.status == 'retrying' %}Reintentando{% elif item.status == 'succeeded' %}Completada{% elif item.status == 'partial' %}Parcial{% elif item.status == 'failed' %}Fallida{% else %}Estado no disponible{% endif %}
+                {% if item.status == 'never_requested' %}{% translate "Not requested" %}{% elif item.status == 'dispatching' %}{% translate "Dispatch pending" %}{% elif item.status == 'queued' %}{% translate "Queued" %}{% elif item.status == 'uncertain' %}{% translate "Delivery unconfirmed" %}{% elif item.status == 'running' %}{% translate "Running" %}{% elif item.status == 'retrying' %}{% translate "Retrying" %}{% elif item.status == 'succeeded' %}{% translate "Completed" %}{% elif item.status == 'partial' %}{% translate "Partial" %}{% elif item.status == 'failed' %}{% translate "Failed" %}{% else %}{% translate "Status unavailable" %}{% endif %}
               </span></td>
-              <td>{% if item.error == 'followup_delivery_pending' %}envío posterior pendiente{% elif item.error == 'followup_delivery_uncertain' %}envío posterior sin confirmar{% else %}—{% endif %}</td>
+              <td>{% if item.error == 'followup_delivery_pending' %}{% translate "follow-up delivery pending" %}{% elif item.error == 'followup_delivery_uncertain' %}{% translate "follow-up delivery unconfirmed" %}{% else %}—{% endif %}</td>
             </tr>
           {% endfor %}</tbody>
         </table></div>
@@ -35,49 +39,49 @@
     </section>
   {% endif %}
   <section class="panel data-panel">
-    <h2>Estado de proveedores</h2>
-    <p class="panel-subtitle">Un estado actualizado no implica cobertura histórica completa. Una fuente sin éxito completo puede aparecer como no disponible aunque haya procesado datos parciales; EPSS conserva cobertura no verificada.</p>
+    <h2>{% translate "Provider status" %}</h2>
+    <p class="panel-subtitle">{% translate "An up-to-date status does not imply complete historical coverage. A source without a complete success may appear unavailable even if it processed partial data; EPSS coverage remains unverified." %}</p>
     <div class="table-wrap"><table class="data-table provider-table">
-      <thead><tr><th scope="col">Proveedor</th><th scope="col">Estado</th><th scope="col">Último intento</th><th scope="col">Último éxito</th><th scope="col">Fecha de la fuente</th><th scope="col">Cobertura efectiva</th></tr></thead>
+      <thead><tr><th scope="col">{% translate "Provider" %}</th><th scope="col">{% translate "Status" %}</th><th scope="col">{% translate "Last attempt" %}</th><th scope="col">{% translate "Last success" %}</th><th scope="col">{% translate "Source date" %}</th><th scope="col">{% translate "Effective coverage" %}</th></tr></thead>
       <tbody>{% for source in sources %}
         <tr>
           <td><a class="provider-name table-link" href="{% url 'intelligence-provider' source.freshness.provider %}"><svg class="icon" aria-hidden="true"><use href="#icon-intelligence"></use></svg>{{ source.label }}</a></td>
           <td><span class="status status-pill status--{{ source.freshness.status }}"><span class="status-dot" aria-hidden="true"></span>
-              {% if source.freshness.status == 'current' %}Actualizada{% elif source.freshness.status == 'stale' %}Desactualizada{% elif source.freshness.status == 'unavailable' %}No disponible{% else %}Desconocida{% endif %}
+              {% if source.freshness.status == 'current' %}{% translate "Up to date" %}{% elif source.freshness.status == 'stale' %}{% translate "Outdated" %}{% elif source.freshness.status == 'unavailable' %}{% translate "Unavailable" %}{% else %}{% translate "Unknown" %}{% endif %}
             </span></td>
           <td>{{ source.freshness.last_attempt_at|date:"DATETIME_FORMAT"|default:"—" }}</td>
           <td>{{ source.freshness.last_success_at|date:"DATETIME_FORMAT"|default:"—" }}</td>
           <td>{{ source.freshness.source_updated_at|date:"DATETIME_FORMAT"|default:"—" }}</td>
           <td class="provider-coverage">
               {% if source.freshness.coverage_basis == 'snapshot' %}
-                {% if source.freshness.coverage_end_at %}Instantánea hasta {{ source.freshness.coverage_end_at|date:"DATETIME_FORMAT" }}{% else %}Sin instantánea registrada{% endif %}
+                {% if source.freshness.coverage_end_at %}{% blocktranslate with date=source.freshness.coverage_end_at|date:"DATETIME_FORMAT" %}Snapshot through {{ date }}{% endblocktranslate %}{% else %}{% translate "No snapshot recorded" %}{% endif %}
               {% elif source.freshness.coverage_basis == 'local_aliases' %}
-                Alias locales; cobertura global no verificada
+                {% translate "Local aliases; global coverage unverified" %}
               {% elif source.freshness.coverage_basis == 'time_window' %}
                 {% if source.freshness.coverage_start_at and source.freshness.coverage_end_at %}
                   {{ source.freshness.coverage_start_at|date:"DATETIME_FORMAT" }} – {{ source.freshness.coverage_end_at|date:"DATETIME_FORMAT" }}
                 {% elif source.freshness.coverage_start_at %}
-                  Desde {{ source.freshness.coverage_start_at|date:"DATETIME_FORMAT" }}; límite aún no verificado
+                  {% blocktranslate with date=source.freshness.coverage_start_at|date:"DATETIME_FORMAT" %}Since {{ date }}; end not yet verified{% endblocktranslate %}
                 {% else %}
-                  Ventana no registrada
+                  {% translate "No window recorded" %}
                 {% endif %}
               {% else %}
-                Sin cobertura registrada
+                {% translate "No coverage recorded" %}
               {% endif %}
-              {% if source.freshness.coverage_complete == True %} (completa en este alcance){% elif source.freshness.coverage_complete == False %} (parcial o no global){% else %} (sin verificar){% endif %}
+              {% if source.freshness.coverage_complete == True %} {% translate "(complete within this scope)" %}{% elif source.freshness.coverage_complete == False %} {% translate "(partial or not global)" %}{% else %} {% translate "(unverified)" %}{% endif %}
           </td>
         </tr>
-      {% empty %}<tr><td class="empty-state" colspan="6">No hay proveedores disponibles.</td></tr>{% endfor %}</tbody>
+      {% empty %}<tr><td class="empty-state" colspan="6">{% translate "No providers available." %}</td></tr>{% endfor %}</tbody>
     </table></div>
   </section>
   <section class="panel data-panel">
-    <h2>Sincronizaciones recientes</h2>
+    <h2>{% translate "Recent synchronizations" %}</h2>
     <div class="table-wrap"><table class="data-table">
-      <thead><tr><th>Proveedor</th><th>Estado</th><th>Inicio</th><th>Procesados</th><th>Fallidos</th></tr></thead>
+      <thead><tr><th>{% translate "Provider" %}</th><th>{% translate "Status" %}</th><th>{% translate "Started" %}</th><th>{% translate "Processed" %}</th><th>{% translate "Failed records" %}</th></tr></thead>
       <tbody>{% for run in runs %}<tr>
-        <td>{{ run.get_provider_display }}</td><td><span class="status status-pill status--{{ run.status }}"><span class="status-dot" aria-hidden="true"></span>{{ run.get_status_display }}</span></td>
+        <td>{% for provider, label in provider_choices %}{% if provider == run.provider %}{{ label }}{% endif %}{% endfor %}</td><td><span class="status status-pill status--{{ run.status }}"><span class="status-dot" aria-hidden="true"></span>{% include "web/partials/scan_status.html" with status=run.status only %}</span></td>
         <td>{{ run.started_at|date:"DATETIME_FORMAT" }}</td><td>{{ run.records_processed }}</td><td>{{ run.records_failed }}</td>
-      </tr>{% empty %}<tr><td class="empty-state" colspan="5">Todavía no hay sincronizaciones registradas.</td></tr>{% endfor %}</tbody>
+      </tr>{% empty %}<tr><td class="empty-state" colspan="5">{% translate "No synchronizations recorded yet." %}</td></tr>{% endfor %}</tbody>
     </table></div>
   </section>
 {% endblock %}

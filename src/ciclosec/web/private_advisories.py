@@ -10,6 +10,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
+from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
@@ -23,57 +24,67 @@ from ciclosec.intelligence.models import PrivateAdvisory, PrivateAdvisoryRevisio
 
 
 class PrivateAdvisoryRevisionForm(forms.Form):
-    confirm = forms.BooleanField(required=True, label="Confirmar cambio")
-    title = forms.CharField(max_length=512, label="Título")
+    confirm = forms.BooleanField(required=True, label=gettext_lazy("Confirm change"))
+    title = forms.CharField(max_length=512, label=gettext_lazy("Title"))
     description = forms.CharField(
         required=False,
         max_length=12000,
         widget=forms.Textarea(attrs={"rows": 3}),
-        label="Descripción privada",
+        label=gettext_lazy("Private description"),
     )
     severity = forms.ChoiceField(
-        choices=PrivateAdvisoryRevision.Severity.choices,
-        label="Severidad",
+        choices=[
+            (PrivateAdvisoryRevision.Severity.CRITICAL, gettext_lazy("Critical")),
+            (PrivateAdvisoryRevision.Severity.HIGH, gettext_lazy("High")),
+            (PrivateAdvisoryRevision.Severity.MEDIUM, gettext_lazy("Medium")),
+            (PrivateAdvisoryRevision.Severity.LOW, gettext_lazy("Low")),
+            (PrivateAdvisoryRevision.Severity.UNKNOWN, gettext_lazy("Unknown")),
+        ],
+        label=gettext_lazy("Severity"),
     )
-    ecosystem = forms.CharField(max_length=128, label="Ecosistema")
-    package_name = forms.CharField(max_length=512, label="Paquete")
+    ecosystem = forms.CharField(max_length=128, label=gettext_lazy("Ecosystem"))
+    package_name = forms.CharField(max_length=512, label=gettext_lazy("Package"))
     package_purl = forms.CharField(required=False, max_length=2048, label="PURL")
     affected_versions_text = forms.CharField(
         required=False,
         max_length=512000,
         widget=forms.Textarea(attrs={"rows": 3}),
-        label="Versiones afectadas (una por línea)",
+        label=gettext_lazy("Affected versions (one per line)"),
     )
     affected_scope_complete = forms.BooleanField(
         required=False,
-        label="La lista contiene todas las versiones afectadas conocidas",
+        label=gettext_lazy("The list contains all known affected versions"),
     )
     fixed_version = forms.CharField(
         required=False,
         max_length=512,
-        label="Versión corregida",
+        label=gettext_lazy("Fixed version"),
     )
     status = forms.ChoiceField(
-        choices=PrivateAdvisoryRevision.Status.choices,
-        label="Estado",
+        choices=[
+            (PrivateAdvisoryRevision.Status.DRAFT, gettext_lazy("Draft")),
+            (PrivateAdvisoryRevision.Status.PUBLISHED, gettext_lazy("Published")),
+            (PrivateAdvisoryRevision.Status.WITHDRAWN, gettext_lazy("Withdrawn")),
+        ],
+        label=gettext_lazy("Status"),
     )
     change_reason = forms.CharField(
         min_length=8,
         max_length=2000,
         widget=forms.Textarea(attrs={"rows": 2}),
-        label="Motivo del cambio",
+        label=gettext_lazy("Reason for change"),
     )
     related_vulnerability_id = forms.IntegerField(
         required=False,
         min_value=1,
-        label="ID de vulnerabilidad pública relacionada",
+        label=gettext_lazy("Related public vulnerability ID"),
     )
 
     def clean_affected_versions_text(self) -> list[str]:
         value = self.cleaned_data["affected_versions_text"]
         versions = sorted({line.strip() for line in value.splitlines() if line.strip()})
         if len(versions) > 1000 or any(len(version) > 512 for version in versions):
-            raise forms.ValidationError("Indica hasta 1000 versiones de 512 caracteres.")
+            raise forms.ValidationError(gettext("Enter up to 1000 versions of 512 characters."))
         return versions
 
     def service_values(self) -> dict[str, Any]:
@@ -86,7 +97,7 @@ class PrivateAdvisoryCreateForm(PrivateAdvisoryRevisionForm):
     advisory_id = forms.RegexField(
         regex=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
         max_length=128,
-        label="Identificador privado",
+        label=gettext_lazy("Private identifier"),
     )
 
 
@@ -207,7 +218,7 @@ def private_advisories_page(request: HttpRequest) -> HttpResponse:
         projects, operable_project_ids = _project_access(request.user)
     except DjangoPermissionDenied:
         return HttpResponse(
-            "El acceso a avisos privados requiere permisos de proyecto.",
+            gettext("Access to private advisories requires project permissions."),
             status=403,
         )
     raw_project_id = (
@@ -216,16 +227,16 @@ def private_advisories_page(request: HttpRequest) -> HttpResponse:
     )
     if raw_project_id:
         if not raw_project_id.isdecimal():
-            return HttpResponse("Selecciona un proyecto disponible.", status=400)
+            return HttpResponse(gettext("Select an available project."), status=400)
         try:
             project_id = int(raw_project_id)
         except ValueError:
-            return HttpResponse("Selecciona un proyecto disponible.", status=400)
+            return HttpResponse(gettext("Select an available project."), status=400)
         selected_project = next((project for project in projects if project.pk == project_id), None)
     else:
         selected_project = projects[0] if projects else None
     if raw_project_id and selected_project is None:
-        return HttpResponse("Proyecto no encontrado.", status=404)
+        return HttpResponse(gettext("Project not found."), status=404)
     if request.method == "GET":
         return _render_page(
             request,
@@ -235,11 +246,13 @@ def private_advisories_page(request: HttpRequest) -> HttpResponse:
             selected_project=selected_project,
         )
     if selected_project is None or selected_project.pk not in operable_project_ids:
-        return HttpResponse("No tienes permiso para modificar avisos de este proyecto.", status=403)
+        return HttpResponse(
+            gettext("You do not have permission to modify advisories in this project."), status=403
+        )
     raw_advisory_id = request.POST.get("advisory_pk", "")
     if raw_advisory_id:
         if not raw_advisory_id.isdecimal():
-            return HttpResponse("Aviso privado no encontrado.", status=404)
+            return HttpResponse(gettext("Private advisory not found."), status=404)
         form = PrivateAdvisoryRevisionForm(request.POST)
         if not form.is_valid():
             return _render_page(
@@ -260,11 +273,13 @@ def private_advisories_page(request: HttpRequest) -> HttpResponse:
                 values=form.service_values(),
             )
         except PrivateAdvisory.DoesNotExist:
-            return HttpResponse("Aviso privado no encontrado.", status=404)
+            return HttpResponse(gettext("Private advisory not found."), status=404)
         except PermissionError:
-            return HttpResponse("No tienes permiso para modificar este aviso.", status=403)
+            return HttpResponse(
+                gettext("You do not have permission to modify this advisory."), status=403
+            )
         except ValidationError as error:
-            messages.error(request, "; ".join(error.messages))
+            messages.error(request, "; ".join(gettext(message) for message in error.messages))
             return _render_page(
                 request,
                 actor_id=actor_id,
@@ -275,7 +290,7 @@ def private_advisories_page(request: HttpRequest) -> HttpResponse:
                 revision_advisory_id=int(raw_advisory_id),
                 status_code=400,
             )
-        messages.success(request, "Nueva revisión privada registrada.")
+        messages.success(request, gettext("New private revision recorded."))
     else:
         form = PrivateAdvisoryCreateForm(request.POST)
         if not form.is_valid():
@@ -296,9 +311,12 @@ def private_advisories_page(request: HttpRequest) -> HttpResponse:
                 values=values,
             )
         except PermissionError:
-            return HttpResponse("No tienes permiso para crear avisos en este proyecto.", status=403)
+            return HttpResponse(
+                gettext("You do not have permission to create advisories in this project."),
+                status=403,
+            )
         except ValidationError as error:
-            messages.error(request, "; ".join(error.messages))
+            messages.error(request, "; ".join(gettext(message) for message in error.messages))
             return _render_page(
                 request,
                 actor_id=actor_id,
@@ -308,5 +326,5 @@ def private_advisories_page(request: HttpRequest) -> HttpResponse:
                 create_form=form,
                 status_code=400,
             )
-        messages.success(request, "Aviso privado creado con una revisión inicial.")
+        messages.success(request, gettext("Private advisory created with an initial revision."))
     return redirect(f"/private-advisories/?project_id={selected_project.pk}")

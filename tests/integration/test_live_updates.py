@@ -93,8 +93,10 @@ def test_workflow_changes_emit_notifications_only_after_commit() -> None:
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("configuration_state")
+@pytest.mark.parametrize("role", ("reader", "admin"))
+@pytest.mark.parametrize("language", ("en", "es"))
 def test_authenticated_asgi_stream_emits_committed_changes(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, role: str, language: str
 ) -> None:
     if connection.vendor != "postgresql":
         pytest.skip("PostgreSQL notifications require PostgreSQL")
@@ -109,7 +111,13 @@ def test_authenticated_asgi_stream_emits_committed_changes(
     monkeypatch.setattr(live, "STREAM_SECONDS", 5)
     client = AsyncClient()
     user = get_user_model().objects.create_superuser(username="live-stream")
-    client.force_login(user)
+    stream_user = (
+        user if role == "admin" else get_user_model().objects.create_user(username="live-reader")
+    )
+    from ciclosec.web.models import WebPreferences
+
+    WebPreferences.objects.create(user=stream_user, language=language)
+    client.force_login(stream_user)
     from ciclosec.assets.models import Project
 
     project = Project.objects.create(name="Stream workflow")
@@ -140,11 +148,11 @@ def test_authenticated_asgi_stream_emits_committed_changes(
         assert response.status_code == 200
         assert response["Content-Type"] == "text/event-stream"
         stream = response.streaming_content
-        assert b"event: ready" in await anext(stream)
+        assert await anext(stream) == b"event: ready\ndata: connected\n\n"
         await sync_to_async(create_asset)()
-        assert b"event: changed" in await asyncio.wait_for(anext(stream), 5)
+        assert await asyncio.wait_for(anext(stream), 5) == b"event: changed\ndata: changed\n\n"
         await sync_to_async(update_workflow)()
-        assert b"event: changed" in await asyncio.wait_for(anext(stream), 5)
+        assert await asyncio.wait_for(anext(stream), 5) == b"event: changed\ndata: changed\n\n"
         trailing = []
         async for _ in stream:
             trailing.append(_)

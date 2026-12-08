@@ -12,7 +12,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.db import DatabaseError, IntegrityError
 from django.test import Client
-from django.utils import timezone
+from django.utils import timezone, translation
 from django.utils.formats import date_format
 from rest_framework.test import APIClient
 
@@ -70,7 +70,10 @@ def test_navigation_counts_are_global_and_report_history_is_private(client: Clie
         response = client.get(path)
         assert response.status_code == 200
         assert response.context["navigation_counts"] == expected
-        assert b'data-navigation-count="findings" title="1 hallazgos' in response.content
+        assert (
+            'data-navigation-count="findings" title="1 hallazgo histórico"'
+            in response.content.decode()
+        )
     assert client.get("/", {"asset_id": 999}).context["navigation_counts"] == expected
     assert client.get("/api/navigation-counts/").json() == expected
     client.force_login(admin)
@@ -1314,8 +1317,10 @@ def test_history_and_scan_detail_distinguish_request_and_start_times(client: Cli
         asset=asset, scanner_name="test", status=ScanRun.Status.RUNNING, started_at=started
     )
     queued = ScanRun.objects.create(asset=asset, scanner_name="test")
-    request_time = date_format(timezone.localtime(scan.created_at), "DATETIME_FORMAT")
-    start_time = date_format(timezone.localtime(started), "DATETIME_FORMAT")
+    with translation.override("es"):
+        request_time = date_format(timezone.localtime(scan.created_at), "DATETIME_FORMAT")
+        start_time = date_format(timezone.localtime(started), "DATETIME_FORMAT")
+        queued_request_time = date_format(timezone.localtime(queued.created_at), "DATETIME_FORMAT")
 
     history = client.get("/history/").content.decode()
     detail = client.get(f"/history/{scan.pk}/").content.decode()
@@ -1323,7 +1328,6 @@ def test_history_and_scan_detail_distinguish_request_and_start_times(client: Cli
 
     assert "<th>Solicitado</th><th>Inicio</th>" in history
     assert f"<td>{request_time}</td><td>{start_time}</td>" in history
-    queued_request_time = date_format(timezone.localtime(queued.created_at), "DATETIME_FORMAT")
     assert f"<td>{queued_request_time}</td><td>—</td>" in history
     assert f"<dt>Inicio</dt><dd>{start_time}</dd>" in detail
     assert "El estado en curso no confirma que el worker siga activo" in detail
@@ -1461,7 +1465,7 @@ def test_scan_detail_shows_web_checks_once(client: Client, sources: dict) -> Non
     )
     content = client.get(f"/history/{scan.pk}/").content.decode()
     assert content.count("Comprobaciones web") == 1
-    assert content.count("http: disponible") == 1
+    assert " ".join(content.split()).count("HTTP: disponible") == 1
 
 
 def test_scan_detail_explains_absent_historical_diagnostics(client: Client) -> None:

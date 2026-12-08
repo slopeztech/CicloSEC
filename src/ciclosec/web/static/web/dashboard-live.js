@@ -1,6 +1,10 @@
 (() => {
   "use strict";
 
+  const messages = document.getElementById("ui-translations").dataset;
+  const formatMessage = (message, values) => message.replace(
+    /\{(\w+)\}/g, (match, key) => Object.hasOwn(values, key) ? String(values[key]) : match,
+  );
   const feedback = document.getElementById("dashboard-live-feedback");
   const syncStatus = document.getElementById("dashboard-live-sync");
   const filterForm = document.querySelector(".filter-form");
@@ -24,7 +28,7 @@
   }
 
   function announceRefreshFailure() {
-    announce("No se pudieron actualizar los datos. Se reintentará automáticamente.", "error");
+    announce(messages.refreshFailed, "error");
     refreshFailed = true;
   }
 
@@ -37,15 +41,15 @@
 
   function updateSyncStatus() {
     if (syncStatus) {
-      const time = new Intl.DateTimeFormat(undefined, {
+      const time = new Intl.DateTimeFormat(document.documentElement.lang, {
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
       }).format(new Date());
       const mode = syncStatus.dataset.liveMode === "fallback"
-        ? "Respaldo periódico"
-        : "En directo";
-      syncStatus.textContent = `${mode} · Última actualización: ${time}`;
+        ? messages.periodicFallback
+        : messages.live;
+      syncStatus.textContent = formatMessage(messages.lastUpdated, { mode, time });
     }
   }
 
@@ -94,7 +98,7 @@
       if (focusedInside && !pushState) {
         refreshDeferred = true;
         if (syncStatus) {
-          syncStatus.textContent = "Actualización pausada mientras interactúas con el panel.";
+          syncStatus.textContent = messages.dashboardPaused;
         }
         return false;
       }
@@ -120,7 +124,7 @@
       if (error && typeof error === "object" && error.name === "AbortError") {
         return false;
       }
-      console.error("No se pudo actualizar el dashboard.", error);
+      console.error("Could not refresh the dashboard.", error);
       announceRefreshFailure();
       return false;
     } finally {
@@ -246,9 +250,9 @@
         await refreshDashboard(window.location.href);
       }
     } catch (error) {
-      console.error("No se pudo solicitar el escaneo desde el dashboard.", error);
+      console.error("Could not request the scan from the dashboard.", error);
       announce(
-        "No se pudo confirmar la solicitud. Consulta el historial antes de volver a intentarlo.",
+        messages.scanUnconfirmed,
         "error",
       );
     } finally {

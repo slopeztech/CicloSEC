@@ -142,8 +142,7 @@ dispatch until the next check. Observations are not automatically deleted.
 Web, worker, and external MCP revision reporting and other options remain
 unimplemented. Do not rely on this partial integration for settings that are not
 listed here.
-The page does not manage accounts or languages. It never contains credentials
-or restarts services.
+The page does not manage accounts. It never contains credentials or restarts services.
 
 ### Configuration catalogue and precedence
 
@@ -314,6 +313,21 @@ orders apply before pagination and preserve filters. The home page refreshes
 automatically every 10 seconds while visible; if keyboard focus is inside the
 live content, replacement is deferred until focus leaves it.
 
+Dashboard localization is being introduced incrementally using Django gettext.
+Use English source messages and add Spanish translations in
+`src/ciclosec/web/locale/es/LC_MESSAGES/django.po`. Compile the catalog after
+editing it with `msgfmt -o src/ciclosec/web/locale/es/LC_MESSAGES/django.mo
+src/ciclosec/web/locale/es/LC_MESSAGES/django.po` and include the compiled
+catalog in deployments. The account preference currently controls only
+dashboard request localization; API, admin, event streams, and background
+processes use the internal English default. Users can change their language and
+theme in the interface section of `/settings/`; operational settings remain
+restricted to superusers. Before sign-in, the login page uses the browser language
+when it is English or Spanish, otherwise Spanish. Dashboard translations remain in progress. Color themes
+are selected per account and are applied server-side before the page is shown.
+The high-contrast theme increases contrast for text, controls, status indicators,
+and scrollbars without changing the meanings of status colors.
+
 ## Repository scans
 
 The setup scripts install checksum-verified Trivy and OSV-Scanner releases into
@@ -367,6 +381,8 @@ Repository and image scans support cancellation only while queued. IP and web
 scans also support cooperative cancellation while running: the worker confirms
 the terminal status after stopping. Web probes finish their current bounded
 operation, and Spectral is stopped and cleaned up before confirming cancellation.
+Requests can be recorded during an active probe after rechecking the operator and
+project permissions; the target's authorization lock remains in place.
 An unconfirmed Spectral cleanup produces a failure instead of cancellation.
 
 ### Optional Python lint with Ruff

@@ -71,6 +71,57 @@ async function login(page, username, password) {
       assert.equal(centered, true);
     }
 
+    await page.goto(`${origin}/settings/interface/`);
+    const preferenceForm = page.locator("form").filter({ has: page.locator("#id_theme") });
+    const originalTheme = await page.locator("#id_theme").inputValue();
+    const originalLanguage = await page.locator("#id_language").inputValue();
+    try {
+      for (const theme of ["green", "light", "dark", "night", "neon", "hacker", "kawaii", "universe", "high-contrast"]) {
+        await page.locator("#id_theme").selectOption(theme);
+        await preferenceForm.locator("button[type=submit]").click();
+        assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+      }
+      for (const language of ["en", "es"]) {
+        await page.goto(`${origin}/settings/interface/`);
+        await page.locator("#id_language").selectOption(language);
+        await preferenceForm.locator("button[type=submit]").click();
+        await page.goto(`${origin}/history/`);
+        assert.ok(await page.locator(".context-help-panel__content").textContent().then(text =>
+          text.includes(language === "en" ? "Review scans and their status" : "Consulta los escaneos y su estado")
+        ));
+        await page.locator("#id_asset_id").focus();
+        await page.evaluate(() => {
+          const section = document.createElement("section");
+          section.id = "localization-table-test";
+          section.innerHTML = `<table data-enhance-table><thead><tr><th>Name</th></tr></thead><tbody>${
+            Array.from({ length: 12 }, (_, index) => `<tr><td>Item ${index + 1}</td></tr>`).join("")
+          }</tbody></table>`;
+          document.getElementById("page-live-content").append(section);
+        });
+        const testTable = page.locator("#localization-table-test");
+        const filter = testTable.getByRole("searchbox", {
+          name: language === "en" ? "Filter rows in this table" : "Filtrar las filas de esta tabla",
+        });
+        await filter.waitFor();
+        assert.equal(await testTable.locator(".table-tools__summary").textContent(),
+          language === "en" ? "12 of 12 rows · page 1 of 2" : "12 de 12 filas · página 1 de 2");
+        await filter.fill("no matching item");
+        assert.equal(await testTable.locator(".table-tools__summary").textContent(),
+          language === "en" ? "No results match this filter." : "No hay resultados para este filtro.");
+        await filter.fill("");
+        await testTable.getByRole("button", {
+          name: language === "en" ? "Next table page" : "Página siguiente de la tabla",
+        }).click();
+        assert.equal(await testTable.locator(".table-tools__pagination span").textContent(),
+          language === "en" ? "Page 2 / 2" : "Página 2 / 2");
+      }
+    } finally {
+      await page.goto(`${origin}/settings/interface/`);
+      await page.locator("#id_language").selectOption(originalLanguage);
+      await page.locator("#id_theme").selectOption(originalTheme);
+      await preferenceForm.locator("button[type=submit]").click();
+    }
+
     await page.goto(`${origin}/#findings`);
     assert.equal(await page.getByRole("tab", { name: "Hallazgos", exact: true }).getAttribute("aria-selected"), "true");
     await page.getByRole("tab", { name: "Historial", exact: true }).click();

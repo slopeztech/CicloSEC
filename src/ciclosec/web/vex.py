@@ -10,6 +10,7 @@ from django.db import transaction
 from django.db.models import QuerySet
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
+from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
@@ -27,6 +28,7 @@ from ciclosec.inventory.vex import (
     import_vex_document,
     review_vex_statement,
 )
+from ciclosec.web.labels import VEX_JUSTIFICATION_LABELS, VEX_STATE_LABELS, display_label
 
 _SIGNATURE_ALGORITHMS = (
     "ES256", "ES384", "ES512", "RS256", "RS384", "RS512",
@@ -36,16 +38,16 @@ _SIGNATURE_ALGORITHMS = (
 
 class VEXImportForm(forms.Form):
     asset = forms.ModelChoiceField(
-        label="Activo",
+        label=gettext_lazy("Asset"),
         queryset=Asset.objects.filter(project__isnull=False),
     )
     version = forms.ModelChoiceField(
-        label="Versión del proyecto",
+        label=gettext_lazy("Project version"),
         queryset=ProjectVersion.objects.filter(archived=False, project__archived=False),
     )
-    profile = forms.ChoiceField(label="Perfil", choices=VEXDocument.Profile.choices)
-    file = forms.FileField(label="Documento CycloneDX JSON")
-    confirm = forms.BooleanField(label="Confirmo la importación firmada")
+    profile = forms.ChoiceField(label=gettext_lazy("Profile"), choices=VEXDocument.Profile.choices)
+    file = forms.FileField(label=gettext_lazy("CycloneDX JSON document"))
+    confirm = forms.BooleanField(label=gettext_lazy("I confirm the signed import"))
 
     def clean(self) -> dict[str, Any]:
         values = super().clean()
@@ -55,23 +57,25 @@ class VEXImportForm(forms.Form):
         version = values.get("version")
         if asset is not None and version is not None and asset.project_id != version.project_id:
             raise forms.ValidationError(
-                "El activo y la versión deben pertenecer al mismo proyecto."
+                gettext("The asset and version must belong to the same project.")
             )
         if version is not None and (version.archived or version.project.archived):
-            raise forms.ValidationError("No se pueden importar documentos a una versión archivada.")
+            raise forms.ValidationError(
+                gettext("Documents cannot be imported to an archived version.")
+            )
         return values
 
 
 class VEXIssuerForm(forms.Form):
     project = forms.ModelChoiceField(
-        label="Proyecto",
+        label=gettext_lazy("Project"),
         queryset=Project.objects.filter(archived=False),
     )
-    name = forms.CharField(label="Emisor", max_length=128)
-    key_id = forms.CharField(label="Key ID JSF", max_length=256)
-    public_key_pem = forms.CharField(label="Clave pública PEM")
+    name = forms.CharField(label=gettext_lazy("Issuer"), max_length=128)
+    key_id = forms.CharField(label=gettext_lazy("JSF key ID"), max_length=256)
+    public_key_pem = forms.CharField(label=gettext_lazy("PEM public key"))
     allowed_algorithms = forms.MultipleChoiceField(
-        label="Algoritmos permitidos",
+        label=gettext_lazy("Allowed algorithms"),
         choices=[(item, item) for item in _SIGNATURE_ALGORITHMS],
     )
 
@@ -79,20 +83,20 @@ class VEXIssuerForm(forms.Form):
 class VEXReviewForm(forms.Form):
     status = forms.ChoiceField(
         choices=(
-            (VEXStatement.ReviewStatus.ACCEPTED, "Aceptar como evidencia"),
-            (VEXStatement.ReviewStatus.REJECTED, "Rechazar como evidencia"),
+            (VEXStatement.ReviewStatus.ACCEPTED, gettext_lazy("Accept as evidence")),
+            (VEXStatement.ReviewStatus.REJECTED, gettext_lazy("Reject as evidence")),
         )
     )
     rationale = forms.CharField(max_length=4000, widget=forms.Textarea(attrs={"rows": 2}))
 
 
 class VEXExportForm(forms.Form):
-    project = forms.ModelChoiceField(label="Proyecto", queryset=Project.objects.all())
+    project = forms.ModelChoiceField(label=gettext_lazy("Project"), queryset=Project.objects.all())
     version = forms.ModelChoiceField(
-        label="Versión",
+        label=gettext_lazy("Version"),
         queryset=ProjectVersion.objects.filter(archived=False, project__archived=False),
     )
-    profile = forms.ChoiceField(label="Perfil", choices=VEXDocument.Profile.choices)
+    profile = forms.ChoiceField(label=gettext_lazy("Profile"), choices=VEXDocument.Profile.choices)
     spec_version = forms.ChoiceField(
         label="CycloneDX",
         choices=tuple(
@@ -101,7 +105,7 @@ class VEXExportForm(forms.Form):
         ),
     )
     statement_ids = forms.MultipleChoiceField(
-        label="Afirmaciones aceptadas y sin conflicto",
+        label=gettext_lazy("Accepted, conflict-free statements"),
         choices=(),
         widget=forms.CheckboxSelectMultiple,
     )
@@ -109,7 +113,7 @@ class VEXExportForm(forms.Form):
     def __init__(self, *args: Any, statement_choices: list[tuple[str, str]], **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.fields["statement_ids"] = forms.MultipleChoiceField(
-            label="Afirmaciones aceptadas y sin conflicto",
+            label=gettext_lazy("Accepted, conflict-free statements"),
             choices=statement_choices,
             widget=forms.CheckboxSelectMultiple,
         )
@@ -121,7 +125,7 @@ class VEXExportForm(forms.Form):
         project = values.get("project")
         version = values.get("version")
         if project is not None and version is not None and project.pk != version.project_id:
-            raise forms.ValidationError("La versión debe pertenecer al proyecto seleccionado.")
+            raise forms.ValidationError(gettext("The version must belong to the selected project."))
         return values
 
 
@@ -148,20 +152,20 @@ def _scoped_forms(actor_id: int) -> tuple[VEXImportForm, VEXExportForm]:
     choices = _statement_choices(statements)
     import_form = VEXImportForm()
     import_form.fields["asset"] = forms.ModelChoiceField(
-        label="Activo",
+        label=gettext_lazy("Asset"),
         queryset=assets,
     )
     import_form.fields["version"] = forms.ModelChoiceField(
-        label="Versión del proyecto",
+        label=gettext_lazy("Project version"),
         queryset=operate_versions,
     )
     export_form = VEXExportForm(statement_choices=choices)
     export_form.fields["project"] = forms.ModelChoiceField(
-        label="Proyecto",
+        label=gettext_lazy("Project"),
         queryset=export_projects,
     )
     export_form.fields["version"] = forms.ModelChoiceField(
-        label="Versión",
+        label=gettext_lazy("Version"),
         queryset=export_versions,
     )
     return (
@@ -182,7 +186,9 @@ def _statement_choices(statements: Iterable[VEXStatement]) -> list[tuple[str, st
     return [
         (
             str(item.pk),
-            f"{item.vulnerability_id} · {item.state or 'sin estado'} · "
+            f"{item.vulnerability_id} · "
+            f"{display_label(VEX_STATE_LABELS, item.state) if item.state else gettext('no status')}"
+            " · "
             f"{item.document.project.name}",
         )
         for item in statements
@@ -211,7 +217,16 @@ def vex_page(request: HttpRequest) -> HttpResponse:
         "import_form": import_form,
         "export_form": export_form,
         "documents": documents[:50],
-        "statements": statements[:200],
+        "statements": [
+            {
+                "statement": statement,
+                "state_label": display_label(VEX_STATE_LABELS, statement.state),
+                "justification_label": display_label(
+                    VEX_JUSTIFICATION_LABELS, statement.justification
+                ),
+            }
+            for statement in statements[:200]
+        ],
         "issuers": issuers,
         "issuer_form": VEXIssuerForm() if request.user.is_superuser else None,
     })
@@ -235,7 +250,7 @@ def vex_import(request: HttpRequest) -> HttpResponse:
     upload = import_form.cleaned_data["file"]
     maximum = get_effective_config().vex.max_document_bytes
     if upload.size > maximum:
-        import_form.add_error("file", "El documento supera el límite configurado.")
+        import_form.add_error("file", gettext("The document exceeds the configured limit."))
         return render(request, "web/vex.html", {
             "active_nav": "vex", "import_form": import_form,
             "export_form": _scoped_forms(actor_id)[1],
@@ -247,7 +262,7 @@ def vex_import(request: HttpRequest) -> HttpResponse:
         asset = require_asset_permission(actor_id, import_form.cleaned_data["asset"].pk, "operate")
         version = import_form.cleaned_data["version"]
         if asset.project_id is None or asset.project_id != version.project_id:
-            raise ValidationError("Activo y versión no pertenecen al mismo proyecto.")
+            raise ValidationError("Asset and version do not belong to the same project.")
         document, _created = import_vex_document(
             project_version_id=version.pk,
             profile=import_form.cleaned_data["profile"],
@@ -256,7 +271,7 @@ def vex_import(request: HttpRequest) -> HttpResponse:
             actor_id=actor_id,
         )
     except VEXValidationError as error:
-        import_form.add_error(None, str(error))
+        import_form.add_error(None, gettext(str(error)))
         return render(request, "web/vex.html", {
             "active_nav": "sbom", "import_form": import_form,
             "export_form": _scoped_forms(actor_id)[1],
@@ -265,7 +280,7 @@ def vex_import(request: HttpRequest) -> HttpResponse:
             "issuers": VEXTrustedIssuer.objects.none(),
         }, status=400)
     except (PermissionDenied, PermissionError, ValidationError):
-        import_form.add_error(None, "No se pudo autorizar la importación para este proyecto.")
+        import_form.add_error(None, gettext("Could not authorize import for this project."))
         return render(request, "web/vex.html", {
             "active_nav": "vex", "import_form": import_form,
             "export_form": _scoped_forms(actor_id)[1],
@@ -283,7 +298,9 @@ def vex_import(request: HttpRequest) -> HttpResponse:
 def vex_statement_review(request: HttpRequest, pk: int) -> HttpResponse:
     form = VEXReviewForm(request.POST)
     if not form.is_valid():
-        return HttpResponse("La revisión requiere estado y justificación válidos.", status=400)
+        return HttpResponse(
+            gettext("Review requires a valid status and justification."), status=400
+        )
     try:
         review_vex_statement(
             actor_id=_actor_id(request),
@@ -294,7 +311,7 @@ def vex_statement_review(request: HttpRequest, pk: int) -> HttpResponse:
     except ObjectDoesNotExist:
         raise Http404 from None
     except (PermissionDenied, PermissionError, ValidationError):
-        return HttpResponse("No se pudo autorizar la revisión de esta afirmación.", status=403)
+        return HttpResponse(gettext("Could not authorize review of this statement."), status=403)
     return redirect("vex")
 
 
@@ -316,7 +333,7 @@ def vex_export(request: HttpRequest) -> HttpResponse:
         ),
     )
     if not export_form.is_valid():
-        return HttpResponse("La selección de exportación no es válida.", status=400)
+        return HttpResponse(gettext("The export selection is invalid."), status=400)
     values = export_form.cleaned_data
     try:
         content, checksum = export_vex_document(
@@ -331,9 +348,9 @@ def vex_export(request: HttpRequest) -> HttpResponse:
     except ObjectDoesNotExist:
         raise Http404 from None
     except PermissionError:
-        return HttpResponse("No se pudo autorizar la exportación.", status=403)
+        return HttpResponse(gettext("Could not authorize the export."), status=403)
     except (PermissionDenied, ValidationError, VEXValidationError):
-        return HttpResponse("La selección de exportación no es válida.", status=400)
+        return HttpResponse(gettext("The export selection is invalid."), status=400)
     response = HttpResponse(content, content_type="application/vnd.cyclonedx+json")
     response["Content-Disposition"] = 'attachment; filename="ciclosec-vex-vdr.json"'
     response["X-Content-SHA256"] = checksum
@@ -349,12 +366,12 @@ def vex_export(request: HttpRequest) -> HttpResponse:
 def vex_add_issuer(request: HttpRequest) -> HttpResponse:
     if not request.user.is_superuser:
         return HttpResponse(
-            "Solo un superusuario puede administrar emisores de confianza.",
+            gettext("Only a superuser can manage trusted issuers."),
             status=403,
         )
     form = VEXIssuerForm(request.POST)
     if not form.is_valid():
-        return HttpResponse("Los datos del emisor no son válidos.", status=400)
+        return HttpResponse(gettext("The issuer details are invalid."), status=400)
     try:
         create_vex_trusted_issuer(
             actor_id=_actor_id(request),
@@ -366,7 +383,7 @@ def vex_add_issuer(request: HttpRequest) -> HttpResponse:
             channel="UI",
         )
     except ValidationError:
-        return HttpResponse("No se pudo registrar la clave pública del emisor.", status=400)
+        return HttpResponse(gettext("Could not register the issuer's public key."), status=400)
     return redirect("vex")
 
 
@@ -376,7 +393,9 @@ def vex_add_issuer(request: HttpRequest) -> HttpResponse:
 @transaction.atomic
 def vex_revoke_issuer(request: HttpRequest, pk: int) -> HttpResponse:
     if not request.user.is_superuser or request.POST.get("confirm") != "true":
-        return HttpResponse("Se requiere superusuario y confirmación explícita.", status=403)
+        return HttpResponse(
+            gettext("Superuser access and explicit confirmation are required."), status=403
+        )
     from ciclosec.inventory.vex import revoke_vex_trusted_issuer
 
     try:
@@ -388,5 +407,5 @@ def vex_revoke_issuer(request: HttpRequest, pk: int) -> HttpResponse:
     except VEXTrustedIssuer.DoesNotExist:
         raise Http404 from None
     except PermissionDenied:
-        return HttpResponse("No se pudo autorizar la revocación del emisor.", status=403)
+        return HttpResponse(gettext("Could not authorize revocation of the issuer."), status=403)
     return redirect("vex")

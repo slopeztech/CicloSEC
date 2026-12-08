@@ -8,6 +8,10 @@
   const definition = document.getElementById("id_definition");
   const preview = document.getElementById("workflow-preview");
   const initial = JSON.parse(document.getElementById("workflow-initial-definition").textContent);
+  const messages = form.dataset;
+  const formatMessage = (message, values) => message.replace(
+    /\{(\w+)\}/g, (match, key) => Object.hasOwn(values, key) ? String(values[key]) : match,
+  );
 
   function field(card, name) {
     return card.querySelector(`[data-field="${name}"]`);
@@ -77,51 +81,44 @@
     preview.replaceChildren();
     const cards = Array.from(list.children);
     if (!cards.length) {
-      preview.textContent = "Añade un paso para visualizar el flujo.";
+      preview.textContent = messages.previewEmpty;
       return;
     }
-    const actions = {
-      scan: "Escanear activo",
-      sync_intelligence: "Actualizar inteligencia",
-      report: "Generar informe",
-      create_user: "Crear usuario",
-      set_user_active: "Activar o desactivar usuario",
-      evaluate_policy: "Evaluar políticas",
-      manage_secret: "Gestionar secreto",
-    };
     for (const [index, card] of cards.entries()) {
       const step = document.createElement("article");
       step.className = "workflow-preview__step";
       const title = document.createElement("strong");
-      title.textContent = `${index + 1}. ${field(card, "id").value.trim() || "(sin identificador)"}`;
+      title.textContent = `${index + 1}. ${field(card, "id").value.trim() || messages.noId}`;
       const action = document.createElement("p");
-      action.textContent = actions[field(card, "action").value];
+      action.textContent = field(card, "action").selectedOptions[0]?.textContent || field(card, "action").value;
       const dependencies = document.createElement("p");
       const names = field(card, "depends_on").value.split(",").map((name) => name.trim()).filter(Boolean);
-      dependencies.textContent = names.length ? `Después de: ${names.join(", ")}` : "Sin dependencias";
+      dependencies.textContent = names.length
+        ? formatMessage(messages.after, { names: names.join(", ") }) : messages.noDependencies;
       step.append(title, action, dependencies);
       if (field(card, "action").value === "create_user") {
         const account = document.createElement("p");
         const role = field(card, "role").selectedOptions[0].textContent;
-        account.textContent = `${field(card, "username").value.trim() || "(sin usuario)"} · ${role}`;
+        account.textContent = `${field(card, "username").value.trim() || messages.noUser} · ${role}`;
         step.append(account);
       }
       if (field(card, "action").value === "set_user_active") {
         const account = document.createElement("p");
-        const target = field(card, "user_id").selectedOptions[0]?.textContent || "(cuenta no disponible)";
+        const target = field(card, "user_id").selectedOptions[0]?.textContent || messages.noAccount;
         account.textContent = `${field(card, "user_active").selectedOptions[0].textContent}: ${target}`;
         step.append(account);
       }
       if (field(card, "action").value === "manage_secret") {
         const detail = document.createElement("p");
-        detail.textContent = `${field(card, "secret_operation").selectedOptions[0].textContent} · ${field(card, "secret_provider").selectedOptions[0]?.textContent || "(gestor no disponible)"} · ${field(card, "secret_name").value.trim() || "(sin nombre)"}`;
+        detail.textContent = `${field(card, "secret_operation").selectedOptions[0].textContent} · ${field(card, "secret_provider").selectedOptions[0]?.textContent || messages.noManager} · ${field(card, "secret_name").value.trim() || messages.noName}`;
         step.append(detail);
       }
       const condition = field(card, "condition_step").value.trim();
       if (condition) {
         const detail = document.createElement("p");
-        const status = field(card, "condition_status").value === "succeeded" ? "correcto" : "fallido";
-        detail.textContent = `Si ${condition} termina ${status}`;
+        const status = field(card, "condition_status").value === "succeeded"
+          ? messages.succeeded : messages.failed;
+        detail.textContent = formatMessage(messages.condition, { step: condition, status });
         step.append(detail);
       }
       preview.append(step);
@@ -187,7 +184,7 @@
   form.addEventListener("submit", (event) => {
     if (!list.children.length) {
       event.preventDefault();
-      alert("Añade al menos un paso.");
+      alert(messages.addStepRequired);
       return;
     }
     const steps = Array.from(list.children, (card) => {

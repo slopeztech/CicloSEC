@@ -1,14 +1,17 @@
+import re
 from datetime import timedelta
 
 import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.test import Client
 from django.utils import timezone
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ciclosec.assets.ci_identities import create_ci_identity
 from ciclosec.assets.models import Project
 from ciclosec.mcp import server
+from ciclosec.web.models import WebPreferences
 from ciclosec.workflows.ci import create_ci_run
 from ciclosec.workflows.execution import claim_ready_steps, create_run
 from ciclosec.workflows.models import Workflow, WorkflowRun, WorkflowSecretResult
@@ -81,6 +84,31 @@ def test_secret_step_persists_only_metadata_and_finishes_once(
     assert result.delivery_status == WorkflowSecretResult.DeliveryStatus.SUCCEEDED
     assert result.secret_name_sha256 != "workflow-test"
     assert run.status == WorkflowRun.Status.SUCCEEDED
+
+
+def test_secret_result_labels_follow_account_language(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _allow_test_secret(monkeypatch)
+    admin, run = _secret_run("secret-language")
+    preference = WebPreferences.objects.create(user=admin, language="en")
+    WorkflowSecretResult.objects.create(
+        step=run.steps.get(step_id="set"),
+        operation="set",
+        provider="aws_secrets_manager",
+        secret_name_sha256="0" * 64,
+        delivery_status=WorkflowSecretResult.DeliveryStatus.SUCCEEDED,
+    )
+    client.force_login(admin)
+    english = client.get("/workflows/").content.decode()
+    assert "Secret: Create or update completed in AWS Secrets Manager" in english
+    assert re.search(r"Create or update · AWS Secrets Manager · workflow-test", english)
+
+    preference.language = "es"
+    preference.save(update_fields=["language"])
+    spanish = client.get("/workflows/").content.decode()
+    assert "Secreto: Crear o actualizar completado en AWS Secrets Manager" in spanish
+    assert re.search(r"Crear o actualizar · AWS Secrets Manager · workflow-test", spanish)
 
 
 def test_secret_step_with_unobserved_provider_result_is_never_replayed(

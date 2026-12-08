@@ -1,185 +1,189 @@
 {% extends "web/base.html" %}
-{% block title %}{{ asset.name }} · Activos · CicloSec{% endblock %}
+{% load i18n %}
+{% block title %}{{ asset.name }} · {% translate "Assets" %} · CicloSec{% endblock %}
 {% block content %}
-  <a class="back-link" href="{% url 'assets' %}">← Todos los activos</a>
+  <a class="back-link" href="{% url 'assets' %}">← {% translate "All assets" %}</a>
+  {% translate "Asset details" as detail_label %}
+  {% translate "Configuration, inventory and activity for this asset." as detail_description %}
   {% if user.is_staff or user.is_superuser %}
     {% url 'asset-edit' asset.pk as edit_url %}
-    {% include "web/partials/page_heading.html" with eyebrow="Detalle del activo" title=asset.name description="Configuración, inventario y actividad de este activo." action_url=edit_url action_label="Editar activo" only %}
+    {% translate "Edit asset" as edit_label %}
+    {% include "web/partials/page_heading.html" with eyebrow=detail_label title=asset.name description=detail_description action_url=edit_url action_label=edit_label only %}
   {% else %}
-    {% include "web/partials/page_heading.html" with eyebrow="Detalle del activo" title=asset.name description="Configuración, inventario y actividad de este activo." only %}
+    {% include "web/partials/page_heading.html" with eyebrow=detail_label title=asset.name description=detail_description only %}
   {% endif %}
   <div class="detail-grid">
-    <section class="panel">
-      <h2>Información</h2>
+    <section class="panel" data-card-help="{% translate 'Review the registered details and configuration of this asset.' %}">
+      <h2>{% translate "Information" %}</h2>
       <dl class="detail-list">
-        <div><dt>Tipo</dt><dd>{{ asset.get_kind_display }}</dd></div>
-        <div><dt>Entorno</dt><dd>{{ asset.get_environment_display }}</dd></div>
-        <div><dt>Exposición</dt><dd>{{ asset.get_exposure_display }}</dd></div>
-        <div><dt>Estado</dt><dd>{% if asset.enabled %}Habilitado{% else %}Deshabilitado{% endif %}</dd></div>
+        <div><dt>{% translate "Type" %}</dt><dd>{{ kind_label }}</dd></div>
+        <div><dt>{% translate "Environment" %}</dt><dd>{{ environment_label }}</dd></div>
+        <div><dt>{% translate "Exposure" %}</dt><dd>{{ exposure_label }}</dd></div>
+        <div><dt>{% translate "Status" %}</dt><dd>{% if asset.enabled %}{% translate "Enabled" %}{% else %}{% translate "Disabled" %}{% endif %}</dd></div>
         {% if asset.kind == 'repository' and asset.repository %}
-          <div><dt>Repositorio</dt><dd>{{ asset.repository.owner }}/{{ asset.repository.repository_name }}@{{ asset.repository.ref }}</dd></div>
+          <div><dt>{% translate "Repository" %}</dt><dd>{{ asset.repository.owner }}/{{ asset.repository.repository_name }}@{{ asset.repository.ref }}</dd></div>
         {% elif asset.kind == 'container_image' and asset.container_image %}
-          <div><dt>Imagen</dt><dd>{{ asset.container_image.image_reference }}</dd></div>
+          <div><dt>{% translate "Image" %}</dt><dd>{{ asset.container_image.image_reference }}</dd></div>
         {% elif ip_target %}
           <div><dt>IP</dt><dd>{{ ip_target.address }}</dd></div>
-          <div><dt>Puertos TCP seleccionados</dt><dd>{{ ip_target.ports|length }}</dd></div>
-          <div><dt>Límites</dt><dd>{{ ip_target.timeout_seconds }} s por escaneo · {{ ip_target.interval_seconds }} s entre escaneos · {{ ip_target.port_delay_seconds }} s entre puertos</dd></div>
+          <div><dt>{% translate "Selected TCP ports" %}</dt><dd>{{ ip_target.ports|length }}</dd></div>
+          <div><dt>{% translate "Limits" %}</dt><dd>{% blocktranslate with timeout=ip_target.timeout_seconds interval=ip_target.interval_seconds delay=ip_target.port_delay_seconds %}{{ timeout }} s per scan · {{ interval }} s between scans · {{ delay }} s between ports{% endblocktranslate %}</dd></div>
         {% elif web_target %}
-          <div><dt>Dominio</dt><dd>{{ web_target.host }}</dd></div>
+          <div><dt>{% translate "Domain" %}</dt><dd>{{ web_target.host }}</dd></div>
           {% if asset.kind == 'web_service' %}
-            <div><dt>Origen</dt><dd>{{ web_target.scheme }}://{{ web_target.host }}:{{ web_target.port }}</dd></div>
-            <div><dt>Alcance de rutas</dt><dd>{{ web_target.path_scope }}</dd></div>
+            <div><dt>{% translate "Origin" %}</dt><dd>{{ web_target.scheme }}://{{ web_target.host }}:{{ web_target.port }}</dd></div>
+            <div><dt>{% translate "Path scope" %}</dt><dd>{{ web_target.path_scope }}</dd></div>
           {% endif %}
         {% else %}
-          <div><dt>Fuente</dt><dd>No configurada</dd></div>
+          <div><dt>{% translate "Source" %}</dt><dd>{% translate "Not configured" %}</dd></div>
         {% endif %}
       </dl>
       {% if asset.kind == 'repository' %}
         {% include "web/partials/repository_network_notice.html" with repository_scanner_use_local_databases=repository_scanner_use_local_databases only %}
       {% endif %}
       <div class="form-actions">
-        <a class="button button--secondary" href="{% url 'sbom' %}?asset={{ asset.pk }}">Ver SBOM</a>
-        <a class="button button--quiet" href="{% url 'findings' %}?asset_id={{ asset.pk }}">Ver hallazgos</a>
-        <a class="button button--quiet" href="{% url 'reports' %}?asset_id={{ asset.pk }}">Generar informe</a>
+        <a class="button button--secondary" href="{% url 'sbom' %}?asset={{ asset.pk }}">{% translate "View SBOM" %}</a>
+        <a class="button button--quiet" href="{% url 'findings' %}?asset_id={{ asset.pk }}">{% translate "View findings" %}</a>
+        <a class="button button--quiet" href="{% url 'reports' %}?asset_id={{ asset.pk }}">{% translate "Generate report" %}</a>
         {% if user.is_staff or user.is_superuser %}{% if can_scan %}
           <form method="post" action="{% url 'request-scan' asset.pk %}">
             {% csrf_token %}<input type="hidden" name="asset" value="{{ asset.pk }}">
-            <button class="button button--primary" type="submit">Solicitar escaneo</button>
+            <button class="button button--primary" type="submit">{% translate "Request scan" %}</button>
           </form>
         {% else %}
-          <span class="field-help">{% if not manual_scans_enabled %}Escaneos bajo demanda deshabilitados.{% elif not asset.enabled %}Activo deshabilitado.{% elif active_scan %}Ya hay un escaneo activo: <a href="{% url 'web-scan-detail' active_scan.pk %}">escaneo #{{ active_scan.pk }}</a>.{% elif not scanner_network_authorized %}Autorización de red para escáneres de repositorios deshabilitada en la configuración de esta interfaz.{% elif web_target and not web_target.is_verified %}Verifica primero la propiedad del destino.{% else %}La fuente no está configurada o autorizada para escaneo.{% endif %}</span>
+          <span class="field-help">{% if not manual_scans_enabled %}{% translate "On-demand scans are disabled." %}{% elif not asset.enabled %}{% translate "Asset disabled." %}{% elif active_scan %}{% translate "A scan is already active:" %} <a href="{% url 'web-scan-detail' active_scan.pk %}">{% blocktranslate with scan_id=active_scan.pk %}scan #{{ scan_id }}{% endblocktranslate %}</a>.{% elif not scanner_network_authorized %}{% translate "Network authorization for repository scanners is disabled in this interface's configuration." %}{% elif web_target and not web_target.is_verified %}{% translate "Verify ownership of the target first." %}{% else %}{% translate "The source is not configured or authorized for scanning." %}{% endif %}</span>
         {% endif %}{% endif %}
       </div>
     </section>
     {% if ip_target %}
-    <section class="panel">
-      <h2>Autorización administrativa IP</h2>
-      <p>Estado: {% if ip_target.is_authorized %}<strong>Autorizada</strong> hasta {{ ip_target.authorized_until|date:"DATETIME_FORMAT" }}{% else %}<strong>No autorizada o caducada</strong>{% endif %}.</p>
-      <p class="field-help">La declaración no prueba la propiedad. Debes tener permiso para todos los puertos seleccionados de esta IP. Cambiar el alcance invalida la autorización; caduca a los 30 días.</p>
-      <details><summary>Revisar puertos TCP autorizados</summary><p>{{ ip_target.ports|join:", " }}</p></details>
-      <p class="field-help">Nmap conecta a cada puerto y puede enviar varias sondas de identificación de servicios. El límite de tasa no restringe todas esas sondas; no se ejecutan scripts ni explotaciones.</p>
+    <section class="panel" data-card-help="{% translate 'Review or change the authorized IP scope and its authorization events.' %}">
+      <h2>{% translate "Administrative IP authorization" %}</h2>
+      <p>{% translate "Status:" %} {% if ip_target.is_authorized %}<strong>{% translate "Authorized" %}</strong> {% translate "until" %} {{ ip_target.authorized_until|date:"DATETIME_FORMAT" }}{% else %}<strong>{% translate "Not authorized or expired" %}</strong>{% endif %}.</p>
+      <p class="field-help">{% translate "The declaration does not prove ownership. You must have permission for all selected ports on this IP. Changing the scope invalidates authorization; it expires after 30 days." %}</p>
+      <details><summary>{% translate "Review authorized TCP ports" %}</summary><p>{{ ip_target.ports|join:", " }}</p></details>
+      <p class="field-help">{% translate "Nmap connects to each port and may send several service identification probes. The rate limit does not restrict all of these probes; no scripts or exploits are run." %}</p>
       {% if user.is_superuser %}
       <form method="post" action="{% url 'ip-authorization' asset.pk %}">
         {% csrf_token %}<input type="hidden" name="operation" value="authorize"><input type="hidden" name="source_revision" value="{{ ip_target.source_revision }}">
-        <label>Referencia de autorización (sin secretos) <input name="reference" maxlength="128" required></label>
-        <label><input type="checkbox" name="confirm" value="true" required> Confirmo el permiso para esta IP y todos los puertos seleccionados.</label>
-        <button class="button button--primary" type="submit">Autorizar o renovar 30 días</button>
+        <label>{% translate "Authorization reference (no secrets)" %} <input name="reference" maxlength="128" required></label>
+        <label><input type="checkbox" name="confirm" value="true" required> {% translate "I confirm permission for this IP and all selected ports." %}</label>
+        <button class="button button--primary" type="submit">{% translate "Authorize or renew for 30 days" %}</button>
       </form>
       {% if ip_target.authorized_until %}
       <form method="post" action="{% url 'ip-authorization' asset.pk %}">
         {% csrf_token %}<input type="hidden" name="operation" value="revoke"><input type="hidden" name="source_revision" value="{{ ip_target.source_revision }}">
-        <label><input type="checkbox" name="confirm" value="true" required> Confirmo la revocación.</label>
-        <button class="button button--quiet" type="submit">Revocar autorización</button>
+        <label><input type="checkbox" name="confirm" value="true" required> {% translate "I confirm the revocation." %}</label>
+        <button class="button button--quiet" type="submit">{% translate "Revoke authorization" %}</button>
       </form>
       {% endif %}
       {% endif %}
-      <h3>Historial de autorización</h3>
-      <ul class="activity-list">{% for event in ip_authorization_events %}<li>{{ event.created_at|date:"DATETIME_FORMAT" }} · {{ event.outcome }} · {{ event.address }} · revisión {{ event.source_revision }} · {{ event.reference|default:"—" }} <a href="{% url 'iptarget-history-event' ip_target.pk event.pk %}">Ver alcance auditado</a></li>{% empty %}<li>No hay eventos.</li>{% endfor %}</ul>
+      <h3>{% translate "Authorization history" %}</h3>
+      <ul class="activity-list">{% for row in ip_authorization_events %}<li>{{ row.event.created_at|date:"DATETIME_FORMAT" }} · {{ row.outcome_label }} · {{ row.event.address }} · {% translate "revision" %} {{ row.event.source_revision }} · {{ row.event.reference|default:"—" }} <a href="{% url 'iptarget-history-event' ip_target.pk row.event.pk %}">{% translate "View audited scope" %}</a></li>{% empty %}<li>{% translate "No events." %}</li>{% endfor %}</ul>
     </section>
     {% elif web_target %}
-    <section class="panel">
-      <h2>Verificación de propiedad</h2>
-      <p>Estado: {% if web_target.is_verified %}<strong>Verificado</strong> hasta {{ web_target.verified_until|date:"DATETIME_FORMAT" }}{% elif web_target.verified_until %}<strong>Caducado</strong>{% else %}<strong>No verificado</strong>{% endif %}.</p>
-      <p class="field-help">La verificación dura 30 días y queda invalidada al cambiar el destino o el alcance. Solicitar un escaneo autoriza únicamente comprobaciones acotadas del origen registrado.</p>
+    <section class="panel" data-card-help="{% translate 'Generate a DNS or HTTPS challenge and verify ownership before scanning the web target.' %}">
+      <h2>{% translate "Ownership verification" %}</h2>
+      <p>{% translate "Status:" %} {% if web_target.is_verified %}<strong>{% translate "Verified" %}</strong> {% translate "until" %} {{ web_target.verified_until|date:"DATETIME_FORMAT" }}{% elif web_target.verified_until %}<strong>{% translate "Expired" %}</strong>{% else %}<strong>{% translate "Not verified" %}</strong>{% endif %}.</p>
+      <p class="field-help">{% translate "Verification lasts 30 days and is invalidated when the target or scope changes. Requesting a scan authorizes only limited checks of the registered origin." %}</p>
       {% if user.is_staff or user.is_superuser %}
         <form class="inline-form" method="post" action="{% url 'web-target-verification' asset.pk 'challenge' %}">
           {% csrf_token %}
           <div class="form-field">
-          <label for="verification-method">Método</label>
-          <select id="verification-method" name="method"><option value="dns">DNS TXT</option><option value="https">Archivo HTTPS</option></select>
+          <label for="verification-method">{% translate "Method" %}</label>
+          <select id="verification-method" name="method"><option value="dns">DNS TXT</option><option value="https">{% translate "HTTPS file" %}</option></select>
           </div>
           <input type="hidden" name="confirm" value="true">
-          <button class="button button--secondary" type="submit">Crear desafío</button>
+          <button class="button button--secondary" type="submit">{% translate "Create challenge" %}</button>
         </form>
         {% if web_target.challenge %}
-          <p>Desafío válido hasta {{ web_target.challenge_expires_at|date:"DATETIME_FORMAT" }}.</p>
+          <p>{% blocktranslate with expires=web_target.challenge_expires_at|date:"DATETIME_FORMAT" %}Challenge valid until {{ expires }}.{% endblocktranslate %}</p>
           {% if web_target.challenge_method == 'dns' %}
-            <p>Publica un registro TXT en <code>_ciclosec-verification.{{ web_target.host }}</code> con el valor exacto:</p>
+            <p>{% blocktranslate with host=web_target.host %}Publish a TXT record at <code>_ciclosec-verification.{{ host }}</code> with the exact value:{% endblocktranslate %}</p>
           {% else %}
-            <p>Publica un archivo HTTPS sin redirecciones en <code>https://{{ web_target.host }}/.well-known/ciclosec-verification.txt</code> con el valor exacto:</p>
+            <p>{% blocktranslate with host=web_target.host %}Publish an HTTPS file without redirects at <code>https://{{ host }}/.well-known/ciclosec-verification.txt</code> with the exact value:{% endblocktranslate %}</p>
           {% endif %}
           <p><code>{{ web_target.challenge }}</code></p>
           <form method="post" action="{% url 'web-target-verification' asset.pk 'verify' %}">
             {% csrf_token %}<input type="hidden" name="confirm" value="true">
-            <button class="button button--primary" type="submit">Comprobar propiedad</button>
+            <button class="button button--primary" type="submit">{% translate "Verify ownership" %}</button>
           </form>
         {% endif %}
       {% endif %}
-      <h3>Historial de verificación</h3>
-      <a class="text-link" href="{% url 'webtarget-export' web_target.pk %}">Exportar alcance e historial (JSON)</a>
+      <h3>{% translate "Verification history" %}</h3>
+      <a class="text-link" href="{% url 'webtarget-export' web_target.pk %}">{% translate "Export scope and history (JSON)" %}</a>
       <ul class="activity-list">
-        {% for event in verification_events %}
-          <li>{{ event.created_at|date:"DATETIME_FORMAT" }} · {{ event.get_outcome_display }} · {{ event.get_method_display|default:"—" }} · {{ event.host }}</li>
-        {% empty %}<li>No hay comprobaciones registradas.</li>{% endfor %}
+        {% for row in verification_events %}
+          <li>{{ row.event.created_at|date:"DATETIME_FORMAT" }} · {{ row.outcome_label }} · {{ row.method_label|default:"—" }} · {{ row.event.host }}</li>
+        {% empty %}<li>{% translate "No checks recorded." %}</li>{% endfor %}
       </ul>
     </section>
     {% if asset.kind == 'web_service' and user.is_staff or asset.kind == 'web_service' and user.is_superuser %}
-    <section class="panel">
-      <h2>Documento OpenAPI</h2>
-      <p class="field-help">El archivo se almacena en la base de datos y puede contener información sensible. Spectral lo analiza sin red; no se admiten referencias externas.</p>
+    <section class="panel" data-card-help="{% translate 'Manage the OpenAPI document associated with the asset and review its status.' %}">
+      <h2>{% translate "OpenAPI document" %}</h2>
+      <p class="field-help">{% translate "The file is stored in the database and may contain sensitive information. Spectral analyzes it offline; external references are not allowed." %}</p>
       {% if openapi_document %}
-        <p>SHA-256: <code>{{ openapi_document.sha256 }}</code> · Subido: {{ openapi_document.uploaded_at|date:"DATETIME_FORMAT" }}.
-        {% if openapi_document.target_revision != web_target.source_revision %}<strong>El alcance cambió: vuelve a subir el documento para analizarlo.</strong>{% endif %}</p>
-      {% else %}<p>No hay documento adjunto; se omitirá Spectral.</p>{% endif %}
+        <p>SHA-256: <code>{{ openapi_document.sha256 }}</code> · {% translate "Uploaded:" %} {{ openapi_document.uploaded_at|date:"DATETIME_FORMAT" }}.
+        {% if openapi_document.target_revision != web_target.source_revision %}<strong>{% translate "The scope changed: upload the document again to analyze it." %}</strong>{% endif %}</p>
+      {% else %}<p>{% translate "No document attached; Spectral will be skipped." %}</p>{% endif %}
       <form method="post" enctype="multipart/form-data" action="{% url 'web-target-openapi' asset.pk %}">
         {% csrf_token %}<input type="hidden" name="confirm" value="true"><input type="hidden" name="source_revision" value="{{ web_target.source_revision }}">
-        <label for="openapi-file">Archivo OpenAPI (JSON o YAML, máximo 1 MiB)</label>
+        <label for="openapi-file">{% translate "OpenAPI file (JSON or YAML, maximum 1 MiB)" %}</label>
         <input id="openapi-file" type="file" name="file" accept=".json,.yaml,.yml" required>
-        <button class="button button--secondary" type="submit">Subir o reemplazar</button>
+        <button class="button button--secondary" type="submit">{% translate "Upload or replace" %}</button>
       </form>
       {% if openapi_document %}
       <form method="post" action="{% url 'web-target-openapi' asset.pk %}">
         {% csrf_token %}<input type="hidden" name="confirm" value="true"><input type="hidden" name="operation" value="delete"><input type="hidden" name="source_revision" value="{{ web_target.source_revision }}">
-        <button class="button button--quiet" type="submit">Eliminar documento</button>
+        <button class="button button--quiet" type="submit">{% translate "Delete document" %}</button>
       </form>
       {% endif %}
     </section>
     {% endif %}
     {% endif %}
-    <section class="panel">
-      <h2>Programación de escaneos</h2>
-      <p>Estado: {% if scan_schedule.status == 'enabled' %}Habilitada{% elif scan_schedule.status == 'paused' %}Pausada{% else %}Deshabilitada{% endif %}.</p>
-      <p class="field-help">Intervalo: {{ schedule_interval }} desde la finalización. Requiere Beat y un worker activos. Los resultados fallidos o parciales y los cambios de fuente pausan la programación, salvo cuando la única limitación parcial sea el alcance local de Checkov.</p>
+    <section class="panel" data-card-help="{% translate 'Configure or disable scheduling for this asset. The relevant execution services must be running.' %}">
+      <h2>{% translate "Scan scheduling" %}</h2>
+      <p>{% translate "Status:" %} {% if scan_schedule.status == 'enabled' %}{% translate "Enabled" context "schedule" %}{% elif scan_schedule.status == 'paused' %}{% translate "Paused" %}{% else %}{% translate "Disabled" context "schedule" %}{% endif %}.</p>
+      <p class="field-help">{% blocktranslate with interval=schedule_interval %}Interval: {{ interval }} after completion. Requires active Beat and worker processes. Failed or partial results and source changes pause the schedule, except when the only partial limitation is Checkov's local scope.{% endblocktranslate %}</p>
       {% if scan_schedule.status == 'paused' %}
-        <p class="field-help">{% if scan_schedule.reason == 'scan_failed_or_partial' %}Un escaneo fue fallido o parcial; revisa el historial.{% elif scan_schedule.reason == 'scan_cancelled' %}El último escaneo programado se canceló.{% elif scan_schedule.reason == 'repository_network_disabled' %}Autorización de red para escáneres de repositorios deshabilitada en el proceso de programación.{% elif scan_schedule.reason == 'source_changed' %}La fuente cambió y requiere nueva autorización.{% elif scan_schedule.reason == 'invalid_source' %}El activo o su fuente no están habilitados o configurados para escaneo.{% else %}La programación tiene un estado inconsistente y requiere revisión.{% endif %}</p>
+        <p class="field-help">{% if scan_schedule.reason == 'scan_failed_or_partial' %}{% translate "A scan failed or was partial; check the history." %}{% elif scan_schedule.reason == 'scan_cancelled' %}{% translate "The last scheduled scan was cancelled." %}{% elif scan_schedule.reason == 'repository_network_disabled' %}{% translate "Network authorization for repository scanners is disabled in the scheduler process." %}{% elif scan_schedule.reason == 'source_changed' %}{% translate "The source changed and requires new authorization." %}{% elif scan_schedule.reason == 'invalid_source' %}{% translate "The asset or its source is not enabled or configured for scanning." %}{% else %}{% translate "The schedule is in an inconsistent state and requires review." %}{% endif %}</p>
       {% endif %}
-      {% if scan_schedule.last_scan_id %}<p><a href="{% url 'web-scan-detail' scan_schedule.last_scan_id %}">Último escaneo programado #{{ scan_schedule.last_scan_id }}</a></p>{% endif %}
+      {% if scan_schedule.last_scan_id %}<p><a href="{% url 'web-scan-detail' scan_schedule.last_scan_id %}">{% blocktranslate with scan_id=scan_schedule.last_scan_id %}Last scheduled scan #{{ scan_id }}{% endblocktranslate %}</a></p>{% endif %}
       {% if user.is_staff or user.is_superuser %}
         {% if scan_schedule.status != 'enabled' and not scanner_network_authorized %}
-          <p class="field-help">Autorización de red para escáneres de repositorios deshabilitada en la configuración de esta interfaz.</p>
+          <p class="field-help">{% translate "Network authorization for repository scanners is disabled in this interface's configuration." %}</p>
         {% elif scan_schedule.status != 'enabled' and ip_target and not user.is_superuser %}
-          <p class="field-help">Solo un administrador puede autorizar la programación IP.</p>
+          <p class="field-help">{% translate "Only an administrator can authorize IP scheduling." %}</p>
         {% elif scan_schedule.status != 'enabled' and scan_schedule.source %}
           <form method="post" action="{% url 'change-scan-schedule' asset.pk %}">
             {% csrf_token %}<input type="hidden" name="enabled" value="true">
             <input type="hidden" name="source_fingerprint" value="{{ scan_schedule.source_fingerprint }}">
-            <p class="field-help">Fuente a autorizar: {% if scan_schedule.source.kind == 'repository' %}{{ scan_schedule.source.provider }} · {{ scan_schedule.source.owner }}/{{ scan_schedule.source.repository }}@{{ scan_schedule.source.ref }} · credencial configurada{% elif ip_target %}{{ ip_target.address }} · puertos {{ ip_target.ports|join:", " }}{% elif web_target %}{{ web_target.host }} {% if asset.kind == 'web_service' %}· {{ web_target.scheme }}:{{ web_target.port }}{{ web_target.path_scope }}{% endif %}{% else %}{{ scan_schedule.source.reference }}{% endif %}</p>
-            <label><input type="checkbox" name="confirm" value="true" required> Autorizo esta fuente y un primer escaneo inmediato.</label>
-            <button class="button button--secondary" type="submit">{% if scan_schedule.status == 'paused' %}Reanudar programación{% else %}Habilitar programación{% endif %}</button>
+            <p class="field-help">{% translate "Source to authorize:" %} {% if scan_schedule.source.kind == 'repository' %}{{ scan_schedule.source.provider }} · {{ scan_schedule.source.owner }}/{{ scan_schedule.source.repository }}@{{ scan_schedule.source.ref }} · {% translate "credential configured" %}{% elif ip_target %}{{ ip_target.address }} · {% translate "ports" %} {{ ip_target.ports|join:", " }}{% elif web_target %}{{ web_target.host }} {% if asset.kind == 'web_service' %}· {{ web_target.scheme }}:{{ web_target.port }}{{ web_target.path_scope }}{% endif %}{% else %}{{ scan_schedule.source.reference }}{% endif %}</p>
+            <label><input type="checkbox" name="confirm" value="true" required> {% translate "I authorize this source and an immediate first scan." %}</label>
+            <button class="button button--secondary" type="submit">{% if scan_schedule.status == 'paused' %}{% translate "Resume schedule" %}{% else %}{% translate "Enable schedule" %}{% endif %}</button>
           </form>
         {% elif scan_schedule.status != 'enabled' %}
-          <p class="field-help">Configura y habilita una fuente válida antes de autorizar la programación.</p>
+          <p class="field-help">{% translate "Configure and enable a valid source before authorizing the schedule." %}</p>
         {% endif %}
         {% if scan_schedule.status != 'disabled' %}
           <form method="post" action="{% url 'change-scan-schedule' asset.pk %}">
             {% csrf_token %}<input type="hidden" name="enabled" value="false">
-            <button class="button button--quiet" type="submit">Deshabilitar programación</button>
+            <button class="button button--quiet" type="submit">{% translate "Disable schedule" %}</button>
           </form>
-          <p class="field-help">Deshabilitar no cancela trabajos en cola ni en ejecución.</p>
+          <p class="field-help">{% translate "Disabling does not cancel queued or running jobs." %}</p>
         {% endif %}
       {% endif %}
     </section>
-    <section class="panel">
-      <h2>Actividad reciente</h2>
+    <section class="panel" data-card-help="{% translate 'Review recent activity associated with this asset.' %}">
+      <h2>{% translate "Recent activity" %}</h2>
       <ul class="activity-list">
         {% for scan in scans %}
           <li class="activity-item"><div class="activity-item__content">
-            <div class="activity-item__heading"><strong><a href="{% url 'web-scan-detail' scan.pk %}">Escaneo #{{ scan.pk }}</a></strong><span class="status status--{{ scan.status }}">{% include "web/partials/scan_status.html" with status=scan.status only %}</span></div>
+            <div class="activity-item__heading"><strong><a href="{% url 'web-scan-detail' scan.pk %}">{% blocktranslate with scan_id=scan.pk %}Scan #{{ scan_id }}{% endblocktranslate %}</a></strong><span class="status status--{{ scan.status }}">{% include "web/partials/scan_status.html" with status=scan.status only %}</span></div>
             <p>{{ scan.created_at|date:"DATETIME_FORMAT" }}</p>
           </div></li>
-        {% empty %}<li class="empty-state">Este activo todavía no tiene escaneos.</li>{% endfor %}
+        {% empty %}<li class="empty-state">{% translate "This asset has no scans yet." %}</li>{% endfor %}
       </ul>
-      <a class="text-link" href="{% url 'history' %}?asset_id={{ asset.pk }}">Ver historial del activo →</a>
+      <a class="text-link" href="{% url 'history' %}?asset_id={{ asset.pk }}">{% translate "View asset history" %} →</a>
     </section>
   </div>
 {% endblock %}

@@ -112,11 +112,16 @@ def visible_findings(
 
 
 def require_asset_permission(
-    actor_id: int, asset_id: int, permission: Literal["read", "operate"],
+    actor_id: int, asset_id: int, permission: Literal["read", "operate"], *,
+    lock_asset: bool = True,
 ) -> Asset:
-    """Revalidate a project grant under the shared authorization lock."""
+    """Revalidate a grant; omit the asset lock only when the caller does not mutate it.
+
+    The shared authorization lock serializes changes to grants and project assignments.
+    """
     actor = _lock_access_state(actor_id)
-    asset = Asset.objects.select_for_update().filter(pk=asset_id).first()
+    assets = Asset.objects.select_for_update() if lock_asset else Asset.objects
+    asset = assets.filter(pk=asset_id).first()
     if asset is None:
         raise Asset.DoesNotExist
     if not get_effective_config().access.project_isolation_enabled or actor.is_superuser:

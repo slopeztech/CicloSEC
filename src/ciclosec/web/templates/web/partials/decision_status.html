@@ -1,0 +1,1 @@
+{% load i18n %}{% if status == "open" %}{% translate "Open" %}{% elif status == "assigned" %}{% translate "Assigned" %}{% elif status == "accepted_risk" %}{% translate "Accepted risk" %}{% elif status == "false_positive" %}{% translate "False positive" %}{% elif status == "closed" %}{% translate "Closed" %}{% else %}{{ status }}{% endif %}

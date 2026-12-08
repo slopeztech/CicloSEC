@@ -1,4 +1,6 @@
-<form class="option-card" method="post" data-card-title="{{ option.form.value.label }}" data-card-help="{{ option.form.value.help_text|default:'Modifica esta opción y confirma el cambio. No introduzcas credenciales.' }}">
+{% load i18n %}
+{% translate "Change this option and confirm the change. Do not enter credentials." as default_help %}
+<form class="option-card" method="post" data-card-title="{{ option.form.value.label }}" data-card-help="{{ option.form.value.help_text|default:default_help }}">
   {% csrf_token %}
   <input type="hidden" name="option" value="{{ option.key }}">
   {% for field in option.form %}
@@ -10,5 +12,5 @@
       </div>
     {% endif %}
   {% endfor %}
-  <button class="button button--primary" type="submit" aria-label="Guardar {{ option.form.value.label }}">Guardar cambio</button>
+  <button class="button button--primary" type="submit" aria-label="{% blocktranslate with label=option.form.value.label %}Save {{ label }}{% endblocktranslate %}">{% translate "Save change" %}</button>
 </form>

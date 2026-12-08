@@ -79,6 +79,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "ciclosec.web.locale_middleware.DashboardLocaleMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -103,7 +104,8 @@ WSGI_APPLICATION = "ciclosec.project.wsgi.application"
 ASGI_APPLICATION = "ciclosec.project.asgi.application"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
-LANGUAGE_CODE = "es-es"
+LANGUAGE_CODE = "en"
+LOCALE_PATHS = [str(Path(__file__).resolve().parents[1] / "web" / "locale")]
 TIME_ZONE = CICLOSEC_CONFIG.application.timezone
 USE_I18N = True
 USE_TZ = True

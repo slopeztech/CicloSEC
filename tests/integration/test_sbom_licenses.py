@@ -23,6 +23,7 @@ from ciclosec.inventory.models import (
 )
 from ciclosec.inventory.sbom import ingest_sbom
 from ciclosec.scans.models import ScanRun
+from ciclosec.web.models import WebPreferences
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "sbom"
 
@@ -62,6 +63,30 @@ def test_cyclonedx_license_id_expression_custom_and_absence_are_persisted() -> N
     assert absence.provenance == ComponentLicenseDeclaration.Provenance.NOT_DECLARED
     assert absence.status == ComponentLicenseDeclaration.Status.UNKNOWN
     assert absence.raw_value is None
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("configuration_state")
+def test_license_provenance_and_status_follow_dashboard_language(client: Client) -> None:
+    user = get_user_model().objects.create_superuser(username="license-language")
+    preference = WebPreferences.objects.create(user=user, language="en")
+    asset = Asset.objects.create(name="licensed-app", kind=Asset.Kind.REPOSITORY)
+    scan = ScanRun.objects.create(
+        asset=asset, scanner_name="fixture-scanner", status=ScanRun.Status.SUCCEEDED
+    )
+    payload = json.loads((FIXTURES / "cyclonedx-1.7.json").read_text(encoding="utf-8"))
+    payload["components"][0]["licenses"] = [{"license": {"id": "MIT"}}]
+    ingest_sbom(scan, SBOMDocument.Format.CYCLONEDX, payload)
+    client.force_login(user)
+
+    english = client.get("/sbom/", {"asset": asset.pk}).content.decode()
+    assert "Recognized SPDX expression" in english and "CycloneDX license ID" in english
+
+    preference.language = "es"
+    preference.save(update_fields=["language"])
+    spanish = client.get("/sbom/", {"asset": asset.pk}).content.decode()
+    assert "Expresión SPDX reconocida" in spanish
+    assert "Identificador de licencia CycloneDX" in spanish
 
 
 @pytest.mark.django_db

@@ -1,111 +1,132 @@
 {% extends "web/base.html" %}
-{% block title %}Escaneo #{{ scan.pk }} · CicloSec{% endblock %}
+{% load i18n %}
+{% block title %}{% blocktranslate with id=scan.pk %}Scan #{{ id }}{% endblocktranslate %} · CicloSec{% endblock %}
 {% block content %}
-  <a class="back-link" href="{% url 'history' %}">← Historial de escaneos</a>
-  {% include "web/partials/page_heading.html" with eyebrow="Detalle del escaneo" title=scan.asset.name description="Estado y cobertura de esta ejecución." only %}
-  <section class="panel" data-card-help="Revisa el estado, la cobertura y las fuentes de resultados de esta ejecución. Un resultado parcial no equivale a cobertura completa.">
-    <h2>Escaneo #{{ scan.pk }}</h2>
+  <a class="back-link" href="{% url 'history' %}">← {% translate "Scan history" %}</a>
+  {% translate "Scan details" as heading_eyebrow %}
+  {% translate "Status and coverage of this execution." as heading_description %}
+  {% include "web/partials/page_heading.html" with eyebrow=heading_eyebrow title=scan.asset.name description=heading_description only %}
+  <section class="panel" data-card-help="{% translate 'Review the status, coverage and result sources for this execution. A partial result does not mean complete coverage.' %}">
+    <h2>{% blocktranslate with id=scan.pk %}Scan #{{ id }}{% endblocktranslate %}</h2>
     <dl class="detail-list">
-      <div><dt>Activo</dt><dd><a href="{% url 'web-asset-detail' scan.asset_id %}">{{ scan.asset.name }}</a></dd></div>
-      <div><dt>Estado</dt><dd><span class="status status--{{ scan.status }}">{% include "web/partials/scan_status.html" with status=scan.status only %}</span></dd></div>
-      <div><dt>Herramienta</dt><dd>{{ scan.scanner_name }}</dd></div>
-      <div><dt>Versión</dt><dd>{{ scan.scanner_version|default:"No disponible" }}</dd></div>
+      <div><dt>{% translate "Asset" %}</dt><dd><a href="{% url 'web-asset-detail' scan.asset_id %}">{{ scan.asset.name }}</a></dd></div>
+      <div><dt>{% translate "Status" %}</dt><dd><span class="status status--{{ scan.status }}">{% include "web/partials/scan_status.html" with status=scan.status only %}</span></dd></div>
+      <div><dt>{% translate "Tool" %}</dt><dd>{{ scan.scanner_name }}</dd></div>
+      <div><dt>{% translate "Version" %}</dt><dd>{% if scan.scanner_version %}{{ scan.scanner_version }}{% else %}{% translate "Not available" %}{% endif %}</dd></div>
       {% if scan.metadata.repository_source %}
-        <div><dt>Repositorio analizado</dt><dd>{{ scan.metadata.repository_source.owner }}/{{ scan.metadata.repository_source.repository }}@{{ scan.metadata.repository_source.ref }}</dd></div>
+        <div><dt>{% translate "Analyzed repository" %}</dt><dd>{{ scan.metadata.repository_source.owner }}/{{ scan.metadata.repository_source.repository }}@{{ scan.metadata.repository_source.ref }}</dd></div>
       {% endif %}
       {% if scan.metadata.repository_resolved_commit %}
-        <div><dt>Commit informado por GitHub</dt><dd>{{ scan.metadata.repository_resolved_commit }}</dd></div>
+        <div><dt>{% translate "Commit reported by GitHub" %}</dt><dd>{{ scan.metadata.repository_resolved_commit }}</dd></div>
       {% endif %}
       {% if scan.metadata.repository_archive_sha256 %}
-        <div><dt>SHA-256 del archivo descargado</dt><dd>{{ scan.metadata.repository_archive_sha256 }}</dd></div>
+        <div><dt>{% translate "SHA-256 of downloaded archive" %}</dt><dd>{{ scan.metadata.repository_archive_sha256 }}</dd></div>
       {% endif %}
-      <div><dt>Solicitado</dt><dd>{{ scan.created_at|date:"DATETIME_FORMAT" }}</dd></div>
-      <div><dt>Inicio</dt><dd>{{ scan.started_at|date:"DATETIME_FORMAT"|default:"—" }}</dd></div>
-      <div><dt>Finalizado</dt><dd>{{ scan.finished_at|date:"DATETIME_FORMAT"|default:"—" }}</dd></div>
-      <div><dt>Alertas</dt><dd>{{ scan.warnings|length }}{% if scan.error_summary %} · La ejecución registró un error{% endif %}</dd></div>
-      <div><dt>Hallazgos</dt><dd>{{ scan.findings.count }}</dd></div>
+      <div><dt>{% translate "Requested" %}</dt><dd>{{ scan.created_at|date:"DATETIME_FORMAT" }}</dd></div>
+      <div><dt>{% translate "Started" %}</dt><dd>{{ scan.started_at|date:"DATETIME_FORMAT"|default:"—" }}</dd></div>
+      <div><dt>{% translate "Finished" %}</dt><dd>{{ scan.finished_at|date:"DATETIME_FORMAT"|default:"—" }}</dd></div>
+      <div><dt>{% translate "Warnings" %}</dt><dd>{{ scan.warnings|length }}{% if scan.error_summary %} · {% translate "The execution reported an error" %}{% endif %}</dd></div>
+      <div><dt>{% translate "Findings" %}</dt><dd>{{ scan.findings.count }}</dd></div>
     </dl>
     {% if scan.metadata.repository_archive_sha256 %}
-      <p class="field-help">La huella identifica el archivo descargado, no un commit verificado ni necesariamente el contenido final analizado.</p>
+      <p class="field-help">{% translate "The fingerprint identifies the downloaded archive, not a verified commit or necessarily the final analyzed content." %}</p>
     {% endif %}
     {% if scan.metadata.repository_resolved_commit %}
-      <p class="field-help">El ZIP se solicitó a GitHub por este commit; su contenido no se verificó criptográficamente contra él.</p>
+      <p class="field-help">{% translate "The ZIP was requested from GitHub by this commit; its contents were not cryptographically verified against it." %}</p>
     {% endif %}
     {% if scan.metadata.temporary_directory_retained %}
-      <p class="field-help">El directorio temporal {{ scan.metadata.temporary_directory_name }} se conservó para revisión. No lo elimines sin comprobar que ningún proceso o servicio lo usa.</p>
+      <p class="field-help">{% blocktranslate with name=scan.metadata.temporary_directory_name %}The temporary directory {{ name }} was retained for review. Do not delete it without checking that no process or service is using it.{% endblocktranslate %}</p>
     {% endif %}
     {% if scan.metadata.source_results %}
-      <h3>Fuentes de resultados</h3>
+      <h3>{% translate "Result sources" %}</h3>
       <ul class="field-help">
         {% for source, result in scan.metadata.source_results.items %}
           <li>
             {% if source == "sbom" %}SBOM{% elif source == "osv_scanner" %}OSV-Scanner{% elif source == "trivy" %}Trivy{% elif source == "github_dependabot" %}GitHub Dependabot{% else %}{{ source }}{% endif %}:
             {% if result.status == "available" %}
-              disponible{% if result.finding_count != None %} · {{ result.finding_count }} hallazgos{% endif %}
-              {% if source == "osv_scanner" or source == "trivy" %}{% if scan.metadata.scanner_database_freshness == "unverified" %} · base local, fecha sin verificar{% endif %}{% endif %}
+              {% translate "available" %}{% if result.finding_count != None %} · {% blocktranslate count count=result.finding_count %}{{ count }} finding{% plural %}{{ count }} findings{% endblocktranslate %}{% endif %}
+              {% if source == "osv_scanner" or source == "trivy" %}{% if scan.metadata.scanner_database_freshness == "unverified" %} · {% translate "local database, date unverified" %}{% endif %}{% endif %}
             {% elif result.status == "skipped" %}
-              omitido
+              {% translate "skipped" %}
             {% elif result.status == "partial" %}
-              parcial{% if result.finding_count != None %} · {{ result.finding_count }} hallazgos{% endif %}
+              {% translate "partial" %}{% if result.finding_count != None %} · {% blocktranslate count count=result.finding_count %}{{ count }} finding{% plural %}{{ count }} findings{% endblocktranslate %}{% endif %}
             {% else %}
-              no disponible
+              {% translate "unavailable" %}
             {% endif %}
           </li>
         {% endfor %}
       </ul>
     {% endif %}
     {% if scan.metadata.web_checks %}
-      <h3>Comprobaciones web</h3>
+      <h3>{% translate "Web checks" %}</h3>
       <ul class="field-help">
         {% for name, check in scan.metadata.web_checks.items %}
-          <li>{{ name }}: {% if check.status == 'available' %}disponible · {{ check.value }}{% elif check.status == 'skipped' %}omitida por alcance o tipo de activo{% else %}no disponible{% endif %}</li>
+          <li>
+            {% if name == 'dns_a' %}DNS A{% elif name == 'dns_aaaa' %}DNS AAAA{% elif name == 'dns_caa' %}DNS CAA{% elif name == 'dns_spf' %}DNS SPF{% elif name == 'dns_dmarc' %}DNS DMARC{% elif name == 'tls' %}TLS{% elif name == 'http' %}HTTP{% elif name == 'security_headers' %}{% translate "Security headers" %}{% elif name == 'cookies' %}{% translate "Cookies" %}{% elif name == 'redirect' %}{% translate "Redirect" %}{% elif name == 'security_txt' %}security.txt{% else %}{{ name }}{% endif %}:
+            {% if check.status == 'available' %}
+              {% translate "available" %} ·
+              {% if check.value.items %}
+                {% for key, value in check.value.items %}
+                  {% if key == 'count' %}{% translate "Count" %}{% elif key == 'status' %}{% translate "Status" %}{% elif key == 'total' %}{% translate "Total" %}{% elif key == 'secure' %}Secure{% elif key == 'http_only' %}HttpOnly{% elif key == 'same_site' %}SameSite{% elif key == 'verified' %}{% translate "Verified" %}{% elif key == 'expires_at' %}{% translate "Expires" %}{% elif key == 'remaining_seconds' %}{% translate "Remaining seconds" %}{% elif key == 'negotiated_version' %}{% translate "Negotiated version" %}{% else %}{{ key }}{% endif %}:
+                  {% if value is True %}{% translate "Yes" %}{% elif value is False %}{% translate "No" %}{% else %}{{ value }}{% endif %}{% if not forloop.last %} · {% endif %}
+                {% endfor %}
+              {% elif name == 'redirect' and check.value == 'https_upgrade' %}{% translate "HTTPS upgrade" %}
+              {% elif name == 'redirect' and check.value == 'different_origin' %}{% translate "Different origin" %}
+              {% elif name == 'redirect' and check.value == 'in_scope' %}{% translate "Within scope" %}
+              {% elif name == 'redirect' and check.value == 'out_of_scope' %}{% translate "Outside scope" %}
+              {% elif name == 'redirect' and check.value == 'unknown' %}{% translate "Unknown" context "risk level" %}
+              {% else %}{{ check.value }}{% endif %}
+            {% elif check.status == 'skipped' %}{% translate "skipped due to scope or asset type" %}
+            {% else %}{% translate "unavailable" %}{% endif %}
+          </li>
         {% endfor %}
       </ul>
-      <p class="field-help">No se siguen redirecciones ni se guardan cuerpos, cookies o cabeceras sin redactar. TLS muestra solo el protocolo negociado.</p>
+      <p class="field-help">{% translate "Redirects are not followed, and unredacted bodies, cookies or headers are not saved. TLS shows only the negotiated protocol." %}</p>
     {% endif %}
     {% if scan.metadata.repository_source_changed %}
-      <p class="field-help">La fuente cambió durante el escaneo; los resultados corresponden al repositorio indicado arriba.</p>
+      <p class="field-help">{% translate "The source changed during the scan; results correspond to the repository shown above." %}</p>
     {% endif %}
     {% if dispatch_uncertain %}
-      <p class="field-help">No se pudo confirmar el envío a la cola. Revisa el estado del worker antes de actuar; el trabajo podría haberse recibido.</p>
+      <p class="field-help">{% translate "Queue delivery could not be confirmed. Check the worker status before acting; it may have received the job." %}</p>
     {% endif %}
     {% if scan.status == 'running' %}
-      <p class="field-help">El estado en curso no confirma que el worker siga activo. Comprueba el worker y sus procesos antes de actuar; no modifiques la base de datos ni reintentes a ciegas. La recuperación de trabajos iniciados requiere mantenimiento.</p>
+      <p class="field-help">{% translate "A running status does not confirm that the worker is still active. Check the worker and its processes before acting; do not modify the database or retry blindly. Recovery of started jobs requires maintenance." %}</p>
     {% endif %}
     {% if scan.status == 'cancelled' and not scan.started_at %}
-      <p class="field-help">El escaneo se canceló antes de iniciarse. Los mensajes pendientes se descartarán cuando los reciban los workers actualizados.</p>
+      <p class="field-help">{% translate "The scan was cancelled before it started. Pending messages will be discarded when received by updated workers." %}</p>
     {% endif %}
     {% if scan.scanner_name == 'tcp-inventory' %}
-      <h3>Inventario de puertos TCP</h3>
-      <p class="field-help">Un puerto abierto no es una vulnerabilidad. «table» es una estimación por número de puerto; «probed» indica identificación activa.</p>
-      <div class="table-wrap"><table class="data-table"><thead><tr><th>Puerto</th><th>Estado</th><th>Servicio</th><th>Producto</th><th>Versión</th><th>Detección</th></tr></thead><tbody>
-      {% for observation in port_page %}<tr><td>{{ observation.port }}</td><td>{{ observation.state }}</td><td>{{ observation.service|default:"—" }}</td><td>{{ observation.product|default:"—" }}</td><td>{{ observation.version|default:"—" }}</td><td>{{ observation.detection|default:"—" }}</td></tr>{% empty %}<tr><td colspan="6">Sin observaciones.</td></tr>{% endfor %}
+      <h3>{% translate "TCP port inventory" %}</h3>
+      <p class="field-help">{% translate "An open port is not a vulnerability. 'table' is an estimate based on port number; 'probed' indicates active identification." %}</p>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>{% translate "Port" %}</th><th>{% translate "Status" %}</th><th>{% translate "Service" %}</th><th>{% translate "Product" %}</th><th>{% translate "Version" %}</th><th>{% translate "Detection" %}</th></tr></thead><tbody>
+      {% for observation in port_page %}<tr><td>{{ observation.port }}</td><td>{% if observation.state == "open" %}{% translate "Open port" %}{% elif observation.state == "closed" %}{% translate "Closed port" %}{% elif observation.state == "filtered" %}{% translate "Filtered" %}{% elif observation.state == "unfiltered" %}{% translate "Unfiltered" %}{% elif observation.state == "open|filtered" %}{% translate "Open or filtered" %}{% elif observation.state == "closed|filtered" %}{% translate "Closed or filtered" %}{% else %}{{ observation.state }}{% endif %}</td><td>{{ observation.service|default:"—" }}</td><td>{{ observation.product|default:"—" }}</td><td>{{ observation.version|default:"—" }}</td><td>{% if observation.detection == "probed" %}{% translate "Actively probed" %}{% elif observation.detection == "table" %}{% translate "Port-based estimate" %}{% else %}{{ observation.detection|default:"—" }}{% endif %}</td></tr>{% empty %}<tr><td colspan="6">{% translate "No observations." %}</td></tr>{% endfor %}
       </tbody></table></div>
-      {% if port_pagination %}{% include "web/partials/pagination.html" with pagination=port_pagination label="Paginación de puertos" only %}{% endif %}
+      {% translate "Port pagination" as port_pagination_label %}
+      {% if port_pagination %}{% include "web/partials/pagination.html" with pagination=port_pagination label=port_pagination_label only %}{% endif %}
     {% endif %}
-    {% if scan.status == 'running' and scan.metadata.cancel_requested_by_user_id %}<p class="field-help">Cancelación solicitada. El estado cambia a cancelado únicamente cuando el proceso se haya detenido.</p>{% endif %}
+    {% if scan.status == 'running' and scan.metadata.cancel_requested_by_user_id %}<p class="field-help">{% translate "Cancellation requested. The status changes to cancelled only once the process has stopped." %}</p>{% endif %}
     {% if user.is_staff or user.is_superuser %}{% if scan.status == 'queued' and not scan.started_at %}
       <form method="post" action="{% url 'cancel-queued-scan' scan.pk %}">
         {% csrf_token %}
-        <p class="field-help">Solo se puede cancelar antes de que el worker inicie el escaneo. No se elimina el mensaje de la cola ni se vuelve a iniciar automáticamente.</p>
-        <label><input type="checkbox" name="confirm" value="true" required> Confirmo que deseo cancelar este escaneo en cola.</label>
-        <button class="button button--secondary" type="submit">Cancelar escaneo en cola</button>
+        <p class="field-help">{% translate "Cancellation is only possible before the worker starts the scan. The message is not removed from the queue and is not restarted automatically." %}</p>
+        <label><input type="checkbox" name="confirm" value="true" required> {% translate "I confirm that I want to cancel this queued scan." %}</label>
+        <button class="button button--secondary" type="submit">{% translate "Cancel queued scan" %}</button>
       </form>
     {% endif %}{% endif %}
     {% if user.is_staff or user.is_superuser %}{% if scan.status == 'running' and scan.scanner_name == 'tcp-inventory' or scan.status == 'running' and scan.scanner_name == 'web-posture' %}
       {% if not scan.metadata.cancel_requested_by_user_id %}
       <form method="post" action="{% url 'cancel-queued-scan' scan.pk %}">{% csrf_token %}
-        <label><input type="checkbox" name="confirm" value="true" required> Confirmo que deseo detener el escaneo.</label>
-        <button class="button button--secondary" type="submit">Detener escaneo</button>
+        <label><input type="checkbox" name="confirm" value="true" required> {% translate "I confirm that I want to stop the scan." %}</label>
+        <button class="button button--secondary" type="submit">{% translate "Stop scan" %}</button>
       </form>
       {% endif %}
     {% endif %}{% endif %}
     {% if scan.status == 'partial' or scan.status == 'failed' %}
-      <p class="field-help">La ejecución no tiene cobertura completa.</p>
+      <p class="field-help">{% translate "The execution does not have complete coverage." %}</p>
       <ul class="field-help">
         {% for message in diagnostic_messages %}<li>{{ message }}</li>{% endfor %}
       </ul>
     {% endif %}
-    <div class="form-actions"><a class="button button--secondary" href="{% url 'sbom' %}?asset={{ scan.asset_id }}&amp;scan_id={{ scan.pk }}">Ver SBOM de este escaneo</a><a class="button button--quiet" href="{% url 'findings' %}?scan_id={{ scan.pk }}">Ver hallazgos de este escaneo</a><a class="button button--quiet" href="{% url 'reports' %}?scan_id={{ scan.pk }}">Generar informe</a></div>
+    <div class="form-actions"><a class="button button--secondary" href="{% url 'sbom' %}?asset={{ scan.asset_id }}&amp;scan_id={{ scan.pk }}">{% translate "View SBOM for this scan" %}</a><a class="button button--quiet" href="{% url 'findings' %}?scan_id={{ scan.pk }}">{% translate "View findings for this scan" %}</a><a class="button button--quiet" href="{% url 'reports' %}?scan_id={{ scan.pk }}">{% translate "Generate report" %}</a></div>
   </section>
 {% endblock %}

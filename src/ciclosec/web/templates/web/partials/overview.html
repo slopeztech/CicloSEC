@@ -1,77 +1,87 @@
-<section class="home-overview" aria-label="Resumen de cobertura">
+{% load i18n %}
+{% translate "Effective coverage" as coverage_title %}
+<section class="home-overview" aria-label="{% translate 'Coverage overview' %}">
   <article class="home-hero{% if summary.coverage.enabled_total and summary.coverage.counts.current == summary.coverage.enabled_total %} home-hero--current{% elif not summary.coverage.enabled_total %} home-hero--empty{% endif %}">
     <header class="home-hero__header">
       {% if not summary.coverage.enabled_total %}
-        <span class="home-badge home-badge--neutral">Sin activos habilitados</span>
+        <span class="home-badge home-badge--neutral">{% translate "No enabled assets" %}</span>
       {% elif summary.coverage.counts.current < summary.coverage.enabled_total %}
-        <span class="home-badge">Cobertura pendiente</span>
+        <span class="home-badge">{% translate "Coverage pending" %}</span>
       {% else %}
-        <span class="home-badge home-badge--current">Cobertura reciente</span>
+        <span class="home-badge home-badge--current">{% translate "Recent coverage" %}</span>
       {% endif %}
-      {% include "web/partials/home_card_help.html" with title="Cobertura efectiva" description="Porcentaje de activos habilitados con un escaneo completo dentro de su ventana de frescura. No mide la ausencia de vulnerabilidades." only %}
+      {% translate "Percentage of enabled assets with a complete scan within their freshness window. This does not measure the absence of vulnerabilities." as hero_help %}
+      {% include "web/partials/home_card_help.html" with title=coverage_title description=hero_help only %}
     </header>
     {% if summary.coverage.enabled_total %}
-      <h1>Tu cobertura de escaneo es <span>{% if coverage_percent == 100 and summary.coverage.counts.current < summary.coverage.enabled_total %}≈{% endif %}{{ coverage_percent }}%</span></h1>
-      <p>{{ summary.coverage.counts.current }} de {{ summary.coverage.enabled_total }} activos habilitados tienen un escaneo completo y reciente. Revisa tus activos antes de priorizar los resultados.</p>
+      <h1>{% translate "Your scan coverage is" %} <span>{% if coverage_percent == 100 and summary.coverage.counts.current < summary.coverage.enabled_total %}≈{% endif %}{{ coverage_percent }}%</span></h1>
+      <p>{% blocktranslate with current=summary.coverage.counts.current total=summary.coverage.enabled_total %}{{ current }} of {{ total }} enabled assets have a complete and recent scan. Review your assets before prioritizing results.{% endblocktranslate %}</p>
     {% else %}
-      <h1>Empieza por tus <span>activos</span></h1>
-      <p>No hay activos habilitados para calcular la cobertura. Registra o habilita uno para comenzar.</p>
+      <h1>{% translate "Start with your" %} <span>{% translate "assets" %}</span></h1>
+      <p>{% translate "There are no enabled assets to calculate coverage. Register or enable one to get started." %}</p>
     {% endif %}
     <footer class="home-hero__actions">
-      <a class="button button--primary" href="{% url 'assets' %}"><svg class="icon" aria-hidden="true"><use href="#icon-box"></use></svg> Gestionar activos</a>
-      <a class="button button--secondary" href="{% url 'api-dashboard' %}">Ver resumen JSON</a>
+      <a class="button button--primary" href="{% url 'assets' %}"><svg class="icon" aria-hidden="true"><use href="#icon-box"></use></svg> {% translate "Manage assets" %}</a>
+      <a class="button button--secondary" href="{% url 'api-dashboard' %}">{% translate "View JSON summary" %}</a>
     </footer>
   </article>
   <article class="home-coverage" aria-labelledby="coverage-meter-title">
     <header class="home-coverage__header">
-      <h2 id="coverage-meter-title">Cobertura efectiva</h2>
-      {% include "web/partials/home_card_help.html" with title="Cobertura efectiva" description="Activos habilitados con escaneo completo dentro de su ventana de frescura, sin aplicar filtros. El total no incluye activos deshabilitados." only %}
+      <h2 id="coverage-meter-title">{{ coverage_title }}</h2>
+      {% translate "Enabled assets with a complete scan within their freshness window, without filters. The total excludes disabled assets." as coverage_help %}
+      {% include "web/partials/home_card_help.html" with title=coverage_title description=coverage_help only %}
     </header>
     <div class="home-coverage__body">
-      <div class="home-coverage__ring" role="img" aria-label="{{ summary.coverage.counts.current }} de {{ summary.coverage.enabled_total }} activos habilitados con escaneo completo y reciente" style="--coverage: {{ coverage_percent }}%">
+      <div class="home-coverage__ring" role="img" aria-label="{% blocktranslate with current=summary.coverage.counts.current total=summary.coverage.enabled_total %}{{ current }} of {{ total }} enabled assets with a complete and recent scan{% endblocktranslate %}" style="--coverage: {{ coverage_percent }}%">
         <span>{% if summary.coverage.enabled_total %}{% if coverage_percent == 100 and summary.coverage.counts.current < summary.coverage.enabled_total %}≈{% endif %}{{ coverage_percent }}%{% else %}—{% endif %}</span>
       </div>
       <div>
-        <p>Activos con escaneo reciente</p>
+        <p>{% translate "Assets with a recent scan" %}</p>
         <strong>{{ summary.coverage.counts.current }}<span> / {{ summary.coverage.enabled_total }}</span></strong>
-        <p>{{ summary.coverage.enabled_total }} habilitados · {{ summary.coverage.disabled_total }} deshabilitados</p>
+        <p>{% blocktranslate with enabled=summary.coverage.enabled_total disabled=summary.coverage.disabled_total %}{{ enabled }} enabled · {{ disabled }} disabled{% endblocktranslate %}</p>
       </div>
     </div>
   </article>
 </section>
 
-<section class="home-metrics" aria-label="Indicadores principales">
+<section class="home-metrics" aria-label="{% translate 'Key metrics' %}">
   <article class="panel home-metric" data-card-enhanced="true">
     <header class="home-metric__header">
       <span class="home-metric__icon"><svg class="icon" aria-hidden="true"><use href="#icon-box"></use></svg></span>
-      <h2>Activos visibles</h2>
-      {% include "web/partials/home_card_help.html" with title="Activos visibles" description="Activos registrados visibles para tu cuenta, tanto habilitados como deshabilitados. Esta cifra no se ve afectada por los filtros del panel." only %}
+      {% translate "Visible assets" as assets_title %}
+      {% translate "Registered assets visible to your account, both enabled and disabled. This figure is not affected by dashboard filters." as assets_help %}
+      <h2>{{ assets_title }}</h2>
+      {% include "web/partials/home_card_help.html" with title=assets_title description=assets_help only %}
     </header>
     <strong class="home-metric__number">{{ summary.assets.total }}</strong>
-    <p>Registrados en tu alcance</p>
+    <p>{% translate "Registered within your scope" %}</p>
     <span class="home-metric__accent" aria-hidden="true"></span>
-    <footer class="home-metric__footer"><a href="{% url 'assets' %}">Explorar activos <span aria-hidden="true">→</span></a></footer>
+    <footer class="home-metric__footer"><a href="{% url 'assets' %}">{% translate "Explore assets" %} <span aria-hidden="true">→</span></a></footer>
   </article>
   <article class="panel home-metric home-metric--findings" data-card-enhanced="true">
     <header class="home-metric__header">
       <span class="home-metric__icon"><svg class="icon" aria-hidden="true"><use href="#icon-alert"></use></svg></span>
-      <h2>Hallazgos históricos</h2>
-      {% include "web/partials/home_card_help.html" with title="Hallazgos históricos" description="Total de hallazgos históricos visibles, de todos los tipos, según los filtros de la URL. Un hallazgo histórico no implica que siga vigente." only %}
+      {% translate "Historical findings" as findings_title %}
+      {% translate "Total visible historical findings of all types, according to URL filters. A historical finding is not necessarily still current." as findings_help %}
+      <h2>{{ findings_title }}</h2>
+      {% include "web/partials/home_card_help.html" with title=findings_title description=findings_help only %}
     </header>
     <strong class="home-metric__number">{{ summary.findings.total }}</strong>
-    <p>Registrados, no necesariamente vigentes</p>
+    <p>{% translate "Recorded, not necessarily current" %}</p>
     <span class="home-metric__accent" aria-hidden="true"></span>
-    <footer class="home-metric__footer"><a href="{% url 'findings' %}">Revisar hallazgos <span aria-hidden="true">→</span></a></footer>
+    <footer class="home-metric__footer"><a href="{% url 'findings' %}">{% translate "Review findings" %} <span aria-hidden="true">→</span></a></footer>
   </article>
   <article class="panel home-metric home-metric--activity" data-card-enhanced="true">
     <header class="home-metric__header">
       <span class="home-metric__icon"><svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg></span>
-      <h2>Actividad en curso</h2>
-      {% include "web/partials/home_card_help.html" with title="Actividad en curso" description="Escaneos visibles y sincronizaciones registrados en ejecución, sin aplicar filtros. No incluye tareas en cola; un estado puede quedar desactualizado tras una interrupción." only %}
+      {% translate "Ongoing activity" as activity_title %}
+      {% translate "Visible scans and syncs recorded as running, without filters. Queued tasks are excluded; a status may be outdated after an interruption." as activity_help %}
+      <h2>{{ activity_title }}</h2>
+      {% include "web/partials/home_card_help.html" with title=activity_title description=activity_help only %}
     </header>
     <strong class="home-metric__number">{{ active_scan_count|add:active_sync_count }}</strong>
-    <p>{{ active_scan_count }} escaneo{{ active_scan_count|pluralize }} · {{ active_sync_count }} sincronizaci{{ active_sync_count|pluralize:"ón,ones" }}</p>
+    <p>{% blocktranslate count count=active_scan_count %}{{ count }} scan{% plural %}{{ count }} scans{% endblocktranslate %} · {% blocktranslate count count=active_sync_count %}{{ count }} sync{% plural %}{{ count }} syncs{% endblocktranslate %}</p>
     <span class="home-metric__accent" aria-hidden="true"></span>
-    <footer class="home-metric__footer"><a href="#running-title">Ver actividad <span aria-hidden="true">↓</span></a></footer>
+    <footer class="home-metric__footer"><a href="#running-title">{% translate "View activity" %} <span aria-hidden="true">↓</span></a></footer>
   </article>
 </section>

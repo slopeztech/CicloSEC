@@ -1553,7 +1553,7 @@ def test_repository_scans_fail_closed_without_network_authorization(
     assert result.status == ScanRun.Status.FAILED
     assert result.metadata["diagnostic_codes"] == ["repository_scanner_network_not_authorized"]
     assert "not authorized" in result.error_summary
-    assert any("no están autorizados" in message for message in scan_diagnostic_messages(result))
+    assert any("not authorized" in message for message in scan_diagnostic_messages(result))
     assert not result.sbom_documents.exists()
 
 
@@ -2102,7 +2102,7 @@ def test_scan_records_temporary_directory_creation_failure(
     assert result.metadata["diagnostic_codes"] == ["temporary_directory_unavailable"]
     assert "temporary_directory_retained" not in result.metadata
     assert "private filesystem detail" not in result.error_summary
-    assert "directorio temporal" in scan_diagnostic_messages(result)[0]
+    assert "temporary directory" in scan_diagnostic_messages(result)[0]
     reader = get_user_model().objects.create_user(username="temporary-error-reader")
     client = APIClient()
     client.force_authenticate(reader)

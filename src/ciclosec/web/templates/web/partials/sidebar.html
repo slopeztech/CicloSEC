@@ -1,40 +1,45 @@
+{% load i18n %}
+{% if navigation_counts.assets == 1 %}{% translate "registered asset" as assets_count_label %}{% else %}{% translate "registered assets" as assets_count_label %}{% endif %}
+{% if navigation_counts.findings == 1 %}{% translate "historical finding" as findings_count_label %}{% else %}{% translate "historical findings" as findings_count_label %}{% endif %}
+{% if navigation_counts.running_scans == 1 %}{% translate "running scan" as scans_count_label %}{% else %}{% translate "running scans" as scans_count_label %}{% endif %}
+{% if navigation_counts.reports == 1 %}{% translate "visible report" as reports_count_label %}{% else %}{% translate "visible reports" as reports_count_label %}{% endif %}
 <aside class="sidebar" id="sidebar" data-counts-url="{% url 'navigation-counts' %}">
-  <a class="brand" href="{% url 'dashboard' %}" aria-label="CicloSec, panel">
+  <a class="brand" href="{% url 'dashboard' %}" aria-label="{% translate 'CicloSec, dashboard' %}">
     <span class="brand-mark" aria-hidden="true">C</span>
     <span class="brand-name">CicloSec</span>
   </a>
-  <button class="sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Plegar menú" title="Plegar menú" hidden>
-    <svg class="icon" aria-hidden="true"><use href="#icon-sidebar"></use></svg><span class="nav-label">Plegar menú</span>
+  <button class="sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="{% translate 'Collapse menu' %}" title="{% translate 'Collapse menu' %}" data-collapse-label="{% translate 'Collapse menu' %}" data-expand-label="{% translate 'Expand menu' %}" hidden>
+    <svg class="icon" aria-hidden="true"><use href="#icon-sidebar"></use></svg><span class="nav-label">{% translate "Collapse menu" %}</span>
   </button>
 
-  <nav class="sidebar-nav" aria-label="Navegación principal">
-    <a class="nav-link{% if active_nav == 'dashboard' %} nav-link--active{% endif %}" href="{% url 'dashboard' %}" {% if active_nav == 'dashboard' %}aria-current="page"{% endif %} aria-label="Panel">
+  <nav class="sidebar-nav" aria-label="{% translate 'Main navigation' %}">
+    <a class="nav-link{% if active_nav == 'dashboard' %} nav-link--active{% endif %}" href="{% url 'dashboard' %}" {% if active_nav == 'dashboard' %}aria-current="page"{% endif %} aria-label="{% translate 'Dashboard' %}">
       <svg class="icon" aria-hidden="true"><use href="#icon-dashboard"></use></svg>
-      <span class="nav-label">Panel</span>
+      <span class="nav-label">{% translate "Dashboard" %}</span>
     </a>
     <div class="nav-group">
-      <p class="nav-group-label">Operación</p>
-      <a class="nav-link{% if active_nav == 'assets' %} nav-link--active{% endif %}" href="{% url 'assets' %}" {% if active_nav == 'assets' %}aria-current="page"{% endif %} aria-label="Activos · {{ navigation_counts.assets }} activos registrados" data-count-name="Activos" data-count-description="activos registrados">
+      <p class="nav-group-label">{% translate "Operations" %}</p>
+      <a class="nav-link{% if active_nav == 'assets' %} nav-link--active{% endif %}" href="{% url 'assets' %}" {% if active_nav == 'assets' %}aria-current="page"{% endif %} aria-label="{% translate 'Assets' %} · {{ navigation_counts.assets }} {{ assets_count_label }}" data-count-name="{% translate 'Assets' %}" data-count-one="{% translate 'registered asset' %}" data-count-other="{% translate 'registered assets' %}">
         <svg class="icon" aria-hidden="true"><use href="#icon-box"></use></svg>
-        <span class="nav-label">Activos</span>
-        <span class="nav-badge nav-badge--neutral" data-navigation-count="assets" title="{{ navigation_counts.assets }} activos registrados" aria-hidden="true">{{ navigation_counts.assets }}</span>
+        <span class="nav-label">{% translate "Assets" %}</span>
+        <span class="nav-badge nav-badge--neutral" data-navigation-count="assets" title="{{ navigation_counts.assets }} {{ assets_count_label }}" aria-hidden="true">{{ navigation_counts.assets }}</span>
       </a>
-      <a class="nav-link{% if active_nav == 'findings' %} nav-link--active{% endif %}" href="{% url 'findings' %}" {% if active_nav == 'findings' %}aria-current="page"{% endif %} aria-label="Hallazgos · {{ navigation_counts.findings }} hallazgos históricos" data-count-name="Hallazgos" data-count-description="hallazgos históricos">
+      <a class="nav-link{% if active_nav == 'findings' %} nav-link--active{% endif %}" href="{% url 'findings' %}" {% if active_nav == 'findings' %}aria-current="page"{% endif %} aria-label="{% translate 'Findings' %} · {{ navigation_counts.findings }} {{ findings_count_label }}" data-count-name="{% translate 'Findings' %}" data-count-one="{% translate 'historical finding' %}" data-count-other="{% translate 'historical findings' %}">
         <svg class="icon" aria-hidden="true"><use href="#icon-alert"></use></svg>
-        <span class="nav-label">Hallazgos</span>
-        <span class="nav-badge" data-navigation-count="findings" title="{{ navigation_counts.findings }} hallazgos históricos" aria-hidden="true">{{ navigation_counts.findings }}</span>
+        <span class="nav-label">{% translate "Findings" %}</span>
+        <span class="nav-badge" data-navigation-count="findings" title="{{ navigation_counts.findings }} {{ findings_count_label }}" aria-hidden="true">{{ navigation_counts.findings }}</span>
       </a>
-      <a class="nav-link{% if active_nav == 'history' %} nav-link--active{% endif %}" href="{% url 'history' %}" {% if active_nav == 'history' %}aria-current="page"{% endif %} aria-label="Historial · {{ navigation_counts.running_scans }} escaneos en ejecución" data-count-name="Historial" data-count-description="escaneos en ejecución">
+      <a class="nav-link{% if active_nav == 'history' %} nav-link--active{% endif %}" href="{% url 'history' %}" {% if active_nav == 'history' %}aria-current="page"{% endif %} aria-label="{% translate 'History' %} · {{ navigation_counts.running_scans }} {{ scans_count_label }}" data-count-name="{% translate 'History' %}" data-count-one="{% translate 'running scan' %}" data-count-other="{% translate 'running scans' %}">
         <svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>
-        <span class="nav-label">Historial</span>
-        <span class="nav-badge nav-badge--running" data-navigation-count="running_scans" title="{{ navigation_counts.running_scans }} escaneos en ejecución" aria-hidden="true"{% if not navigation_counts.running_scans %} hidden{% endif %}>{{ navigation_counts.running_scans }}</span>
+        <span class="nav-label">{% translate "History" %}</span>
+        <span class="nav-badge nav-badge--running" data-navigation-count="running_scans" title="{{ navigation_counts.running_scans }} {{ scans_count_label }}" aria-hidden="true"{% if not navigation_counts.running_scans %} hidden{% endif %}>{{ navigation_counts.running_scans }}</span>
       </a>
     </div>
     <div class="nav-group">
-      <p class="nav-group-label">Análisis</p>
-      <a class="nav-link{% if active_nav == 'intelligence' %} nav-link--active{% endif %}" href="{% url 'intelligence' %}" {% if active_nav == 'intelligence' %}aria-current="page"{% endif %} aria-label="Inteligencia">
+      <p class="nav-group-label">{% translate "Analysis" %}</p>
+      <a class="nav-link{% if active_nav == 'intelligence' %} nav-link--active{% endif %}" href="{% url 'intelligence' %}" {% if active_nav == 'intelligence' %}aria-current="page"{% endif %} aria-label="{% translate 'Intelligence' %}">
         <svg class="icon" aria-hidden="true"><use href="#icon-intelligence"></use></svg>
-        <span class="nav-label">Inteligencia</span>
+        <span class="nav-label">{% translate "Intelligence" %}</span>
       </a>
       <a class="nav-link{% if active_nav == 'sbom' %} nav-link--active{% endif %}" href="{% url 'sbom' %}" {% if active_nav == 'sbom' %}aria-current="page"{% endif %} aria-label="SBOM">
         <svg class="icon" aria-hidden="true"><use href="#icon-package"></use></svg>
@@ -44,56 +49,58 @@
         <svg class="icon" aria-hidden="true"><use href="#icon-verified"></use></svg>
         <span class="nav-label">VEX/VDR</span>
       </a>
-      <a class="nav-link{% if active_nav == 'policies' %} nav-link--active{% endif %}" href="{% url 'policy-reviews' %}" {% if active_nav == 'policies' %}aria-current="page"{% endif %} aria-label="Políticas">
+      <a class="nav-link{% if active_nav == 'policies' %} nav-link--active{% endif %}" href="{% url 'policy-reviews' %}" {% if active_nav == 'policies' %}aria-current="page"{% endif %} aria-label="{% translate 'Policies' %}">
         <svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>
-        <span class="nav-label">Políticas</span>
+        <span class="nav-label">{% translate "Policies" %}</span>
       </a>
-      <a class="nav-link{% if active_nav == 'trends' %} nav-link--active{% endif %}" href="{% url 'project-trends' %}" {% if active_nav == 'trends' %}aria-current="page"{% endif %} aria-label="Tendencias">
+      <a class="nav-link{% if active_nav == 'trends' %} nav-link--active{% endif %}" href="{% url 'project-trends' %}" {% if active_nav == 'trends' %}aria-current="page"{% endif %} aria-label="{% translate 'Trends' %}">
         <svg class="icon" aria-hidden="true"><use href="#icon-chart"></use></svg>
-        <span class="nav-label">Tendencias</span>
+        <span class="nav-label">{% translate "Trends" %}</span>
       </a>
-      <a class="nav-link{% if active_nav == 'reports' %} nav-link--active{% endif %}" href="{% url 'reports' %}" {% if active_nav == 'reports' %}aria-current="page"{% endif %} aria-label="Informes · {{ navigation_counts.reports }} informes visibles" data-count-name="Informes" data-count-description="informes visibles">
+      <a class="nav-link{% if active_nav == 'reports' %} nav-link--active{% endif %}" href="{% url 'reports' %}" {% if active_nav == 'reports' %}aria-current="page"{% endif %} aria-label="{% translate 'Reports' %} · {{ navigation_counts.reports }} {{ reports_count_label }}" data-count-name="{% translate 'Reports' %}" data-count-one="{% translate 'visible report' %}" data-count-other="{% translate 'visible reports' %}">
         <svg class="icon" aria-hidden="true"><use href="#icon-file"></use></svg>
-        <span class="nav-label">Informes</span>
-        <span class="nav-badge nav-badge--neutral" data-navigation-count="reports" title="{{ navigation_counts.reports }} informes visibles" aria-hidden="true">{{ navigation_counts.reports }}</span>
+        <span class="nav-label">{% translate "Reports" %}</span>
+        <span class="nav-badge nav-badge--neutral" data-navigation-count="reports" title="{{ navigation_counts.reports }} {{ reports_count_label }}" aria-hidden="true">{{ navigation_counts.reports }}</span>
       </a>
-      <a class="nav-link{% if active_nav == 'private-advisories' %} nav-link--active{% endif %}" href="{% url 'private-advisories' %}" {% if active_nav == 'private-advisories' %}aria-current="page"{% endif %} aria-label="Avisos privados">
+      <a class="nav-link{% if active_nav == 'private-advisories' %} nav-link--active{% endif %}" href="{% url 'private-advisories' %}" {% if active_nav == 'private-advisories' %}aria-current="page"{% endif %} aria-label="{% translate 'Private advisories' %}">
         <svg class="icon" aria-hidden="true"><use href="#icon-lock"></use></svg>
-        <span class="nav-label">Avisos privados</span>
+        <span class="nav-label">{% translate "Private advisories" %}</span>
       </a>
     </div>
     <div class="nav-group">
-      <p class="nav-group-label">Integraciones</p>
-      <a class="nav-link{% if active_nav == 'integrations' %} nav-link--active{% endif %}" href="{% url 'integrations' %}" {% if active_nav == 'integrations' %}aria-current="page"{% endif %} aria-label="API y MCP">
+      <p class="nav-group-label">{% translate "Integrations" %}</p>
+      <a class="nav-link{% if active_nav == 'integrations' %} nav-link--active{% endif %}" href="{% url 'integrations' %}" {% if active_nav == 'integrations' %}aria-current="page"{% endif %} aria-label="{% translate 'API and MCP' %}">
         <svg class="icon" aria-hidden="true"><use href="#icon-code"></use></svg>
-        <span class="nav-label">API y MCP</span>
+        <span class="nav-label">{% translate "API and MCP" %}</span>
       </a>
     </div>
     {% if user.is_superuser %}
       <div class="nav-group">
-        <p class="nav-group-label">Administración</p>
-        <a class="nav-link{% if active_nav == 'workflows' %} nav-link--active{% endif %}" href="{% url 'workflows' %}" {% if active_nav == 'workflows' %}aria-current="page"{% endif %} aria-label="Flujos">
+        <p class="nav-group-label">{% translate "Administration" %}</p>
+        <a class="nav-link{% if active_nav == 'workflows' %} nav-link--active{% endif %}" href="{% url 'workflows' %}" {% if active_nav == 'workflows' %}aria-current="page"{% endif %} aria-label="{% translate 'Workflows' %}">
           <svg class="icon" aria-hidden="true"><use href="#icon-flow"></use></svg>
-          <span class="nav-label">Flujos</span>
+          <span class="nav-label">{% translate "Workflows" %}</span>
         </a>
-        <a class="nav-link{% if active_nav == 'portfolio' %} nav-link--active{% endif %}" href="{% url 'portfolio' %}" {% if active_nav == 'portfolio' %}aria-current="page"{% endif %} aria-label="Portafolio">
+        <a class="nav-link{% if active_nav == 'portfolio' %} nav-link--active{% endif %}" href="{% url 'portfolio' %}" {% if active_nav == 'portfolio' %}aria-current="page"{% endif %} aria-label="{% translate 'Portfolio' %}">
           <svg class="icon" aria-hidden="true"><use href="#icon-briefcase"></use></svg>
-          <span class="nav-label">Portafolio</span>
-        </a>
-        <a class="nav-link{% if active_nav == 'settings' %} nav-link--active{% endif %}" href="{% url 'settings' %}" {% if active_nav == 'settings' %}aria-current="page"{% endif %} aria-label="Configuración">
-          <svg class="icon" aria-hidden="true"><use href="#icon-settings"></use></svg>
-          <span class="nav-label">Configuración</span>
+          <span class="nav-label">{% translate "Portfolio" %}</span>
         </a>
       </div>
     {% endif %}
+    <div class="nav-group">
+      <a class="nav-link{% if active_nav == 'settings' %} nav-link--active{% endif %}" href="{% url 'settings' %}" {% if active_nav == 'settings' %}aria-current="page"{% endif %} aria-label="{% translate 'Settings' %}">
+        <svg class="icon" aria-hidden="true"><use href="#icon-settings"></use></svg>
+        <span class="nav-label">{% translate "Settings" %}</span>
+      </a>
+    </div>
   </nav>
 
   <div class="sidebar-bottom">
     <form method="post" action="{% url 'logout' %}">
       {% csrf_token %}
-      <button class="nav-link logout-button" type="submit" aria-label="Cerrar sesión">
+      <button class="nav-link logout-button" type="submit" aria-label="{% translate 'Sign out' %}">
         <svg class="icon" aria-hidden="true"><use href="#icon-logout"></use></svg>
-        <span class="nav-label">Cerrar sesión</span>
+        <span class="nav-label">{% translate "Sign out" %}</span>
       </button>
     </form>
   </div>

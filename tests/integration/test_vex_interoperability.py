@@ -32,12 +32,14 @@ from ciclosec.inventory.vex import (
     review_vex_statement,
 )
 from ciclosec.notifications.models import NotificationEvent, NotificationRoute
+from ciclosec.web.models import WebPreferences
 
 
 def _signed_document(
     private_key: ec.EllipticCurvePrivateKey,
     *,
     state: str = "not_affected",
+    justification: str = "",
     key_id: str = "vendor:es256",
     spec_version: str = "1.7",
 ) -> bytes:
@@ -71,6 +73,8 @@ def _signed_document(
         }],
         "signature": {"algorithm": "ES256", "keyId": key_id},
     }
+    if justification:
+        document["vulnerabilities"][0]["analysis"]["justification"] = justification
     der_signature = private_key.sign(rfc8785.dumps(document), ec.ECDSA(hashes.SHA256()))
     r, s = utils.decode_dss_signature(der_signature)
     raw_signature = r.to_bytes(32, "big") + s.to_bytes(32, "big")
@@ -98,6 +102,63 @@ def vex_context(configuration_state):
         allowed_algorithms=["ES256"],
     )
     return admin, project, version, asset, private_key, issuer
+
+
+@pytest.mark.django_db
+def test_vex_dashboard_localizes_evidence_without_changing_export(client, vex_context):
+    admin, project, version, _asset, private_key, _issuer = vex_context
+    document, _ = import_vex_document(
+        project_version_id=version.pk,
+        profile="vex",
+        payload=_signed_document(private_key, justification="code_not_reachable"),
+        channel="API",
+        actor_id=admin.pk,
+    )
+    statement = document.statements.get()
+    review_vex_statement(
+        actor_id=admin.pk, statement_id=statement.pk, status="accepted", rationale="Reviewed"
+    )
+    VEXStatement.objects.create(
+        document=document,
+        position=1,
+        vulnerability_id="CVE-2025-0002",
+        state="",
+        justification="supplier_custom",
+        raw_vulnerability={},
+        review_status=VEXStatement.ReviewStatus.ACCEPTED,
+    )
+    preference = WebPreferences.objects.create(user=admin, language="en")
+    client.force_login(admin)
+
+    english = client.get("/vex/").content.decode()
+    assert "Not affected · Code not reachable" in english
+    assert "CVE-2025-0001 · Not affected · VEX project" in english
+    assert "JSF key ID" in english and "<th>Checksum</th>" in english
+    assert "CVE-2025-0002 · no status · VEX project" in english
+    assert "supplier_custom" in english
+    preference.language = "es"
+    preference.save(update_fields=["language"])
+    spanish = client.get("/vex/").content.decode()
+    assert "No afectada · Código no alcanzable" in spanish
+    assert "CVE-2025-0001 · No afectada · VEX project" in spanish
+    assert "ID de clave JSF" in spanish and "<th>Suma de verificación</th>" in spanish
+    assert "CVE-2025-0002 · sin estado · VEX project" in spanish
+    assert "supplier_custom" in spanish
+
+    statement.refresh_from_db()
+    assert (statement.state, statement.justification) == ("not_affected", "code_not_reachable")
+    exported, _ = export_vex_document(
+        actor_id=admin.pk,
+        project_id=project.pk,
+        project_version_id=version.pk,
+        statement_ids=[statement.pk],
+        profile="vex",
+        spec_version="1.7",
+        channel="API",
+    )
+    analysis = json.loads(exported)["vulnerabilities"][0]["analysis"]
+    assert analysis["state"] == "not_affected"
+    assert analysis["justification"] == "code_not_reachable"
 
 
 @pytest.mark.django_db

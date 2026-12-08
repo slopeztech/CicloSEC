@@ -9,6 +9,7 @@ from django.db.models import Count, Exists, F, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.http import HttpRequest, HttpResponse, QueryDict
 from django.shortcuts import render
+from django.utils.translation import gettext, gettext_lazy, gettext_noop
 from django.views.decorators.cache import never_cache
 
 from ciclosec.assets.access import visible_findings, visible_scans
@@ -23,6 +24,14 @@ from ciclosec.intelligence.models import (
     VulnerabilityAlias,
 )
 from ciclosec.scans.models import ScanRun
+from ciclosec.web.labels import (
+    AFFECTED_STATUS_CHOICES,
+    ASSET_ENVIRONMENT_LABELS,
+    ASSET_EXPOSURE_LABELS,
+    ASSET_KIND_LABELS,
+    PROVIDER_LABELS,
+    display_label,
+)
 from ciclosec.web.services import (
     ASSET_PAGE_SIZE,
     FINDING_PAGE_SIZE,
@@ -35,19 +44,15 @@ class DashboardFilterForm(forms.Form):
     """Filters for scan and finding tables."""
 
     asset_id = forms.IntegerField(
-        label="ID del activo",
+        label=gettext_lazy("Asset ID"),
         min_value=1,
         required=False,
     )
     affected_status = forms.ChoiceField(
-        label="Afectación",
+        label=gettext_lazy("Affected status"),
         choices=(
-            ("", "Todos"),
-            (Finding.AffectedStatus.CONFIRMED, "Confirmada"),
-            (Finding.AffectedStatus.POTENTIAL, "Potencial"),
-            (Finding.AffectedStatus.NOT_AFFECTED, "No afectada"),
-            (Finding.AffectedStatus.NOT_APPLICABLE, "No aplicable"),
-            (Finding.AffectedStatus.PENDING_VERIFICATION, "Pendiente de verificar"),
+            ("", gettext_lazy("All statuses")),
+            *AFFECTED_STATUS_CHOICES,
         ),
         required=False,
     )
@@ -57,17 +62,17 @@ class DashboardFilterForm(forms.Form):
 
 
 _SEVERITY_ROWS = (
-    ("critical", "Crítica"),
-    ("high", "Alta"),
-    ("medium", "Media"),
-    ("low", "Baja"),
-    ("unknown", "Sin clasificar"),
+    ("critical", gettext_noop("Critical")),
+    ("high", gettext_noop("High")),
+    ("medium", gettext_noop("Medium")),
+    ("low", gettext_noop("Low")),
+    ("unknown", gettext_noop("Unclassified")),
 )
-_SOURCE_STATUS_LABELS = {
-    IntelligenceSource.Status.CURRENT: "Actualizada",
-    IntelligenceSource.Status.STALE: "Desactualizada",
-    IntelligenceSource.Status.UNAVAILABLE: "No disponible",
-    IntelligenceSource.Status.UNKNOWN: "Desconocida",
+_SOURCE_STATUS_LABELS: dict[str, str] = {
+    IntelligenceSource.Status.CURRENT: gettext_noop("Up to date"),
+    IntelligenceSource.Status.STALE: gettext_noop("Outdated"),
+    IntelligenceSource.Status.UNAVAILABLE: gettext_noop("Unavailable"),
+    IntelligenceSource.Status.UNKNOWN: gettext_noop("Unknown"),
 }
 _SCAN_STATUS_LABELS = {
     ScanRun.Status.QUEUED: "En cola",
@@ -84,23 +89,25 @@ _AFFECTED_STATUS_LABELS = {
     Finding.AffectedStatus.NOT_APPLICABLE: "No aplicable",
     Finding.AffectedStatus.PENDING_VERIFICATION: "Pendiente de verificar",
 }
-_PROVIDER_LABELS = dict(AdvisoryRecord.Provider.choices)
-_ASSET_KIND_LABELS = dict(Asset.Kind.choices)
-_ASSET_ENVIRONMENT_LABELS = dict(Asset.Environment.choices)
-_ASSET_EXPOSURE_LABELS = dict(Asset.Exposure.choices)
 _INSIGHT_LIMIT = 5
 
 
 def _running_syncs() -> list[dict[str, Any]]:
     """Combine visible run records with independently observable worker activity."""
     running = {
-        run.provider: {"label": run.get_provider_display(), "started_at": run.started_at}
+        run.provider: {
+            "label": display_label(PROVIDER_LABELS, run.provider),
+            "started_at": run.started_at,
+        }
         for run in SyncRun.objects.filter(status=SyncRun.Status.RUNNING)
     }
     for request in ManualSyncRequest.objects.filter(status=ManualSyncRequest.Status.RUNNING):
         running.setdefault(
             request.provider,
-            {"label": request.get_provider_display(), "started_at": request.updated_at},
+            {
+                "label": display_label(PROVIDER_LABELS, request.provider),
+                "started_at": request.updated_at,
+            },
         )
     if connection.vendor == "postgresql":
         prefix = "ciclosec:intelligence:"
@@ -112,16 +119,23 @@ def _running_syncs() -> list[dict[str, Any]]:
                 [prefix + "%"],
             )
             for name, started_at in cursor.fetchall():
-                provider = name[len(prefix):]
-                if provider in _PROVIDER_LABELS:
+                provider = name[len(prefix) :]
+                if provider in PROVIDER_LABELS:
                     running.setdefault(
-                        provider, {"label": _PROVIDER_LABELS[provider], "started_at": started_at}
+                        provider,
+                        {
+                            "label": display_label(PROVIDER_LABELS, provider),
+                            "started_at": started_at,
+                        },
                     )
     return sorted(running.values(), key=lambda item: item["started_at"], reverse=True)
 
 
 def _dashboard_insights(
-    *, actor_id: int | None, asset_id: int | None, affected_status: str | None,
+    *,
+    actor_id: int | None,
+    asset_id: int | None,
+    affected_status: str | None,
     sources: list[dict[str, Any]],
 ) -> dict[str, Any]:
     urgent = (
@@ -180,11 +194,13 @@ def _dashboard_insights(
                     "identifier": alias.identifier,
                     "finding_id": alias.related_finding_id,
                     "published_at": alias.published,
-                    "provider_label": _PROVIDER_LABELS.get(alias.provider, alias.provider),
+                    "provider_label": (
+                        display_label(PROVIDER_LABELS, alias.provider) if alias.provider else None
+                    ),
                     "source_status": (
-                        _SOURCE_STATUS_LABELS.get(source["status"], source["status"])
-                        if source
-                        else "Desconocida"
+                        gettext("Unknown")
+                        if not source
+                        else display_label(_SOURCE_STATUS_LABELS, source["status"])
                     ),
                     "last_success_at": source["last_success_at"] if source else None,
                 }
@@ -254,16 +270,18 @@ def _finding_severity_rows(
     maximum = max(counts.values(), default=0)
     total = sum(counts.values())
     cumulative = 0
-    rows = []
+    rows: list[dict[str, int | str]] = []
     for key, label in _SEVERITY_ROWS:
-        rows.append({
-            "key": key,
-            "label": label,
-            "count": counts[key],
-            "percentage": round(counts[key] * 100 / maximum) if maximum else 0,
-            "share": f"{counts[key] * 100 / total:.4f}" if total else "0",
-            "offset": f"{cumulative * 100 / total:.4f}" if total else "0",
-        })
+        rows.append(
+            {
+                "key": key,
+                "label": gettext(label),
+                "count": counts[key],
+                "percentage": round(counts[key] * 100 / maximum) if maximum else 0,
+                "share": f"{counts[key] * 100 / total:.4f}" if total else "0",
+                "offset": f"{cumulative * 100 / total:.4f}" if total else "0",
+            }
+        )
         cumulative += counts[key]
     return rows
 
@@ -354,11 +372,8 @@ def dashboard(request: HttpRequest) -> HttpResponse:
         "source_rows": [
             {
                 **source,
-                "label": _PROVIDER_LABELS.get(source["provider"], source["provider"]),
-                "status_label": _SOURCE_STATUS_LABELS.get(
-                    source["status"],
-                    source["status"],
-                ),
+                "label": display_label(PROVIDER_LABELS, source["provider"]),
+                "status_label": display_label(_SOURCE_STATUS_LABELS, source["status"]),
             }
             for source in summary["sources"]
         ],
@@ -382,15 +397,9 @@ def dashboard(request: HttpRequest) -> HttpResponse:
         "asset_rows": [
             {
                 **asset,
-                "kind_label": _ASSET_KIND_LABELS.get(asset["kind"], asset["kind"]),
-                "environment_label": _ASSET_ENVIRONMENT_LABELS.get(
-                    asset["environment"],
-                    asset["environment"],
-                ),
-                "exposure_label": _ASSET_EXPOSURE_LABELS.get(
-                    asset["exposure"],
-                    asset["exposure"],
-                ),
+                "kind_label": display_label(ASSET_KIND_LABELS, asset["kind"]),
+                "environment_label": display_label(ASSET_ENVIRONMENT_LABELS, asset["environment"]),
+                "exposure_label": display_label(ASSET_EXPOSURE_LABELS, asset["exposure"]),
             }
             for asset in summary["assets"]["items"]
         ],

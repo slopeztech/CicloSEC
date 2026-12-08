@@ -439,7 +439,7 @@ def test_policy_review_page_is_authenticated_and_shows_evaluation_outcome() -> N
     evaluated = client.post("/policies/", {"scan_run_id": scan.pk})
     assert evaluated.status_code == 302
     page = client.get("/policies/")
-    assert b"Fail" in page.content
+    assert b"Fallido" in page.content
     violation = SecurityPolicyViolation.objects.get(evaluation__asset=asset)
     review_response = client.post(
         "/policies/",

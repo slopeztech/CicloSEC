@@ -1,32 +1,32 @@
-{% load static %}
+{% load static i18n %}
 <div id="dashboard-live-content">
   <link rel="stylesheet" href="{% static 'web/dashboard-home.css' %}?v=20261207-3">
   {% if filter_form.cleaned_data.asset_id or filter_form.cleaned_data.affected_status %}
-    <div class="notice notice--info">Hay filtros activos en la URL. <a href="{% url 'dashboard' %}">Ver todos los datos</a></div>
+    <div class="notice notice--info">{% translate "URL filters are active." %} <a href="{% url 'dashboard' %}">{% translate "View all data" %}</a></div>
   {% endif %}
   {% include "web/partials/overview.html" %}
   <div class="home-section-heading">
-    <div><p class="eyebrow">En qué centrarse</p><h2>Prioridades y exposición</h2><p>Resultados históricos según los filtros activos.</p></div>
+    <div><p class="eyebrow">{% translate "Where to focus" %}</p><h2>{% translate "Priorities and exposure" %}</h2><p>{% translate "Historical results according to active filters." %}</p></div>
   </div>
   <div class="home-focus-grid">
     {% include "web/partials/dashboard_insights.html" %}
     {% include "web/partials/severity_panel.html" %}
   </div>
   <div class="home-section-heading">
-    <div><p class="eyebrow">Estado operativo</p><h2>Actividad e inteligencia</h2><p>Actividad registrada y frescura de fuentes, sin filtros.</p></div>
+    <div><p class="eyebrow">{% translate "Operational status" %}</p><h2>{% translate "Activity and intelligence" %}</h2><p>{% translate "Recorded activity and source freshness, without filters." %}</p></div>
   </div>
   <div class="home-operations-grid">
     {% include "web/partials/running_activity.html" %}
     {% include "web/partials/sources_panel.html" %}
   </div>
   <div class="home-section-heading">
-    <div><p class="eyebrow">Explorar</p><h2>Detalle del entorno</h2><p>Consulta listas, historial e integración sin salir del panel.</p></div>
+    <div><p class="eyebrow">{% translate "Explore" %}</p><h2>{% translate "Environment details" %}</h2><p>{% translate "Explore lists, history, and integration without leaving the dashboard." %}</p></div>
   </div>
-  <div class="home-detail-tabs" data-tabs data-tab-key="dashboard-details" data-tabs-label="Detalle del entorno">
-    <div data-tab-panel data-tab-title="Activos" data-tab-icon="icon-box">{% include "web/partials/assets_panel.html" %}</div>
-    <div data-tab-panel data-tab-title="Hallazgos" data-tab-icon="icon-alert">{% include "web/partials/findings_panel.html" %}</div>
-    <div data-tab-panel data-tab-title="Historial" data-tab-icon="icon-history">{% include "web/partials/scan_activity_panel.html" %}</div>
-    <div data-tab-panel data-tab-title="CVE recientes" data-tab-icon="icon-intelligence">{% include "web/partials/recent_cves_panel.html" %}</div>
-    <div data-tab-panel data-tab-title="API y MCP" data-tab-icon="icon-code">{% include "web/partials/api_access_panel.html" %}</div>
+  <div class="home-detail-tabs" data-tabs data-tab-key="dashboard-details" data-tabs-label="{% translate 'Environment details' %}">
+    <div data-tab-panel data-tab-title="{% translate 'Assets' %}" data-tab-icon="icon-box">{% include "web/partials/assets_panel.html" %}</div>
+    <div data-tab-panel data-tab-title="{% translate 'Findings' %}" data-tab-icon="icon-alert">{% include "web/partials/findings_panel.html" %}</div>
+    <div data-tab-panel data-tab-title="{% translate 'History' %}" data-tab-icon="icon-history">{% include "web/partials/scan_activity_panel.html" %}</div>
+    <div data-tab-panel data-tab-title="{% translate 'Recent CVEs' %}" data-tab-icon="icon-intelligence">{% include "web/partials/recent_cves_panel.html" %}</div>
+    <div data-tab-panel data-tab-title="{% translate 'API and MCP' %}" data-tab-icon="icon-code">{% include "web/partials/api_access_panel.html" %}</div>
   </div>
 </div>

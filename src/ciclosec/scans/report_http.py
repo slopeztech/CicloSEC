@@ -12,6 +12,7 @@ from django.http import HttpRequest, HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_datetime
 from django.utils.decorators import method_decorator
+from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 from drf_spectacular.types import OpenApiTypes
@@ -25,58 +26,64 @@ from rest_framework.views import APIView
 
 from ciclosec.assets.access import visible_assets, visible_scans
 from ciclosec.common.permissions import ActiveAuthenticated
-from ciclosec.findings.models import Finding
 from ciclosec.scans import report_history
 from ciclosec.scans.models import ReportHistoryEntry, ScanRun
 from ciclosec.scans.report_presentation import HTML_STYLE_HASH
 from ciclosec.scans.report_renderers import FORMATS, ReportFormat, render_report
 from ciclosec.scans.reports import ReportError, build_report, record_report_history
+from ciclosec.web.labels import AFFECTED_STATUS_CHOICES
 
 logger = logging.getLogger(__name__)
 
 
 class ReportForm(forms.Form):
-    scan_id = forms.IntegerField(required=False, min_value=1, max_value=2**63 - 1, label="Escaneo")
-    asset_id = forms.IntegerField(required=False, min_value=1, max_value=2**63 - 1, label="Activo")
+    scan_id = forms.IntegerField(
+        required=False, min_value=1, max_value=2**63 - 1, label=gettext_lazy("Scan")
+    )
+    asset_id = forms.IntegerField(
+        required=False, min_value=1, max_value=2**63 - 1, label=gettext_lazy("Asset")
+    )
     start = forms.CharField(
-        required=False, max_length=40, label="Desde (ISO 8601 con zona horaria)"
+        required=False, max_length=40, label=gettext_lazy("From (ISO 8601 with time zone)")
     )
     end = forms.CharField(
-        required=False, max_length=40, label="Hasta exclusivo (ISO 8601 con zona horaria)"
+        required=False,
+        max_length=40,
+        label=gettext_lazy("Until exclusive (ISO 8601 with time zone)"),
     )
     affected_status = forms.ChoiceField(
         required=False,
-        choices=[("", "Todos"), *Finding.AffectedStatus.choices],
-        label="Estado de afectación",
+        choices=[("", gettext_lazy("All")), *AFFECTED_STATUS_CHOICES],
+        label=gettext_lazy("Affected status"),
     )
     format = forms.ChoiceField(
         choices=[(name, name.upper()) for name in FORMATS],
         initial="html",
-        label="Formato",
+        label=gettext_lazy("Format"),
     )
     include_packages = forms.BooleanField(
         required=False,
-        label="Incluir nombres y versiones de paquetes (información sensible)",
-        help_text="Solo en HTML, PDF, Markdown y XLSX. Comparte el informe con precaución.",
+        label=gettext_lazy("Include package names and versions (sensitive information)"),
+        help_text=gettext_lazy("Only in HTML, PDF, Markdown and XLSX. Share the report carefully."),
     )
     include_evidence = forms.BooleanField(
         required=False,
-        label="Incluir evidencia de correlación normalizada (información sensible)",
-        help_text="Incluye indicadores de correlación, nunca secretos ni evidencia cruda.",
+        label=gettext_lazy("Include normalized correlation evidence (sensitive information)"),
+        help_text=gettext_lazy("Includes correlation indicators, never secrets or raw evidence."),
     )
     include_licenses = forms.BooleanField(
         required=False,
-        label="Incluir evidencia de licencias (información sensible)",
-        help_text=(
-            "Incluye declaraciones normalizadas, procedencia y catálogo; no es asesoría legal."
+        label=gettext_lazy("Include license evidence (sensitive information)"),
+        help_text=gettext_lazy(
+            "Includes normalized declarations, provenance and catalog; this is not legal advice."
         ),
     )
     include_project_metrics = forms.BooleanField(
         required=False,
-        label="Incluir métricas históricas agregadas del proyecto",
-        help_text=(
-            "Incluye las dos últimas instantáneas y su diferencia para el proyecto "
-            "asignado; si no hay instantáneas, no se añade una tendencia."
+        label=gettext_lazy("Include aggregated historical project metrics"),
+        help_text=gettext_lazy(
+            "Includes the two latest snapshots and their difference for the assigned project; "
+            "if there are no snapshots, no trend is added."
         ),
     )
 
@@ -91,7 +98,7 @@ class ReportForm(forms.Form):
                 except ValueError:
                     parsed = None
                 if parsed is None or parsed.utcoffset() is None:
-                    self.add_error(field, "Usa una fecha ISO 8601 con zona horaria.")
+                    self.add_error(field, gettext("Use an ISO 8601 date with a time zone."))
                 else:
                     data[field] = parsed
             else:
@@ -108,7 +115,7 @@ class DashboardReportForm(ReportForm):
         actor_id: int | None = None,
     ) -> None:
         super().__init__(data=data, initial=initial)
-        for name, label in (("start", "Desde"), ("end", "Hasta exclusivo")):
+        for name, label in (("start", gettext("From")), ("end", gettext("Until exclusive"))):
             self.fields[name] = forms.DateTimeField(
                 required=False,
                 label=label,
@@ -118,7 +125,7 @@ class DashboardReportForm(ReportForm):
             )
         self.fields["asset_id"].widget = forms.Select(
             choices=[
-                ("", "Selecciona un activo"),
+                ("", gettext("Select an asset")),
                 *(
                     (asset.pk, f"{asset.name} (#{asset.pk})")
                     for asset in visible_assets(actor_id).order_by("name", "pk")
@@ -127,9 +134,12 @@ class DashboardReportForm(ReportForm):
         )
         self.fields["scan_id"].widget = forms.Select(
             choices=[
-                ("", "Selecciona un escaneo"),
+                ("", gettext("Select a scan")),
                 *(
-                    (scan.pk, f"#{scan.pk} · {scan.asset.name} · {scan.get_status_display()}")
+                    (
+                        scan.pk,
+                        f"#{scan.pk} · {scan.asset.name} · {gettext(scan.get_status_display())}",
+                    )
                     for scan in visible_scans(
                         actor_id, queryset=ScanRun.objects.select_related("asset")
                     ).order_by("-created_at", "-pk")
@@ -142,7 +152,7 @@ class DashboardReportForm(ReportForm):
         for field in ("start", "end"):
             raw = self.data.get(field, "")
             if raw and "T" not in raw and " " not in raw:
-                self.add_error(field, "Indica fecha y hora.")
+                self.add_error(field, gettext("Enter a date and time."))
         return data
 
 

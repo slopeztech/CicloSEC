@@ -1,11 +1,13 @@
+{% load i18n %}
 <ul class="insight-list">
   {% for cve in cves %}
     <li>
       {% if related %}<a href="{% url 'web-finding-detail' cve.finding_id %}">{{ cve.identifier }}</a>{% else %}<strong>{{ cve.identifier }}</strong>{% endif %}
-      <span>Publicado: <time datetime="{{ cve.published_at|date:'c' }}">{{ cve.published_at|date:"d/m/Y H:i" }}</time></span>
-      <span>Registro asociado: {{ cve.provider_label|default:"no identificado" }} · Fuente {{ cve.source_status|lower }}{% if cve.last_success_at %} · Última sincronización: <time datetime="{{ cve.last_success_at|date:'c' }}">{{ cve.last_success_at|date:"d/m/Y H:i" }}</time>{% endif %}</span>
+      <span>{% translate "Published" %}: <time datetime="{{ cve.published_at|date:'c' }}">{{ cve.published_at|date:"d/m/Y H:i" }}</time></span>
+      {% translate "unidentified" as unidentified %}
+      <span>{% translate "Associated record" %}: {{ cve.provider_label|default:unidentified }} · {% blocktranslate with status=cve.source_status|lower %}Source {{ status }}{% endblocktranslate %}{% if cve.last_success_at %} · {% translate "Last synchronization" %}: <time datetime="{{ cve.last_success_at|date:'c' }}">{{ cve.last_success_at|date:"d/m/Y H:i" }}</time>{% endif %}</span>
     </li>
   {% empty %}
-    <li class="empty-state">No hay CVE con fecha de publicación disponible para este grupo.</li>
+    <li class="empty-state">{% translate "No CVEs with an available publication date for this group." %}</li>
   {% endfor %}
 </ul>

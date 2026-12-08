@@ -142,7 +142,8 @@ def cancel_scan(
             if not get_effective_config().mcp.enabled:
                 raise PermissionDenied("MCP is disabled.")
         asset_id = ScanRun.objects.values_list("asset_id", flat=True).get(pk=scan_id)
-        lock_project_operator(actor, asset_id)
+        # Active probes hold the asset lock; the shared authorization lock still guards grants.
+        lock_project_operator(actor, asset_id, lock_asset=operation == "cancel")
         if channel == "MCP" and not get_user_model().objects.filter(
             pk=actor.pk, is_active=True, is_staff=True
         ).exists():
@@ -198,106 +199,105 @@ def scan_cancellation_requested(scan_id: int) -> bool:
 
 
 _DIAGNOSTIC_MESSAGES: dict[str, str] = {
-    ScanRun.Diagnostic.ASSET_DISABLED: "El activo estaba deshabilitado y el escaneo no se inició.",
+    ScanRun.Diagnostic.ASSET_DISABLED: "The asset was disabled and the scan did not start.",
     ScanRun.Diagnostic.ASSET_KIND_MISMATCH: (
-        "El tipo de activo no corresponde al escaneo solicitado."
+        "The asset type does not match the requested scan."
     ),
-    ScanRun.Diagnostic.REPOSITORY_MISSING: "Falta configurar la fuente del repositorio.",
+    ScanRun.Diagnostic.REPOSITORY_MISSING: "The repository source is not configured.",
     ScanRun.Diagnostic.REPOSITORY_SCANNER_NETWORK_NOT_AUTHORIZED: (
-        "Los escáneres de repositorio que pueden usar la red no están autorizados "
-        "en la configuración del worker."
+        "Repository scanners that can use the network are not authorized "
+        "in the worker configuration."
     ),
     ScanRun.Diagnostic.CREDENTIAL_MISSING: (
-        "Falta la credencial de GitHub en el entorno del worker."
+        "The GitHub credential is missing from the worker environment."
     ),
     ScanRun.Diagnostic.CREDENTIAL_NOT_AUTHORIZED: (
-        "La variable de credencial de GitHub no está autorizada en el worker."
+        "The GitHub credential variable is not authorized in the worker."
     ),
     ScanRun.Diagnostic.TEMPORARY_DIRECTORY_UNAVAILABLE: (
-        "No se pudo crear el directorio temporal. Revisa el espacio y los permisos del worker."
+        "The temporary directory could not be created. Check worker disk space and permissions."
     ),
     ScanRun.Diagnostic.REPOSITORY_CHECKOUT_FAILED: (
-        "No se pudo acceder al repositorio. Revisa la referencia, los permisos y la conexión."
+        "The repository could not be accessed. Check the reference, permissions and connection."
     ),
-    ScanRun.Diagnostic.REPOSITORY_SBOM_FAILED: "No se pudo generar el SBOM del repositorio.",
-    ScanRun.Diagnostic.SBOM_INVALID: "El SBOM generado no superó la validación.",
+    ScanRun.Diagnostic.REPOSITORY_SBOM_FAILED: "The repository SBOM could not be generated.",
+    ScanRun.Diagnostic.SBOM_INVALID: "The generated SBOM did not pass validation.",
     ScanRun.Diagnostic.SBOM_EMPTY_WITH_DEPENDENCY_FINDINGS: (
-        "El SBOM no contiene componentes, pero hay hallazgos de dependencias. "
-        "Revisa las versiones resueltas antes de interpretar el resultado."
+        "The SBOM contains no components, but there are dependency findings. "
+        "Check the resolved versions before interpreting the result."
     ),
-    ScanRun.Diagnostic.OSV_UNAVAILABLE: "No se pudieron obtener resultados de OSV-Scanner.",
-    ScanRun.Diagnostic.TRIVY_UNAVAILABLE: "No se pudieron obtener hallazgos de Trivy.",
-    ScanRun.Diagnostic.RUFF_UNAVAILABLE: "No se pudieron obtener resultados de Ruff.",
-    ScanRun.Diagnostic.RUFF_VERSION_UNAVAILABLE: "No se pudo obtener la versión de Ruff.",
-    ScanRun.Diagnostic.SEMGREP_UNAVAILABLE: "No se pudieron obtener resultados de Semgrep.",
-    ScanRun.Diagnostic.SEMGREP_VERSION_UNAVAILABLE: "No se pudo obtener la versión de Semgrep.",
-    ScanRun.Diagnostic.GITLEAKS_UNAVAILABLE: "No se pudieron obtener resultados de Gitleaks.",
-    ScanRun.Diagnostic.GITLEAKS_VERSION_UNAVAILABLE: "No se pudo obtener la versión de Gitleaks.",
-    ScanRun.Diagnostic.HADOLINT_UNAVAILABLE: "No se pudieron obtener resultados de Hadolint.",
-    ScanRun.Diagnostic.HADOLINT_VERSION_UNAVAILABLE: "No se pudo obtener la versión de Hadolint.",
+    ScanRun.Diagnostic.OSV_UNAVAILABLE: "OSV-Scanner results could not be obtained.",
+    ScanRun.Diagnostic.TRIVY_UNAVAILABLE: "Trivy findings could not be obtained.",
+    ScanRun.Diagnostic.RUFF_UNAVAILABLE: "Ruff results could not be obtained.",
+    ScanRun.Diagnostic.RUFF_VERSION_UNAVAILABLE: "The Ruff version could not be obtained.",
+    ScanRun.Diagnostic.SEMGREP_UNAVAILABLE: "Semgrep results could not be obtained.",
+    ScanRun.Diagnostic.SEMGREP_VERSION_UNAVAILABLE: "The Semgrep version could not be obtained.",
+    ScanRun.Diagnostic.GITLEAKS_UNAVAILABLE: "Gitleaks results could not be obtained.",
+    ScanRun.Diagnostic.GITLEAKS_VERSION_UNAVAILABLE: "The Gitleaks version could not be obtained.",
+    ScanRun.Diagnostic.HADOLINT_UNAVAILABLE: "Hadolint results could not be obtained.",
+    ScanRun.Diagnostic.HADOLINT_VERSION_UNAVAILABLE: "The Hadolint version could not be obtained.",
     ScanRun.Diagnostic.CHECKOV_UNAVAILABLE: (
-        "No se pudieron obtener resultados completos de Checkov."
+        "Complete Checkov results could not be obtained."
     ),
     ScanRun.Diagnostic.CHECKOV_PARTIAL_SCOPE: (
-        "Checkov analiza solo la copia local; no se garantiza la cobertura de módulos externos."
+        "Checkov analyzes only the local copy; coverage of external modules is not guaranteed."
     ),
-    ScanRun.Diagnostic.OSV_VERSION_UNAVAILABLE: "No se pudo comprobar la versión de OSV-Scanner.",
-    ScanRun.Diagnostic.TRIVY_VERSION_UNAVAILABLE: "No se pudo comprobar la versión de Trivy.",
+    ScanRun.Diagnostic.OSV_VERSION_UNAVAILABLE: "The OSV-Scanner version could not be checked.",
+    ScanRun.Diagnostic.TRIVY_VERSION_UNAVAILABLE: "The Trivy version could not be checked.",
     ScanRun.Diagnostic.DEPENDABOT_UNAVAILABLE: (
-        "No se pudieron consultar las alertas de Dependabot. "
-        "Revisa los permisos y su configuración."
+        "Dependabot alerts could not be retrieved. Check permissions and configuration."
     ),
     ScanRun.Diagnostic.SCANNER_DATABASE_FRESHNESS_UNVERIFIED: (
-        "Se usaron bases locales de escáneres; CicloSec no pudo verificar su actualidad."
+        "Local scanner databases were used; CicloSec could not verify their freshness."
     ),
     ScanRun.Diagnostic.SCANNER_DATABASE_CACHE_UNAVAILABLE: (
-        "Falta una base local configurada; el escáner no pudo usar cobertura local completa."
+        "A configured local database is missing; the scanner could not use full local coverage."
     ),
     ScanRun.Diagnostic.REPOSITORY_SOURCE_CHANGED: (
-        "La fuente del repositorio cambió durante el escaneo; los resultados son históricos."
+        "The repository source changed during the scan; results are historical."
     ),
     ScanRun.Diagnostic.IMAGE_SCANNING_DISABLED: (
-        "El análisis de imágenes locales no está habilitado en la configuración del worker."
+        "Local image scanning is not enabled in the worker configuration."
     ),
-    ScanRun.Diagnostic.IMAGE_SOURCE_MISSING: "Falta configurar la referencia de la imagen.",
-    ScanRun.Diagnostic.IMAGE_NOT_ALLOWLISTED: "La imagen no está en la lista permitida.",
+    ScanRun.Diagnostic.IMAGE_SOURCE_MISSING: "The image reference is not configured.",
+    ScanRun.Diagnostic.IMAGE_NOT_ALLOWLISTED: "The image is not allowlisted.",
     ScanRun.Diagnostic.IMAGE_SBOM_FAILED: (
-        "No se pudo generar el SBOM de la imagen. Revisa la imagen local y el acceso al daemon."
+        "The image SBOM could not be generated. Check the local image and daemon access."
     ),
     ScanRun.Diagnostic.IMAGE_FINDINGS_UNAVAILABLE: (
-        "No se pudieron obtener hallazgos de Trivy para la imagen."
+        "Trivy findings could not be obtained for the image."
     ),
     ScanRun.Diagnostic.IMAGE_SOURCE_CHANGED: (
-        "La fuente de imagen cambió durante el escaneo; el digest anterior no se asignó a ella."
+        "The image source changed during the scan; the previous digest was not assigned to it."
     ),
     ScanRun.Diagnostic.WEB_AUTHORIZATION_INVALID: (
-        "La verificación, el alcance o el documento autorizado cambiaron o caducaron."
+        "The verification, scope or authorized document changed or expired."
     ),
     ScanRun.Diagnostic.WEB_PROBE_UNAVAILABLE: (
-        "Una o más comprobaciones web no pudieron completarse."
+        "One or more web checks could not be completed."
     ),
     ScanRun.Diagnostic.SPECTRAL_UNAVAILABLE: (
-        "No se pudo completar el análisis aislado del documento OpenAPI."
+        "Isolated analysis of the OpenAPI document could not be completed."
     ),
     ScanRun.Diagnostic.IP_AUTHORIZATION_INVALID: (
-        "La autorización IP caducó o cambió el alcance."
+        "The IP authorization expired or the scope changed."
     ),
     ScanRun.Diagnostic.IP_SCAN_UNAVAILABLE: (
-        "No se pudo completar el inventario de puertos TCP."
+        "TCP port inventory could not be completed."
     ),
     ScanRun.Diagnostic.CORRELATION_UNAVAILABLE: (
-        "No se pudieron correlacionar todos los hallazgos con la inteligencia disponible."
+        "Not all findings could be correlated with the available intelligence."
     ),
     ScanRun.Diagnostic.MANUALLY_RECOVERED: (
-        "Un operador marcó el escaneo como interrumpido durante el mantenimiento; "
-        "no se ha verificado la causa."
+        "An operator marked the scan as interrupted during maintenance; "
+        "the cause has not been verified."
     ),
     ScanRun.Diagnostic.SCHEDULED_SOURCE_CHANGED: (
-        "La fuente cambió respecto a la autorización de programación; no se inició su análisis."
+        "The source changed since scheduling was authorized; its scan did not start."
     ),
 }
 _UNKNOWN_DIAGNOSTIC = (
-    "No se dispone de una explicación detallada. Revisa los registros locales con cuidado."
+    "No detailed explanation is available. Review local logs carefully."
 )
 
 

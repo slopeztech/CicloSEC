@@ -1,14 +1,18 @@
 {% extends "web/base.html" %}
-{% block title %}Tendencias · CicloSec{% endblock %}
+{% load i18n %}
+{% block title %}{% translate "Trends" %} · CicloSec{% endblock %}
 {% block content %}
-  {% include "web/partials/page_heading.html" with eyebrow="Métricas históricas" title="Tendencias por proyecto" description="Solo se guardan observaciones capturadas; no se reconstruye historia anterior." only %}
+  {% translate "Historical metrics" as heading_eyebrow %}
+  {% translate "Project trends" as heading_title %}
+  {% translate "Only captured observations are stored; earlier history is not reconstructed." as heading_description %}
+  {% include "web/partials/page_heading.html" with eyebrow=heading_eyebrow title=heading_title description=heading_description only %}
 
-  <section class="panel" data-card-help="Elige un proyecto autorizado y, opcionalmente, una versión para consultar su historial de métricas.">
-    <h2>Proyecto y versión</h2>
+  <section class="panel" data-card-help="{% translate 'Choose an authorized project and optionally a version to view its metrics history.' %}">
+    <h2>{% translate "Project and version" %}</h2>
     {% if projects %}
     <form class="inline-form" method="get" action="{% url 'project-trends' %}">
       <div class="form-field">
-      <label for="trend-project">Proyecto autorizado</label>
+      <label for="trend-project">{% translate "Authorized project" %}</label>
       <select id="trend-project" name="project_id">
         {% for project in projects %}
           <option value="{{ project.pk }}"{% if selected_project.pk == project.pk %} selected{% endif %}>
@@ -17,18 +21,18 @@
         {% endfor %}
       </select>
       </div>
-      <button class="button button--primary" type="submit">Abrir proyecto</button>
+      <button class="button button--primary" type="submit">{% translate "Open project" %}</button>
     </form>
     {% else %}
-      <p class="empty-state">No hay proyectos disponibles. Necesitas acceso a un proyecto para consultar sus tendencias.</p>
+      <p class="empty-state">{% translate "No projects are available. You need access to a project to view its trends." %}</p>
     {% endif %}
     {% if selected_project %}
       <form class="inline-form" method="get" action="{% url 'project-trends' %}">
         <input type="hidden" name="project_id" value="{{ selected_project.pk }}">
         <div class="form-field">
-        <label for="trend-version">Versión de proyecto</label>
+        <label for="trend-version">{% translate "Project version" %}</label>
         <select id="trend-version" name="project_version_id">
-          <option value="">Todas las versiones</option>
+          <option value="">{% translate "All versions" %}</option>
           {% for version in versions %}
             <option value="{{ version.pk }}"{% if selected_version_id == version.pk %} selected{% endif %}>
               {{ version.name }}
@@ -36,16 +40,16 @@
           {% endfor %}
         </select>
         </div>
-        <button class="button button--quiet" type="submit">Filtrar historial</button>
+        <button class="button button--quiet" type="submit">{% translate "Filter history" %}</button>
       </form>
     {% endif %}
   </section>
 
   {% if selected_project %}
     {% if can_capture %}
-      <section class="panel" data-card-help="Captura métricas a partir del último escaneo observado por activo en el proyecto y versión seleccionados.">
-        <h2>Capturar instantánea</h2>
-        <p>Se calculará con el último escaneo observado por activo dentro del alcance seleccionado.</p>
+      <section class="panel" data-card-help="{% translate 'Capture metrics from the latest observed scan per asset in the selected project and version.' %}">
+        <h2>{% translate "Capture snapshot" %}</h2>
+        <p>{% translate "This is calculated using the latest observed scan per asset within the selected scope." %}</p>
         <form class="inline-form" method="post" action="{% url 'project-trends' %}?project_id={{ selected_project.pk }}{% if selected_version_id %}&amp;project_version_id={{ selected_version_id }}{% endif %}">
           {% csrf_token %}
           <input type="hidden" name="project_id" value="{{ selected_project.pk }}">
@@ -54,40 +58,40 @@
           {% endif %}
           <label class="confirmation">
             <input type="checkbox" name="confirm" required>
-            Confirmo crear una nueva instantánea histórica.
+            {% translate "I confirm creating a new historical snapshot." %}
           </label>
-          <button class="button button--primary" type="submit">Capturar métricas</button>
+          <button class="button button--primary" type="submit">{% translate "Capture metrics" %}</button>
         </form>
       </section>
     {% endif %}
 
-    <section class="panel" data-card-help="Consulta y compara las instantáneas capturadas en este alcance; la historia anterior a la primera captura no se reconstruye.">
-      <h2>Historial de {{ selected_project.name }} ({{ snapshot_total }})</h2>
+    <section class="panel" data-card-help="{% translate 'Review and compare snapshots captured in this scope; history before the first capture is not reconstructed.' %}">
+      <h2>{% blocktranslate with name=selected_project.name count=snapshot_total %}History of {{ name }} ({{ count }}){% endblocktranslate %}</h2>
       {% if snapshot_total %}
         <p>
-          Insignia autenticada (no pública):
+          {% translate "Authenticated badge (not public):" %}
           <img
             src="{% url 'api-project-metric-badge' project_id=selected_project.pk %}{% if selected_version_id %}?project_version_id={{ selected_version_id }}{% endif %}"
-            alt="Recuento de vulnerabilidades de CicloSec"
+            alt="{% translate 'CicloSec vulnerability count' %}"
           >
         </p>
       {% endif %}
       {% if snapshots %}
-        <figure class="trend-chart" data-line-chart data-chart-column="3" data-chart-label="Vulnerabilidades" data-chart-order="newest-first">
-          <figcaption>Vulnerabilidades por instantánea visible</figcaption>
+        <figure class="trend-chart" data-line-chart data-chart-column="3" data-chart-label="{% translate 'Vulnerabilities' %}" data-chart-order="newest-first">
+          <figcaption>{% translate "Vulnerabilities per visible snapshot" %}</figcaption>
           <div class="trend-chart__canvas" data-chart-output></div>
-          <p class="field-help" data-chart-fallback>La serie visual se genera a partir de la tabla de instantáneas que aparece debajo.</p>
+          <p class="field-help" data-chart-fallback>{% translate "The visual series is generated from the snapshot table below." %}</p>
         </figure>
         <div class="table-wrap">
           <table class="data-table" data-table-no-sort="true">
             <thead>
               <tr>
-                <th scope="col">Capturada</th>
-                <th scope="col">Cobertura</th>
-                <th scope="col">Componentes</th>
-                <th scope="col">Vulnerabilidades</th>
-                <th scope="col">Riesgo medio</th>
-                <th scope="col">Violaciones</th>
+                <th scope="col">{% translate "Captured" %}</th>
+                <th scope="col">{% translate "Coverage" %}</th>
+                <th scope="col">{% translate "Components" %}</th>
+                <th scope="col">{% translate "Vulnerabilities" %}</th>
+                <th scope="col">{% translate "Average risk" %}</th>
+                <th scope="col">{% translate "Violations" %}</th>
               </tr>
             </thead>
             <tbody>
@@ -96,7 +100,7 @@
                   <td>{{ snapshot.captured_at|date:"Y-m-d H:i" }}</td>
                   <td>
                     {{ snapshot.coverage.included_assets }}/{{ snapshot.coverage.enabled_assets }}
-                    · {% if snapshot.coverage.complete %}Completa{% else %}Parcial{% endif %}
+                    · {% if snapshot.coverage.complete %}{% translate "Complete" %}{% else %}{% translate "Partial" %}{% endif %}
                   </td>
                   <td>{{ snapshot.metrics.components.occurrences }}</td>
                   <td>{{ snapshot.metrics.vulnerabilities.total }}</td>
@@ -108,7 +112,7 @@
           </table>
         </div>
 
-        <h3>Comparar instantáneas</h3>
+        <h3>{% translate "Compare snapshots" %}</h3>
         <form class="inline-form" method="get" action="{% url 'project-trends' %}">
           <input type="hidden" name="project_id" value="{{ selected_project.pk }}">
           {% if offset %}
@@ -118,10 +122,10 @@
             <input type="hidden" name="project_version_id" value="{{ selected_version_id }}">
           {% endif %}
           <div class="form-field">
-          <label for="snapshot-before">Anterior</label>
+          <label for="snapshot-before">{% translate "Before" %}</label>
           <select id="snapshot-before" name="before_id" required>
             <option value=""{% if not before_id %} selected{% endif %} disabled>
-              Selecciona una instantánea
+              {% translate "Select a snapshot" %}
             </option>
             {% for snapshot in snapshots %}
               <option value="{{ snapshot.id }}"{% if before_id == snapshot.id|stringformat:"s" %} selected{% endif %}>
@@ -131,10 +135,10 @@
           </select>
           </div>
           <div class="form-field">
-          <label for="snapshot-after">Posterior</label>
+          <label for="snapshot-after">{% translate "After" %}</label>
           <select id="snapshot-after" name="after_id" required>
             <option value=""{% if not after_id %} selected{% endif %} disabled>
-              Selecciona una instantánea
+              {% translate "Select a snapshot" %}
             </option>
             {% for snapshot in snapshots %}
               <option value="{{ snapshot.id }}"{% if after_id == snapshot.id|stringformat:"s" %} selected{% endif %}>
@@ -143,30 +147,30 @@
             {% endfor %}
           </select>
           </div>
-          <button class="button button--quiet" type="submit">Comparar</button>
+          <button class="button button--quiet" type="submit">{% translate "Compare" %}</button>
         </form>
         {% if comparison %}
-          <h3>Diferencia numérica (posterior − anterior)</h3>
+          <h3>{% translate "Numeric difference (after − before)" %}</h3>
           <pre>{{ comparison_json }}</pre>
         {% endif %}
       {% else %}
         {% if snapshot_total %}
-          <p>No hay instantáneas en esta página.</p>
+          <p>{% translate "There are no snapshots on this page." %}</p>
         {% else %}
-          <p>No hay instantáneas en este alcance. Captura una para iniciar el historial.</p>
+          <p>{% translate "There are no snapshots in this scope. Capture one to start the history." %}</p>
         {% endif %}
       {% endif %}
       {% if snapshot_total > 50 %}
-        <nav aria-label="Paginación del historial">
+        <nav aria-label="{% translate 'History pagination' %}">
           {% if previous_offset is not None %}
             <a
               href="{% url 'project-trends' %}?project_id={{ selected_project.pk }}{% if selected_version_id %}&amp;project_version_id={{ selected_version_id }}{% endif %}&amp;offset={{ previous_offset }}"
-            >Anterior</a>
+            >{% translate "Previous" %}</a>
           {% endif %}
           {% if next_offset is not None %}
             <a
               href="{% url 'project-trends' %}?project_id={{ selected_project.pk }}{% if selected_version_id %}&amp;project_version_id={{ selected_version_id }}{% endif %}&amp;offset={{ next_offset }}"
-            >Siguiente</a>
+            >{% translate "Next" %}</a>
           {% endif %}
         </nav>
       {% endif %}

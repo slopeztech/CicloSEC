@@ -1,0 +1,1 @@
+{% load i18n %}{% if state == "clear" %}{% translate "Clear" context "policy state" %}{% elif state == "triggered" %}{% translate "Triggered" %}{% elif state == "unknown" %}{% translate "Unknown" context "policy state" %}{% elif state == "excepted" %}{% translate "Excepted" %}{% else %}{{ state }}{% endif %}

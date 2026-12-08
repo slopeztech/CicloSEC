@@ -1,124 +1,130 @@
 {% extends "web/base.html" %}
-{% block title %}Flujos · CicloSec{% endblock %}
+{% load i18n %}
+{% block title %}{% translate "Workflows" %} · CicloSec{% endblock %}
 {% block live_content_id %}workflow-static-content{% endblock %}
 {% block content %}
-  {% include "web/partials/page_heading.html" with eyebrow="Automatización" title="Flujos" description="Configura acciones encadenadas y consulta sus ejecuciones." only %}
-  <div class="content-tabs" data-tabs data-tab-key="workflow-sections" data-tabs-label="Secciones de flujos">
-  <section class="panel" data-tab-panel data-tab-title="Flujos configurados" data-tab-icon="icon-flow" data-card-help="Crea o edita flujos y consulta su programación. La ejecución automática y la eliminación de informes caducados necesitan Beat y un worker activos; los informes se conservan hasta 24 horas.">
-    <h2>Flujos configurados</h2>
-    <p class="field-help">La ejecución automática y la eliminación de informes caducados necesitan Beat y un worker activos. Los informes se conservan hasta 24 horas.</p>
-    <a class="button button--primary" href="{% url 'workflow-create' %}">Crear flujo</a>
+  {% translate "Automation" as heading_eyebrow %}
+  {% translate "Workflows" as heading_title %}
+  {% translate "Configure chained actions and review their executions." as heading_description %}
+  {% include "web/partials/page_heading.html" with eyebrow=heading_eyebrow title=heading_title description=heading_description only %}
+  <div class="content-tabs" data-tabs data-tab-key="workflow-sections" data-tabs-label="{% translate 'Workflow sections' %}">
+  <section class="panel" data-tab-panel data-tab-title="{% translate 'Configured workflows' %}" data-tab-icon="icon-flow" data-card-help="{% translate 'Create or edit workflows and review their schedules. Automatic execution and removal of expired reports require active Beat and worker services; reports are retained for up to 24 hours.' %}">
+    <h2>{% translate "Configured workflows" %}</h2>
+    <p class="field-help">{% translate "Automatic execution and removal of expired reports require active Beat and worker services. Reports are retained for up to 24 hours." %}</p>
+    <a class="button button--primary" href="{% url 'workflow-create' %}">{% translate "Create workflow" %}</a>
     {% for card in workflow_cards %}
       {% with workflow=card.workflow %}
-      <article class="panel" data-card-help="Revisa la versión, sus acciones y programación; puedes editarla, ejecutarla o autorizarla para CI con las confirmaciones correspondientes.">
+      <article class="panel" data-card-help="{% translate 'Review the version, its actions and schedule; you can edit, run or authorize it for CI with the appropriate confirmations.' %}">
         <h3>{{ workflow.name }}</h3>
-        <p>Alias: <strong>{{ workflow.alias }}</strong> · Proyecto: {{ workflow.project.name }} · Versión {{ workflow.revision }}</p>
+        <p>Alias: <strong>{{ workflow.alias }}</strong> · {% translate "Project" %}: {{ workflow.project.name }} · {% blocktranslate with version=workflow.revision %}Version {{ version }}{% endblocktranslate %}</p>
         <details>
-          <summary>Ejecución recurrente</summary>
-          <p class="field-help">Intervalo acotado entre 5 minutos y 7 días. No se solapan ejecuciones; si hay una activa, ese periodo se omite. Los periodos perdidos no se reproducen. La programación queda fijada a una versión.</p>
+          <summary>{% translate "Recurring execution" %}</summary>
+          <p class="field-help">{% translate "The interval is limited to 5 minutes through 7 days. Runs do not overlap; a period is skipped if one is active. Missed periods are not replayed. The schedule is pinned to a version." %}</p>
           {% if workflow.schedule_interval_minutes %}
-            <p>Activa cada {{ workflow.schedule_interval_minutes }} minutos · versión {{ workflow.schedule_revision }} · próxima: {{ workflow.next_scheduled_at }}</p>
-            {% if workflow.schedule_revision != workflow.revision %}<p class="notice notice--error">Hay una versión nueva sin programar. La recurrencia seguirá usando la versión {{ workflow.schedule_revision }} hasta que programes la actual.</p>{% endif %}
-            {% if workflow.last_schedule_status == "overlap_skipped" %}<p class="field-help">Último periodo omitido: había otra ejecución en curso.</p>{% endif %}
-            {% if workflow.last_schedule_status == "owner_unavailable" %}<p class="notice notice--error">No se ejecuta: el administrador creador ya no está disponible.</p>{% endif %}
-            {% if workflow.last_schedule_status == "project_archived" %}<p class="notice notice--error">No se ejecuta: el proyecto está archivado.</p>{% endif %}
-            {% if workflow.last_schedule_status == "workflow_unavailable" %}<p class="notice notice--error">No se ejecuta: revisa la definición, el proyecto y sus autorizaciones.</p>{% endif %}
+            <p>{% blocktranslate with minutes=workflow.schedule_interval_minutes version=workflow.schedule_revision next=workflow.next_scheduled_at %}Active every {{ minutes }} minutes · version {{ version }} · next: {{ next }}{% endblocktranslate %}</p>
+            {% if workflow.schedule_revision != workflow.revision %}<p class="notice notice--error">{% blocktranslate with version=workflow.schedule_revision %}A new version is not scheduled. Recurrence will keep using version {{ version }} until you schedule the current one.{% endblocktranslate %}</p>{% endif %}
+            {% if workflow.last_schedule_status == "overlap_skipped" %}<p class="field-help">{% translate "Last period skipped: another run was in progress." %}</p>{% endif %}
+            {% if workflow.last_schedule_status == "owner_unavailable" %}<p class="notice notice--error">{% translate "Not running: the creating administrator is no longer available." %}</p>{% endif %}
+            {% if workflow.last_schedule_status == "project_archived" %}<p class="notice notice--error">{% translate "Not running: the project is archived." %}</p>{% endif %}
+            {% if workflow.last_schedule_status == "workflow_unavailable" %}<p class="notice notice--error">{% translate "Not running: check the definition, project and authorizations." %}</p>{% endif %}
           {% else %}
-            <p class="field-help">Sin programación recurrente.</p>
+            <p class="field-help">{% translate "No recurring schedule." %}</p>
           {% endif %}
           <form method="post" action="{% url 'workflow-schedule' workflow.pk %}" class="inline-form">
             {% csrf_token %}
-            <label class="form-field">Intervalo en minutos
+            <label class="form-field">{% translate "Interval in minutes" %}
               <input type="number" name="interval_minutes" min="5" max="10080" step="1" value="{{ workflow.schedule_interval_minutes|default:60 }}" required>
             </label>
-            <label class="form-field form-field--check"><input type="checkbox" name="confirm" required> Confirmo programar la versión {{ workflow.revision }}</label>
-            <button class="button button--primary" type="submit">Programar versión actual</button>
+            <label class="form-field form-field--check"><input type="checkbox" name="confirm" required> {% blocktranslate with version=workflow.revision %}I confirm scheduling version {{ version }}{% endblocktranslate %}</label>
+            <button class="button button--primary" type="submit">{% translate "Schedule current version" %}</button>
             {% if workflow.schedule_interval_minutes %}
-              <button class="button button--quiet" type="submit" name="disable_schedule" value="1">Desactivar recurrencia</button>
+              <button class="button button--quiet" type="submit" name="disable_schedule" value="1">{% translate "Disable recurrence" %}</button>
             {% endif %}
           </form>
         </details>
         {% if card.account_steps %}
-          <p>Esta versión crea cuentas globales sin contraseña utilizable:</p>
+          <p>{% translate "This version creates global accounts without a usable password:" %}</p>
           <ul>
             {% for step in card.account_steps %}
-              <li>{{ step.username }} — {% if step.role == "superuser" %}superadministrador{% elif step.role == "staff" %}personal{% else %}usuario estándar{% endif %}</li>
+              <li>{{ step.username }} — {% if step.role == "superuser" %}{% translate "superuser" %}{% elif step.role == "staff" %}{% translate "staff" %}{% else %}{% translate "standard user" %}{% endif %}</li>
             {% endfor %}
           </ul>
         {% endif %}
         {% if card.secret_steps %}
-          <p>Operaciones de secretos aprobadas en esta versión:</p>
-          <ul>{% for step in card.secret_steps %}<li>{{ step.operation }} · {{ step.provider }} · {{ step.name }}</li>{% endfor %}</ul>
+          <p>{% translate "Secret operations approved in this version:" %}</p>
+          <ul>{% for step in card.secret_steps %}<li>{% include "web/partials/workflow_secret.html" with step=step only %}</li>{% endfor %}</ul>
         {% endif %}
         {% if card.account_state_steps %}
-          <p>Esta versión cambia el estado de cuentas globales:</p>
-          <ul>{% for step in card.account_state_steps %}<li>Cuenta #{{ step.user_id }} — {% if step.active %}activar{% else %}desactivar{% endif %}</li>{% endfor %}</ul>
+          <p>{% translate "This version changes the status of global accounts:" %}</p>
+          <ul>{% for step in card.account_state_steps %}<li>{% blocktranslate with id=step.user_id %}Account #{{ id }}{% endblocktranslate %} — {% if step.active %}{% translate "activate" %}{% else %}{% translate "deactivate" %}{% endif %}</li>{% endfor %}</ul>
         {% endif %}
-        <a class="button button--secondary" href="{% url 'workflow-edit' workflow.pk %}">Editar</a>
+        <a class="button button--secondary" href="{% url 'workflow-edit' workflow.pk %}">{% translate "Edit" %}</a>
         <form method="post" action="{% url 'workflow-run' workflow.pk %}" class="inline-form">
           {% csrf_token %}
           <input type="hidden" name="revision" value="{{ workflow.revision }}">
           <label class="form-field form-field--check">
-            <input type="checkbox" name="confirm" required> Confirmo ejecutar esta versión
+            <input type="checkbox" name="confirm" required> {% translate "I confirm running this version" %}
           </label>
           {% for step in card.secret_inputs %}
-            <label class="form-field">Valor efímero para {{ step.input_key }} <input type="password" name="secret_{{ step.input_key }}" required maxlength="16384" autocomplete="new-password"></label>
+            <label class="form-field">{% blocktranslate with key=step.input_key %}Ephemeral value for {{ key }}{% endblocktranslate %} <input type="password" name="secret_{{ step.input_key }}" required maxlength="16384" autocomplete="new-password"></label>
           {% endfor %}
-          <button class="button button--primary" type="submit">Ejecutar</button>
+          <button class="button button--primary" type="submit">{% translate "Run" %}</button>
         </form>
         <details>
-          <summary>Aprobar versión para CI</summary>
-          <p class="field-help">La identidad debe tener permiso para ejecutar flujos. Rotar la credencial o editar el flujo exige una nueva aprobación.</p>
-          <p class="field-help">Crear cuentas globales requiere además el permiso CI específico de creación de usuarios. Aprobar esta versión autoriza todas las cuentas y roles indicados arriba.</p>
-          <p class="field-help">Activar o desactivar cuentas globales requiere el permiso CI específico de gestión de usuarios.</p>
-          <p class="field-help">Gestionar secretos requiere el permiso CI específico de secretos y una aprobación explícita para esta versión.</p>
+          <summary>{% translate "Approve version for CI" %}</summary>
+          <p class="field-help">{% translate "The identity must have permission to execute workflows. Rotating the credential or editing the workflow requires a new approval." %}</p>
+          <p class="field-help">{% translate "Creating global accounts also requires the specific CI user creation permission. Approving this version authorizes all accounts and roles listed above." %}</p>
+          <p class="field-help">{% translate "Activating or deactivating global accounts requires the specific CI user management permission." %}</p>
+          <p class="field-help">{% translate "Managing secrets requires the specific CI secrets permission and explicit approval for this version." %}</p>
           <form method="post" action="{% url 'workflow-approve-ci' workflow.pk %}">
             {% csrf_token %}
             <input type="hidden" name="revision" value="{{ workflow.revision }}">
-            <label class="form-field">Identidad CI
+            <label class="form-field">{% translate "CI identity" %}
               <select name="identity" required>
-                <option value="">Selecciona una identidad</option>
+                <option value="">{% translate "Select an identity" %}</option>
                 {% for identity in workflow.project.ci_identities.all %}
                   {% if identity.can_execute_workflows and not identity.revoked_at %}
-                    <option value="{{ identity.pk }}">{{ identity.name }} · caduca {{ identity.expires_at }}{% if identity.can_create_workflow_users %} · puede crear usuarios{% endif %}{% if identity.can_manage_workflow_users %} · puede gestionar usuarios{% endif %}{% if identity.can_manage_workflow_secrets %} · puede gestionar secretos{% endif %}</option>
+                    <option value="{{ identity.pk }}">{{ identity.name }} · {% blocktranslate with date=identity.expires_at %}expires {{ date }}{% endblocktranslate %}{% if identity.can_create_workflow_users %} · {% translate "can create users" %}{% endif %}{% if identity.can_manage_workflow_users %} · {% translate "can manage users" %}{% endif %}{% if identity.can_manage_workflow_secrets %} · {% translate "can manage secrets" %}{% endif %}</option>
                   {% endif %}
                 {% endfor %}
               </select>
             </label>
-            <label class="form-field form-field--check"><input type="checkbox" name="confirm" required> Confirmo autorizar esta versión</label>
-            <button class="button button--secondary" type="submit">Aprobar para CI</button>
+            <label class="form-field form-field--check"><input type="checkbox" name="confirm" required> {% translate "I confirm authorizing this version" %}</label>
+            <button class="button button--secondary" type="submit">{% translate "Approve for CI" %}</button>
           </form>
         </details>
       </article>
       {% endwith %}
     {% empty %}
-      <p class="empty-state">Todavía no hay flujos configurados.</p>
+      <p class="empty-state">{% translate "There are no configured workflows yet." %}</p>
     {% endfor %}
   </section>
-  <div data-tab-panel data-tab-title="Ejecuciones recientes" data-tab-icon="icon-history">
+  <div data-tab-panel data-tab-title="{% translate 'Recent executions' %}" data-tab-icon="icon-history">
   <section class="panel" id="page-live-content">
-    <h2>Ejecuciones recientes</h2>
-    <p class="field-help">Los estados se actualizan automáticamente. Una entrega incierta no se repite automáticamente.</p>
+    <h2>{% translate "Recent executions" %}</h2>
+    <p class="field-help">{% translate "Statuses update automatically. An uncertain delivery is not automatically repeated." %}</p>
     {% for run in runs %}
-      <article class="panel" data-card-help="Revisa el origen, estado y resultado de los pasos. Un paso bloqueado se puede marcar como incierto tras confirmarlo.">
+      <article class="panel" data-card-help="{% translate 'Review the source, status and result of the steps. A stuck step can be marked uncertain after confirmation.' %}">
         <h3>{{ run.version.workflow.name }} · #{{ run.pk }}</h3>
-        <p>Versión {{ run.version.number }} · {{ run.created_at }} · <strong>{% if run.status == "running" %}En ejecución{% elif run.status == "succeeded" %}Correcto{% elif run.status == "failed" %}Fallido{% else %}Incierto{% endif %}</strong></p>
-        <p>Origen: {% if run.channel == "ci" %}CI · Identidad: {{ run.ci_identity.name }} · Aprobado por: {{ run.requested_by.get_username }}{% elif run.channel == "mcp" %}MCP · Operador: {{ run.requested_by.get_username }}{% elif run.channel == "scheduled" %}Programado · Administrador: {{ run.requested_by.get_username }}{% else %}Interno · Operador: {{ run.requested_by.get_username }}{% endif %}</p>
+        <p>{% blocktranslate with version=run.version.number %}Version {{ version }}{% endblocktranslate %} · {{ run.created_at }} · <strong>{% if run.status == "running" %}{% translate "In progress" %}{% elif run.status == "succeeded" %}{% translate "Succeeded" %}{% elif run.status == "failed" %}{% translate "Failed" %}{% else %}{% translate "Uncertain" %}{% endif %}</strong></p>
+        <p>{% translate "Source" %}: {% if run.channel == "ci" %}CI · {% translate "Identity" %}: {{ run.ci_identity.name }} · {% translate "Approved by" %}: {{ run.requested_by.get_username }}{% elif run.channel == "mcp" %}MCP · {% translate "Operator" %}: {{ run.requested_by.get_username }}{% elif run.channel == "scheduled" %}{% translate "Scheduled" %} · {% translate "Administrator" %}: {{ run.requested_by.get_username }}{% else %}{% translate "Internal" %} · {% translate "Operator" %}: {{ run.requested_by.get_username }}{% endif %}</p>
         <ul>
           {% for step in run.steps.all %}
             <li>
-              {{ step.step_id }} — {% if step.status == "pending" %}Pendiente{% elif step.status == "running" %}En ejecución{% elif step.status == "succeeded" %}Correcto{% elif step.status == "failed" %}Fallido{% elif step.status == "skipped" %}Omitido{% else %}Incierto{% endif %} · intentos: {{ step.attempts }}
-              {% if step.policy_result %} · Políticas: {{ step.policy_result.outcome }} · evaluación: {{ step.policy_result.execution_status }} · {{ step.policy_result.policy_count }} políticas{% endif %}
-              {% if step.secret_result %} · Secreto: {{ step.secret_result.operation }} completado en {{ step.secret_result.provider }}{% endif %}
-              {% if step.pk in available_reports %}<a href="{% url 'workflow-report' run.pk step.step_id %}">Descargar informe</a>{% endif %}
+              {{ step.step_id }} — {% if step.status == "pending" %}{% translate "Pending" %}{% elif step.status == "running" %}{% translate "In progress" %}{% elif step.status == "succeeded" %}{% translate "Succeeded" %}{% elif step.status == "failed" %}{% translate "Failed" %}{% elif step.status == "skipped" %}{% translate "Skipped" %}{% else %}{% translate "Uncertain" %}{% endif %} · {% translate "attempts" %}: {{ step.attempts }}
+              {% if step.policy_result %} · {% translate "Policies" %}: {% if step.policy_result.outcome == "pass" %}{% translate "Pass" %}{% elif step.policy_result.outcome == "warn" %}{% translate "Warn" %}{% elif step.policy_result.outcome == "fail" %}{% translate "Fail" %}{% elif step.policy_result.outcome == "unknown" %}{% translate "Unknown" context "policy state" %}{% else %}{{ step.policy_result.outcome }}{% endif %} · {% translate "evaluation" %}: {% if step.policy_result.execution_status == "complete" %}{% translate "Complete" %}{% elif step.policy_result.execution_status == "partial" %}{% translate "Partial" %}{% else %}{{ step.policy_result.execution_status }}{% endif %} · {% blocktranslate count count=step.policy_result.policy_count %}{{ count }} policy{% plural %}{{ count }} policies{% endblocktranslate %}{% endif %}
+              {% if step.secret_result %}
+                · {% include "web/partials/workflow_secret.html" with step=step.secret_result result=True only %}
+              {% endif %}
+              {% if step.pk in available_reports %}<a href="{% url 'workflow-report' run.pk step.step_id %}">{% translate "Download report" %}</a>{% endif %}
               {% if step.status == "running" %}
                 <details>
-                  <summary>Recuperar paso bloqueado</summary>
-                  <p class="field-help">Marcarlo como incierto impide repetirlo y detiene los pasos dependientes. No cancela operaciones externas ya iniciadas.</p>
+                  <summary>{% translate "Recover stuck step" %}</summary>
+                  <p class="field-help">{% translate "Marking it uncertain prevents retry and stops dependent steps. It does not cancel external operations already started." %}</p>
                   <form method="post" action="{% url 'workflow-mark-uncertain' run.pk step.step_id %}">
                     {% csrf_token %}
-                    <label class="form-field form-field--check"><input type="checkbox" name="confirm" required> Confirmo marcar el paso como incierto</label>
-                    <button class="button button--secondary" type="submit">Marcar incierto</button>
+                    <label class="form-field form-field--check"><input type="checkbox" name="confirm" required> {% translate "I confirm marking the step as uncertain" %}</label>
+                    <button class="button button--secondary" type="submit">{% translate "Mark uncertain" %}</button>
                   </form>
                 </details>
               {% endif %}
@@ -127,7 +133,7 @@
         </ul>
       </article>
     {% empty %}
-      <p class="empty-state">Aún no hay ejecuciones.</p>
+      <p class="empty-state">{% translate "There are no executions yet." %}</p>
     {% endfor %}
   </section>
   </div>

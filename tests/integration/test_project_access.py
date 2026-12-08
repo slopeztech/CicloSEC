@@ -12,6 +12,7 @@ from ciclosec.common.models import ConfigurationState
 from ciclosec.findings.models import Finding
 from ciclosec.mcp import server as mcp_server
 from ciclosec.scans.models import ScanRun
+from ciclosec.web.models import WebPreferences
 
 
 @pytest.mark.django_db
@@ -90,18 +91,28 @@ def test_project_isolation_scopes_reads_across_ui_api_reports_and_mcp(monkeypatc
 
     web_client = Client()
     web_client.force_login(reader)
-    asset_page = web_client.get("/assets/")
-    history_page = web_client.get("/history/")
-    findings_page = web_client.get("/findings/")
-    sbom_page = web_client.get("/sbom/", {"asset": visible_asset.pk})
-    assert visible_asset.name in asset_page.content.decode()
-    assert hidden_asset.name not in asset_page.content.decode()
-    assert f"/history/{visible_scan.pk}/" in history_page.content.decode()
-    assert f"/history/{hidden_scan.pk}/" not in history_page.content.decode()
-    assert f"/findings/{visible_finding.pk}/" in findings_page.content.decode()
-    assert f"/findings/{hidden_finding.pk}/" not in findings_page.content.decode()
-    assert visible_asset.name in sbom_page.content.decode()
-    assert hidden_asset.name not in sbom_page.content.decode()
+    preference = WebPreferences.objects.create(user=reader, language="en")
+    for language in ("en", "es"):
+        preference.language = language
+        preference.save(update_fields=["language"])
+        asset_page = web_client.get("/assets/")
+        history_page = web_client.get("/history/")
+        findings_page = web_client.get("/findings/")
+        sbom_page = web_client.get("/sbom/", {"asset": visible_asset.pk})
+        for response in (asset_page, history_page, findings_page, sbom_page):
+            assert response.status_code == 200
+            assert f'<html lang="{language}"' in response.content.decode()
+        assert visible_asset.name in asset_page.content.decode()
+        assert hidden_asset.name not in asset_page.content.decode()
+        assert ("1 asset found." if language == "en" else "1 activo encontrado.") in (
+            asset_page.content.decode()
+        )
+        assert f"/history/{visible_scan.pk}/" in history_page.content.decode()
+        assert f"/history/{hidden_scan.pk}/" not in history_page.content.decode()
+        assert f"/findings/{visible_finding.pk}/" in findings_page.content.decode()
+        assert f"/findings/{hidden_finding.pk}/" not in findings_page.content.decode()
+        assert visible_asset.name in sbom_page.content.decode()
+        assert hidden_asset.name not in sbom_page.content.decode()
 
     from ciclosec.scans.reports import ReportError, build_report
 

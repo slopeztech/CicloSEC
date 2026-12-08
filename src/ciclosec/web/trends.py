@@ -10,6 +10,7 @@ from django.db import DatabaseError, transaction
 from django.db.models import QuerySet
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
+from django.utils.translation import gettext
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
@@ -70,7 +71,7 @@ def project_trends(request: HttpRequest) -> HttpResponse:
     try:
         offset = _page_offset(request.GET.get("offset", ""))
     except ValidationError:
-        return HttpResponse("Selecciona un desplazamiento válido.", status=400)
+        return HttpResponse(gettext("Select a valid offset."), status=400)
     projects = _project_queryset(actor_id).order_by("name", "pk")
     selected_id_value = (
         request.POST.get("project_id", "")
@@ -80,7 +81,7 @@ def project_trends(request: HttpRequest) -> HttpResponse:
     try:
         selected_id = _positive_id(selected_id_value, field="project_id")
     except ValidationError:
-        return HttpResponse("Selecciona un proyecto válido.", status=400)
+        return HttpResponse(gettext("Select a valid project."), status=400)
     if selected_id is None:
         selected_id = projects.values_list("pk", flat=True).first()
     selected_project = projects.filter(pk=selected_id).first() if selected_id else None
@@ -106,7 +107,7 @@ def project_trends(request: HttpRequest) -> HttpResponse:
     try:
         project_version_id = _positive_id(version_id_value, field="project_version_id")
     except ValidationError:
-        return HttpResponse("Selecciona una versión válida.", status=400)
+        return HttpResponse(gettext("Select a valid version."), status=400)
     if (
         project_version_id is not None
         and not ProjectVersion.objects.filter(
@@ -114,7 +115,7 @@ def project_trends(request: HttpRequest) -> HttpResponse:
             project_id=selected_project.pk,
         ).exists()
     ):
-        return HttpResponse("La versión no pertenece al proyecto.", status=400)
+        return HttpResponse(gettext("The version does not belong to the project."), status=400)
 
     can_capture = _can_capture(
         actor_id,
@@ -126,7 +127,7 @@ def project_trends(request: HttpRequest) -> HttpResponse:
         if not can_capture:
             raise PermissionDenied("Project operator access is required.")
         if request.POST.get("confirm") != "on":
-            messages.error(request, "Confirma la captura de métricas.")
+            messages.error(request, gettext("Confirm the metrics capture."))
         else:
             try:
                 metrics.capture_project_metric_snapshot(
@@ -137,12 +138,12 @@ def project_trends(request: HttpRequest) -> HttpResponse:
             except PermissionError as error:
                 raise PermissionDenied(str(error)) from None
             except ValidationError as error:
-                messages.error(request, error.messages[0])
+                messages.error(request, gettext(error.messages[0]))
             except (DatabaseError, Project.DoesNotExist):
                 logger.error("Project metric snapshot could not be captured.")
-                return HttpResponse("No se pudo capturar la instantánea.", status=503)
+                return HttpResponse(gettext("The snapshot could not be captured."), status=503)
             else:
-                messages.success(request, "Instantánea histórica guardada.")
+                messages.success(request, gettext("Historical snapshot saved."))
                 query = f"?project_id={selected_project.pk}"
                 if project_version_id is not None:
                     query += f"&project_version_id={project_version_id}"
@@ -160,7 +161,7 @@ def project_trends(request: HttpRequest) -> HttpResponse:
         raise PermissionDenied(str(error)) from None
     except (DatabaseError, Project.DoesNotExist):
         logger.error("Project metric snapshots are unavailable.")
-        return HttpResponse("Las tendencias no están disponibles.", status=503)
+        return HttpResponse(gettext("Trends are unavailable."), status=503)
 
     comparison = None
     before_id = request.GET.get("before_id", "")
@@ -170,7 +171,7 @@ def project_trends(request: HttpRequest) -> HttpResponse:
             before_snapshot_id = _positive_id(before_id, field="before_id")
             after_snapshot_id = _positive_id(after_id, field="after_id")
             if before_snapshot_id is None or after_snapshot_id is None:
-                raise ValidationError("Selecciona dos instantáneas para comparar.")
+                raise ValidationError(gettext("Select two snapshots to compare."))
             comparison = metrics.compare_project_metric_snapshots(
                 actor_id=actor_id,
                 project_id=selected_project.pk,
@@ -180,14 +181,14 @@ def project_trends(request: HttpRequest) -> HttpResponse:
         except PermissionError as error:
             raise PermissionDenied(str(error)) from None
         except ProjectMetricSnapshot.DoesNotExist:
-            messages.error(request, "No se encontró una de las instantáneas.")
+            messages.error(request, gettext("One of the snapshots was not found."))
         except Project.DoesNotExist:
-            return HttpResponse("Proyecto no encontrado.", status=404)
+            return HttpResponse(gettext("Project not found."), status=404)
         except ValidationError as error:
-            messages.error(request, error.messages[0])
+            messages.error(request, gettext(error.messages[0]))
         except DatabaseError:
             logger.error("Project metric comparison is unavailable.")
-            return HttpResponse("No se pudo comparar las instantáneas.", status=503)
+            return HttpResponse(gettext("The snapshots could not be compared."), status=503)
 
     return render(
         request,

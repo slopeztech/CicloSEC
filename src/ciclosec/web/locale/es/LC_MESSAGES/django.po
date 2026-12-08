@@ -1,0 +1,4930 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: es\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "{filtered} of {total} row · page {page} of {pages}"
+msgstr "{filtered} de {total} fila · página {page} de {pages}"
+
+msgid "registered asset"
+msgstr "activo registrado"
+
+msgid "historical finding"
+msgstr "hallazgo histórico"
+
+msgid "running scan"
+msgstr "escaneo en ejecución"
+
+msgid "visible report"
+msgstr "informe visible"
+
+msgid "Workers"
+msgstr "Trabajadores"
+
+msgid "Provider synchronization failed; check the provider and retry."
+msgstr "La sincronización del proveedor falló; comprueba el proveedor y vuelve a intentarlo."
+
+msgid "Stored OSV records without merging ambiguous aliases; manual review required: "
+msgstr "Se guardaron registros OSV sin fusionar alias ambiguos; se requiere revisión manual: "
+
+msgid "Invalid SBOM"
+msgstr "SBOM inválido"
+
+msgid "Project scope changed"
+msgstr "Cambió el alcance del proyecto"
+
+msgid "Direct dependency"
+msgstr "Dependencia directa"
+
+msgid "Transitive dependency"
+msgstr "Dependencia transitiva"
+
+msgid "Unknown relationship"
+msgstr "Relación desconocida"
+
+msgid "Required scope"
+msgstr "Necesario"
+
+msgid "Optional scope"
+msgstr "Opcional"
+
+msgid "Excluded scope"
+msgstr "Excluido"
+
+msgid "Inbound"
+msgstr "Entrante"
+
+msgid "Outbound"
+msgstr "Saliente"
+
+msgid "Bidirectional"
+msgstr "Bidireccional"
+
+msgid "Unknown flow direction"
+msgstr "Dirección desconocida"
+
+msgid "Verify and import signed VEX or VDR statements. Importing does not change local triage."
+msgstr "Verifica e importa declaraciones VEX o VDR firmadas. La importación no modifica el triaje local."
+
+msgid "Manage the public keys authorized to verify statements for each project."
+msgstr "Gestiona las claves públicas autorizadas para verificar declaraciones de cada proyecto."
+
+msgid "Review the provenance and signature of imported VEX or VDR documents."
+msgstr "Consulta la procedencia y la firma de los documentos VEX o VDR importados."
+
+msgid "Review statements and possible conflicts. Their classification does not close a local finding."
+msgstr "Revisa las afirmaciones y posibles conflictos. Su clasificación no cierra un hallazgo local."
+
+msgid "Export accepted, conflict-free statements for the selected version; the generated document is unsigned."
+msgstr "Exporta afirmaciones aceptadas y sin conflictos de la versión elegida; el documento generado no está firmado."
+
+msgid "Key ID"
+msgstr "ID de clave"
+
+msgid "JSF key ID"
+msgstr "ID de clave JSF"
+
+msgid "Checksum"
+msgstr "Suma de verificación"
+
+msgid "Endpoints"
+msgstr "Puntos de acceso"
+
+msgid "Exploitable"
+msgstr "Explotable"
+
+msgid "In triage"
+msgstr "En triaje"
+
+msgid "Resolved"
+msgstr "Resuelto"
+
+msgid "Resolved with pedigree"
+msgstr "Resuelto con trazabilidad"
+
+msgid "Code not present"
+msgstr "Código no presente"
+
+msgid "Code not reachable"
+msgstr "Código no alcanzable"
+
+msgid "Requires configuration"
+msgstr "Requiere configuración"
+
+msgid "Requires dependency"
+msgstr "Requiere una dependencia"
+
+msgid "Requires environment"
+msgstr "Requiere un entorno específico"
+
+msgid "Protected by compiler"
+msgstr "Protegido por el compilador"
+
+msgid "Protected at runtime"
+msgstr "Protegido en tiempo de ejecución"
+
+msgid "Protected at perimeter"
+msgstr "Protegido en el perímetro"
+
+msgid "Protected by mitigating control"
+msgstr "Protegido por un control de mitigación"
+
+msgid "Security headers"
+msgstr "Cabeceras de seguridad"
+
+msgid "Cookies"
+msgstr "Cookies"
+
+msgid "Redirect"
+msgstr "Redirección"
+
+msgid "Count"
+msgstr "Cantidad"
+
+msgid "Total"
+msgstr "Total"
+
+msgid "Remaining seconds"
+msgstr "Segundos restantes"
+
+msgid "Negotiated version"
+msgstr "Versión negociada"
+
+msgid "HTTPS upgrade"
+msgstr "Cambio a HTTPS"
+
+msgid "Different origin"
+msgstr "Origen diferente"
+
+msgid "Within scope"
+msgstr "Dentro del alcance"
+
+msgid "Outside scope"
+msgstr "Fuera del alcance"
+
+msgid "Open port"
+msgstr "Abierto"
+
+msgid "Closed port"
+msgstr "Cerrado"
+
+msgid "Filtered"
+msgstr "Filtrado"
+
+msgid "Unfiltered"
+msgstr "Sin filtrar"
+
+msgid "Open or filtered"
+msgstr "Abierto o filtrado"
+
+msgid "Closed or filtered"
+msgstr "Cerrado o filtrado"
+
+msgid "Actively probed"
+msgstr "Sondeado activamente"
+
+msgid "Port-based estimate"
+msgstr "Estimación por puerto"
+
+msgid "Document contains a non-finite JSON number."
+msgstr "El documento contiene un número JSON no finito."
+
+msgid "The signature public key type is not supported."
+msgstr "El tipo de clave pública de la firma no es compatible."
+
+msgid "Signature key or value is malformed."
+msgstr "La clave o el valor de la firma no tiene un formato válido."
+
+msgid "The signature public key is malformed."
+msgstr "La clave pública de la firma no tiene un formato válido."
+
+msgid "Exactly one simple JSF signature is required."
+msgstr "Se requiere exactamente una firma JSF simple."
+
+msgid "Unsupported JSF signature options were supplied."
+msgstr "Se proporcionaron opciones de firma JSF no compatibles."
+
+msgid "A trusted JSF keyId is required."
+msgstr "Se requiere un keyId JSF de confianza."
+
+msgid "The JSF algorithm is missing."
+msgstr "Falta el algoritmo JSF."
+
+msgid "The JSF key or algorithm is not allowlisted for this project."
+msgstr "La clave o el algoritmo JSF no están autorizados para este proyecto."
+
+msgid "The JSF signature exceeds the supported size."
+msgstr "La firma JSF supera el tamaño admitido."
+
+msgid "VEX/VDR document is empty or exceeds the size limit."
+msgstr "El documento VEX/VDR está vacío o supera el límite de tamaño."
+
+msgid "A CycloneDX JSON VEX/VDR document is required."
+msgstr "Se requiere un documento VEX/VDR CycloneDX JSON."
+
+msgid "CycloneDX version is not enabled or supported."
+msgstr "La versión de CycloneDX no está habilitada o no es compatible."
+
+msgid "CycloneDX document does not conform to its JSON schema."
+msgstr "El documento CycloneDX no cumple su esquema JSON."
+
+msgid "The document signer is not allowlisted for this project."
+msgstr "El firmante del documento no está autorizado para este proyecto."
+
+msgid "Profile must be VEX or VDR."
+msgstr "El perfil debe ser VEX o VDR."
+
+msgid "Document has no vulnerabilities or exceeds the statement limit."
+msgstr "El documento no contiene vulnerabilidades o supera el límite de afirmaciones."
+
+msgid "CycloneDX components must be an array."
+msgstr "Los componentes CycloneDX deben ser una lista."
+
+msgid "Document contains a duplicate JSON key."
+msgstr "El documento contiene una clave JSON duplicada."
+
+msgid "The JSF public key does not match the trusted key."
+msgstr "La clave pública JSF no coincide con la clave de confianza."
+
+msgid "Document is not valid RFC 8785 JSON."
+msgstr "El documento no es JSON válido según RFC 8785."
+
+msgid "The JSF signature could not be verified."
+msgstr "No se pudo verificar la firma JSF."
+
+msgid "VEX/VDR document is not valid UTF-8 JSON."
+msgstr "El documento VEX/VDR no es JSON UTF-8 válido."
+
+msgid "CycloneDX component entry is malformed."
+msgstr "La entrada de componente CycloneDX no tiene un formato válido."
+
+msgid "CycloneDX vulnerability entry is malformed."
+msgstr "La entrada de vulnerabilidad CycloneDX no tiene un formato válido."
+
+msgid "Each vulnerability must have a non-empty ID."
+msgstr "Cada vulnerabilidad debe tener un identificador no vacío."
+
+msgid "Vulnerability ID exceeds the supported length."
+msgstr "El identificador de vulnerabilidad supera la longitud admitida."
+
+msgid "Vulnerability analysis is malformed."
+msgstr "El análisis de vulnerabilidad no tiene un formato válido."
+
+msgid "Vulnerability analysis values must be strings."
+msgstr "Los valores del análisis de vulnerabilidad deben ser cadenas de texto."
+
+msgid "Every VEX statement requires a supported analysis state."
+msgstr "Cada afirmación VEX requiere un estado de análisis compatible."
+
+msgid "Vulnerability analysis state is unsupported."
+msgstr "El estado del análisis de vulnerabilidad no es compatible."
+
+msgid "Vulnerability affects must be an array."
+msgstr "El campo affects de la vulnerabilidad debe ser una lista."
+
+msgid "Document contains duplicate vulnerability statements."
+msgstr "El documento contiene afirmaciones de vulnerabilidad duplicadas."
+
+msgid "The JSF algorithm does not match the trusted key."
+msgstr "El algoritmo JSF no coincide con la clave de confianza."
+
+msgid "The JSF ECDSA signature has an invalid size."
+msgstr "La firma JSF ECDSA tiene un tamaño no válido."
+
+msgid "CycloneDX component references must be unique."
+msgstr "Las referencias de componentes CycloneDX deben ser únicas."
+
+msgid "Affected component reference is malformed."
+msgstr "La referencia del componente afectado no tiene un formato válido."
+
+msgid "Component PURL is malformed."
+msgstr "El PURL del componente no tiene un formato válido."
+
+msgid "Affected component reference does not resolve to a valid PURL."
+msgstr "La referencia del componente afectado no se corresponde con un PURL válido."
+
+msgid "Use a bounded private advisory identifier."
+msgstr "Usa un identificador de aviso privado con una longitud permitida."
+
+msgid "Title must be a non-empty string of at most 512 characters."
+msgstr "El título no puede estar vacío ni superar los 512 caracteres."
+
+msgid "Description must not exceed 12000 characters."
+msgstr "La descripción no debe superar los 12000 caracteres."
+
+msgid "Unsupported severity."
+msgstr "Severidad no compatible."
+
+msgid "Provide a bounded package ecosystem."
+msgstr "Indica un ecosistema de paquetes con una longitud permitida."
+
+msgid "Provide a bounded package name."
+msgstr "Indica un nombre de paquete con una longitud permitida."
+
+msgid "Package URL must not exceed 2048 characters."
+msgstr "La URL del paquete no debe superar los 2048 caracteres."
+
+msgid "Provide at most 1000 bounded versions."
+msgstr "Indica como máximo 1000 versiones con longitudes permitidas."
+
+msgid "Use a boolean scope-completeness flag."
+msgstr "Indica con un valor booleano si el alcance está completo."
+
+msgid "A complete version scope must list at least one affected version."
+msgstr "Un alcance de versiones completo debe incluir al menos una versión afectada."
+
+msgid "Fixed version must not exceed 512 characters."
+msgstr "La versión corregida no debe superar los 512 caracteres."
+
+msgid "Unsupported advisory status."
+msgstr "Estado de aviso no compatible."
+
+msgid "Provide a reason of 8 to 2000 characters."
+msgstr "Indica un motivo de entre 8 y 2000 caracteres."
+
+msgid "Invalid public vulnerability ID."
+msgstr "Identificador de vulnerabilidad pública no válido."
+
+msgid "Limit must be 1–100 and offset must be non-negative."
+msgstr "El límite debe estar entre 1 y 100 y el desplazamiento no puede ser negativo."
+
+msgid "A valid project ID is required."
+msgstr "Se requiere un identificador de proyecto válido."
+
+msgid "A private advisory cannot start as withdrawn."
+msgstr "Un aviso privado no puede empezar como retirado."
+
+msgid "Withdrawn advisories cannot be revised."
+msgstr "Los avisos retirados no se pueden revisar."
+
+msgid "A draft advisory cannot be withdrawn."
+msgstr "Un aviso en borrador no se puede retirar."
+
+msgid "A published advisory cannot return to draft."
+msgstr "Un aviso publicado no puede volver a borrador."
+
+msgid "Public vulnerability not found."
+msgstr "No se encontró la vulnerabilidad pública."
+
+msgid "This ID already exists in the project."
+msgstr "Este identificador ya existe en el proyecto."
+
+msgid "Snapshots must have the same project-version scope."
+msgstr "Las instantáneas deben tener el mismo alcance de proyecto y versión."
+
+msgid "Snapshots use different calculation versions."
+msgstr "Las instantáneas usan versiones de cálculo distintas."
+
+msgid "The before snapshot must precede the after snapshot."
+msgstr "La instantánea inicial debe ser anterior a la final."
+
+msgid "Version does not belong to project."
+msgstr "La versión no pertenece al proyecto."
+
+msgid "Snapshot metric data is invalid."
+msgstr "Los datos de métricas de la instantánea no son válidos."
+
+msgctxt "schedule"
+msgid "Enabled"
+msgstr "Habilitada"
+
+msgctxt "schedule"
+msgid "Disabled"
+msgstr "Deshabilitada"
+
+msgid "Sign in"
+msgstr "Iniciar sesión"
+
+msgid "Custom LicenseRef expression"
+msgstr "Expresión LicenseRef personalizada"
+
+msgid "Unknown or unrecognized"
+msgstr "Desconocida o no reconocida"
+
+msgid "Invalid expression"
+msgstr "Expresión no válida"
+
+msgid "CycloneDX license ID"
+msgstr "Identificador de licencia CycloneDX"
+
+msgid "CycloneDX expression"
+msgstr "Expresión CycloneDX"
+
+msgid "CycloneDX custom name"
+msgstr "Nombre personalizado CycloneDX"
+
+msgid "Not declared"
+msgstr "No declarada"
+
+msgid "Copy"
+msgstr "Copiar"
+
+msgid "HashiCorp Vault"
+msgstr "HashiCorp Vault"
+
+msgid "AWS Secrets Manager"
+msgstr "AWS Secrets Manager"
+
+msgid "Azure Key Vault"
+msgstr "Azure Key Vault"
+
+msgid "Google Secret Manager"
+msgstr "Google Secret Manager"
+
+msgid "Filter the displayed data using the available filters; clearing the filters restores the overview."
+msgstr "Limita los datos mostrados mediante los filtros disponibles; limpiar los filtros recupera la vista general."
+
+msgid "Query"
+msgstr "Consulta"
+
+msgid "Filter activity"
+msgstr "Filtrar actividad"
+
+msgid "View JSON data"
+msgstr "Ver datos JSON"
+
+msgid "Apply filters"
+msgstr "Aplicar filtros"
+
+msgid "A single public IP address is required."
+msgstr "Se requiere una sola dirección IP pública."
+
+msgid "Special and non-public addresses are not permitted."
+msgstr "No se permiten direcciones especiales ni no públicas."
+
+msgid "max_ports must be between 1 and 65535."
+msgstr "El máximo de puertos debe estar entre 1 y 65535."
+
+msgid "timeout_seconds must be between 1 and 86400."
+msgstr "La duración máxima debe estar entre 1 y 86400 segundos."
+
+msgid "interval_seconds must be between 1 and 604800."
+msgstr "El intervalo entre escaneos debe estar entre 1 y 604800 segundos."
+
+msgid "port_delay_seconds must be between 1 and 3600."
+msgstr "La espera entre puertos debe estar entre 1 y 3600 segundos."
+
+msgid "Select distinct TCP ports within the configured maximum."
+msgstr "Selecciona puertos TCP distintos dentro del máximo configurado."
+
+msgid "Invalid host"
+msgstr "Dominio no válido"
+
+msgid "Invalid path scope"
+msgstr "Alcance de rutas no válido"
+
+msgid "A domain must not have a scheme, port or path."
+msgstr "Un dominio no debe tener esquema, puerto ni ruta."
+
+msgid "Web target details require a domain or web service asset."
+msgstr "Los datos del destino web requieren un activo de dominio o servicio web."
+
+msgid "The scheme must be http or https."
+msgstr "El esquema debe ser http o https."
+
+msgid "The port must be between 1 and 65535."
+msgstr "El puerto debe estar entre 1 y 65535."
+
+msgid "The asset was disabled and the scan did not start."
+msgstr "El activo estaba deshabilitado y el escaneo no se inició."
+
+msgid "The asset type does not match the requested scan."
+msgstr "El tipo de activo no corresponde al escaneo solicitado."
+
+msgid "The repository source is not configured."
+msgstr "Falta configurar la fuente del repositorio."
+
+msgid "Repository scanners that can use the network are not authorized in the worker configuration."
+msgstr "Los escáneres de repositorio que pueden usar la red no están autorizados en la configuración del worker."
+
+msgid "The GitHub credential is missing from the worker environment."
+msgstr "Falta la credencial de GitHub en el entorno del worker."
+
+msgid "The GitHub credential variable is not authorized in the worker."
+msgstr "La variable de credencial de GitHub no está autorizada en el worker."
+
+msgid "The temporary directory could not be created. Check worker disk space and permissions."
+msgstr "No se pudo crear el directorio temporal. Revisa el espacio y los permisos del worker."
+
+msgid "The repository could not be accessed. Check the reference, permissions and connection."
+msgstr "No se pudo acceder al repositorio. Revisa la referencia, los permisos y la conexión."
+
+msgid "The repository SBOM could not be generated."
+msgstr "No se pudo generar el SBOM del repositorio."
+
+msgid "The generated SBOM did not pass validation."
+msgstr "El SBOM generado no superó la validación."
+
+msgid "The SBOM contains no components, but there are dependency findings. Check the resolved versions before interpreting the result."
+msgstr "El SBOM no contiene componentes, pero hay hallazgos de dependencias. Revisa las versiones resueltas antes de interpretar el resultado."
+
+msgid "OSV-Scanner results could not be obtained."
+msgstr "No se pudieron obtener resultados de OSV-Scanner."
+
+msgid "Trivy findings could not be obtained."
+msgstr "No se pudieron obtener hallazgos de Trivy."
+
+msgid "Ruff results could not be obtained."
+msgstr "No se pudieron obtener resultados de Ruff."
+
+msgid "The Ruff version could not be obtained."
+msgstr "No se pudo obtener la versión de Ruff."
+
+msgid "Semgrep results could not be obtained."
+msgstr "No se pudieron obtener resultados de Semgrep."
+
+msgid "The Semgrep version could not be obtained."
+msgstr "No se pudo obtener la versión de Semgrep."
+
+msgid "Gitleaks results could not be obtained."
+msgstr "No se pudieron obtener resultados de Gitleaks."
+
+msgid "The Gitleaks version could not be obtained."
+msgstr "No se pudo obtener la versión de Gitleaks."
+
+msgid "Hadolint results could not be obtained."
+msgstr "No se pudieron obtener resultados de Hadolint."
+
+msgid "The Hadolint version could not be obtained."
+msgstr "No se pudo obtener la versión de Hadolint."
+
+msgid "Complete Checkov results could not be obtained."
+msgstr "No se pudieron obtener resultados completos de Checkov."
+
+msgid "Checkov analyzes only the local copy; coverage of external modules is not guaranteed."
+msgstr "Checkov analiza solo la copia local; no se garantiza la cobertura de módulos externos."
+
+msgid "The OSV-Scanner version could not be checked."
+msgstr "No se pudo comprobar la versión de OSV-Scanner."
+
+msgid "The Trivy version could not be checked."
+msgstr "No se pudo comprobar la versión de Trivy."
+
+msgid "Dependabot alerts could not be retrieved. Check permissions and configuration."
+msgstr "No se pudieron consultar las alertas de Dependabot. Revisa los permisos y su configuración."
+
+msgid "Local scanner databases were used; CicloSec could not verify their freshness."
+msgstr "Se usaron bases locales de escáneres; CicloSec no pudo verificar su actualidad."
+
+msgid "A configured local database is missing; the scanner could not use full local coverage."
+msgstr "Falta una base local configurada; el escáner no pudo usar cobertura local completa."
+
+msgid "The repository source changed during the scan; results are historical."
+msgstr "La fuente del repositorio cambió durante el escaneo; los resultados son históricos."
+
+msgid "Local image scanning is not enabled in the worker configuration."
+msgstr "El análisis de imágenes locales no está habilitado en la configuración del worker."
+
+msgid "The image reference is not configured."
+msgstr "Falta configurar la referencia de la imagen."
+
+msgid "The image is not allowlisted."
+msgstr "La imagen no está en la lista permitida."
+
+msgid "The image SBOM could not be generated. Check the local image and daemon access."
+msgstr "No se pudo generar el SBOM de la imagen. Revisa la imagen local y el acceso al daemon."
+
+msgid "Trivy findings could not be obtained for the image."
+msgstr "No se pudieron obtener hallazgos de Trivy para la imagen."
+
+msgid "The image source changed during the scan; the previous digest was not assigned to it."
+msgstr "La fuente de imagen cambió durante el escaneo; el digest anterior no se asignó a ella."
+
+msgid "The verification, scope or authorized document changed or expired."
+msgstr "La verificación, el alcance o el documento autorizado cambiaron o caducaron."
+
+msgid "One or more web checks could not be completed."
+msgstr "Una o más comprobaciones web no pudieron completarse."
+
+msgid "Isolated analysis of the OpenAPI document could not be completed."
+msgstr "No se pudo completar el análisis aislado del documento OpenAPI."
+
+msgid "The IP authorization expired or the scope changed."
+msgstr "La autorización IP caducó o cambió el alcance."
+
+msgid "TCP port inventory could not be completed."
+msgstr "No se pudo completar el inventario de puertos TCP."
+
+msgid "Not all findings could be correlated with the available intelligence."
+msgstr "No se pudieron correlacionar todos los hallazgos con la inteligencia disponible."
+
+msgid "An operator marked the scan as interrupted during maintenance; the cause has not been verified."
+msgstr "Un operador marcó el escaneo como interrumpido durante el mantenimiento; no se ha verificado la causa."
+
+msgid "The source changed since scheduling was authorized; its scan did not start."
+msgstr "La fuente cambió respecto a la autorización de programación; no se inició su análisis."
+
+msgid "No detailed explanation is available. Review local logs carefully."
+msgstr "No se dispone de una explicación detallada. Revisa los registros locales con cuidado."
+
+msgid "Sign in to view the local dashboard."
+msgstr "Inicia sesión para consultar el panel local."
+
+msgid "Invalid username or password."
+msgstr "Usuario o contraseña no válidos."
+
+msgid "Generate a DNS or HTTPS challenge and verify ownership before scanning the web target."
+msgstr "Genera un desafío DNS o HTTPS y comprueba la propiedad antes de realizar análisis del destino web."
+
+msgid "Ownership verification"
+msgstr "Verificación de propiedad"
+
+msgid "Verified"
+msgstr "Verificado"
+
+msgid "Expired"
+msgstr "Caducado"
+
+msgid "Not verified"
+msgstr "No verificado"
+
+msgid "Verification lasts 30 days and is invalidated when the target or scope changes. Requesting a scan authorizes only limited checks of the registered origin."
+msgstr "La verificación dura 30 días y queda invalidada al cambiar el destino o el alcance. Solicitar un escaneo autoriza únicamente comprobaciones acotadas del origen registrado."
+
+msgid "Method"
+msgstr "Método"
+
+msgid "HTTPS file"
+msgstr "Archivo HTTPS"
+
+msgid "Create challenge"
+msgstr "Crear desafío"
+
+msgid "Challenge valid until %(expires)s."
+msgstr "Desafío válido hasta %(expires)s."
+
+msgid "Publish a TXT record at <code>_ciclosec-verification.%(host)s</code> with the exact value:"
+msgstr "Publica un registro TXT en <code>_ciclosec-verification.%(host)s</code> con el valor exacto:"
+
+msgid "Publish an HTTPS file without redirects at <code>https://%(host)s/.well-known/ciclosec-verification.txt</code> with the exact value:"
+msgstr "Publica un archivo HTTPS sin redirecciones en <code>https://%(host)s/.well-known/ciclosec-verification.txt</code> con el valor exacto:"
+
+msgid "Verify ownership"
+msgstr "Comprobar propiedad"
+
+msgid "Verification history"
+msgstr "Historial de verificación"
+
+msgid "Export scope and history (JSON)"
+msgstr "Exportar alcance e historial (JSON)"
+
+msgid "No checks recorded."
+msgstr "No hay comprobaciones registradas."
+
+msgid "Manage the OpenAPI document associated with the asset and review its status."
+msgstr "Gestiona el documento OpenAPI asociado al activo y consulta su estado."
+
+msgid "OpenAPI document"
+msgstr "Documento OpenAPI"
+
+msgid "The file is stored in the database and may contain sensitive information. Spectral analyzes it offline; external references are not allowed."
+msgstr "El archivo se almacena en la base de datos y puede contener información sensible. Spectral lo analiza sin red; no se admiten referencias externas."
+
+msgid "Uploaded:"
+msgstr "Subido:"
+
+msgid "The scope changed: upload the document again to analyze it."
+msgstr "El alcance cambió: vuelve a subir el documento para analizarlo."
+
+msgid "No document attached; Spectral will be skipped."
+msgstr "No hay documento adjunto; se omitirá Spectral."
+
+msgid "OpenAPI file (JSON or YAML, maximum 1 MiB)"
+msgstr "Archivo OpenAPI (JSON o YAML, máximo 1 MiB)"
+
+msgid "Upload or replace"
+msgstr "Subir o reemplazar"
+
+msgid "Delete document"
+msgstr "Eliminar documento"
+
+msgid "Configure or disable scheduling for this asset. The relevant execution services must be running."
+msgstr "Configura o desactiva la programación disponible para este activo. Requiere los servicios de ejecución correspondientes."
+
+msgid "Scan scheduling"
+msgstr "Programación de escaneos"
+
+msgid "Paused"
+msgstr "Pausada"
+
+msgid "Interval: %(interval)s after completion. Requires active Beat and worker processes. Failed or partial results and source changes pause the schedule, except when the only partial limitation is Checkov's local scope."
+msgstr "Intervalo: %(interval)s desde la finalización. Requiere Beat y un worker activos. Los resultados fallidos o parciales y los cambios de fuente pausan la programación, salvo cuando la única limitación parcial sea el alcance local de Checkov."
+
+msgid "A scan failed or was partial; check the history."
+msgstr "Un escaneo fue fallido o parcial; revisa el historial."
+
+msgid "The last scheduled scan was cancelled."
+msgstr "El último escaneo programado se canceló."
+
+msgid "Network authorization for repository scanners is disabled in the scheduler process."
+msgstr "Autorización de red para escáneres de repositorios deshabilitada en el proceso de programación."
+
+msgid "The source changed and requires new authorization."
+msgstr "La fuente cambió y requiere nueva autorización."
+
+msgid "The asset or its source is not enabled or configured for scanning."
+msgstr "El activo o su fuente no están habilitados o configurados para escaneo."
+
+msgid "The schedule is in an inconsistent state and requires review."
+msgstr "La programación tiene un estado inconsistente y requiere revisión."
+
+msgid "Last scheduled scan #%(scan_id)s"
+msgstr "Último escaneo programado #%(scan_id)s"
+
+msgid "Only an administrator can authorize IP scheduling."
+msgstr "Solo un administrador puede autorizar la programación IP."
+
+msgid "Source to authorize:"
+msgstr "Fuente a autorizar:"
+
+msgid "credential configured"
+msgstr "credencial configurada"
+
+msgid "ports"
+msgstr "puertos"
+
+msgid "I authorize this source and an immediate first scan."
+msgstr "Autorizo esta fuente y un primer escaneo inmediato."
+
+msgid "Resume schedule"
+msgstr "Reanudar programación"
+
+msgid "Enable schedule"
+msgstr "Habilitar programación"
+
+msgid "Configure and enable a valid source before authorizing the schedule."
+msgstr "Configura y habilita una fuente válida antes de autorizar la programación."
+
+msgid "Disable schedule"
+msgstr "Deshabilitar programación"
+
+msgid "Disabling does not cancel queued or running jobs."
+msgstr "Deshabilitar no cancela trabajos en cola ni en ejecución."
+
+msgid "Review recent activity associated with this asset."
+msgstr "Consulta la actividad reciente asociada a este activo."
+
+msgid "Recent activity"
+msgstr "Actividad reciente"
+
+msgid "Scan #%(scan_id)s"
+msgstr "Escaneo #%(scan_id)s"
+
+msgid "This asset has no scans yet."
+msgstr "Este activo todavía no tiene escaneos."
+
+msgid "View asset history"
+msgstr "Ver historial del activo"
+
+msgid "Authorization granted"
+msgstr "Autorización concedida"
+
+msgid "Authorization revoked"
+msgstr "Autorización revocada"
+
+msgid "Scope changed"
+msgstr "Alcance modificado"
+
+msgid "Challenge created"
+msgstr "Desafío creado"
+
+msgid "Challenge not found"
+msgstr "Desafío no encontrado"
+
+msgid "Verification unavailable"
+msgstr "Comprobación no disponible"
+
+msgid "Challenge changed or expired"
+msgstr "Desafío cambiado o caducado"
+
+msgid "Source changed"
+msgstr "Fuente modificada"
+
+msgid "Schedule enabled and first scan requested."
+msgstr "Programación habilitada y primer escaneo solicitado."
+
+msgid "Schedule disabled; active scans are not cancelled."
+msgstr "Programación deshabilitada; no se cancelan escaneos activos."
+
+msgid "Schedule enabled, but delivery could not be confirmed."
+msgstr "Programación habilitada, pero no se pudo confirmar el envío."
+
+msgid "The source changed, a scan is already active or the schedule is enabled."
+msgstr "La fuente cambió, ya existe un escaneo activo o la programación está habilitada."
+
+msgid "The queue is full; the schedule was not enabled."
+msgstr "La cola está llena; no se habilitó la programación."
+
+msgid "Check the confirmation and the asset configuration."
+msgstr "Revisa la confirmación y la configuración del activo."
+
+msgid "Invalid asset type."
+msgstr "Tipo de activo no válido."
+
+msgid "The asset could not be saved due to a data conflict."
+msgstr "No se pudo guardar el activo por un conflicto de datos."
+
+msgid "Asset saved successfully."
+msgstr "Activo guardado correctamente."
+
+msgid "Challenge created. Publish it and request verification."
+msgstr "Desafío creado. Publícalo y solicita la comprobación."
+
+msgid "Ownership verified for 30 days."
+msgstr "Propiedad verificada durante 30 días."
+
+msgid "The exact challenge value was not found."
+msgstr "No se encontró el valor exacto del desafío."
+
+msgid "Verification could not be completed safely."
+msgstr "No se pudo completar la comprobación de forma segura."
+
+msgid "The challenge expired or the source changed; create a new one."
+msgstr "El desafío caducó o la fuente cambió; genera uno nuevo."
+
+msgid "Select a method and confirm the operation."
+msgstr "Selecciona un método y confirma la operación."
+
+msgid "OpenAPI document updated."
+msgstr "Documento OpenAPI actualizado."
+
+msgid "Document invalid, too large or contains external references."
+msgstr "Documento inválido, demasiado grande o con referencias externas."
+
+msgid "The scope changed. Review it before updating the document."
+msgstr "El alcance cambió. Revísalo antes de actualizar el documento."
+
+msgid "The scan does not belong to this asset."
+msgstr "El escaneo no pertenece a este activo."
+
+msgid "The specified page is invalid."
+msgstr "La página indicada no es válida."
+
+msgid "IP authorization updated and audited."
+msgstr "Autorización IP actualizada y auditada."
+
+msgid "Check the confirmation, scope and reference."
+msgstr "Revisa la confirmación, el alcance y la referencia."
+
+msgid "Queued scan cancelled. No other scan has started."
+msgstr "Escaneo en cola cancelado. No se ha iniciado otro escaneo."
+
+msgid "Cancellation requested; wait for the process to stop."
+msgstr "Cancelación solicitada; espera a que el proceso se detenga."
+
+msgid "Confirm that you want to cancel the queued scan."
+msgstr "Confirma que deseas cancelar el escaneo en cola."
+
+msgid "The scan is no longer queued or may have started."
+msgstr "El escaneo ya no está en cola o podría haber comenzado."
+
+msgid "Confirm that you want to query external sources."
+msgstr "Confirma que deseas consultar las fuentes externas."
+
+msgid "Select a valid intelligence provider."
+msgstr "Selecciona un proveedor de inteligencia válido."
+
+msgid "The request could not be verified; check its status before retrying."
+msgstr "No se pudo verificar la solicitud; revisa el estado antes de repetir."
+
+msgid "Some deliveries could not be confirmed; check their status."
+msgstr "Algún envío no se pudo confirmar; revisa el estado."
+
+msgid "Some providers already had an active request; check each provider's status."
+msgstr "Algunos proveedores ya tenían una solicitud activa; revisa el estado de cada uno."
+
+msgid "Requests sent; check the progress of each provider."
+msgstr "Solicitudes enviadas; revisa su progreso por proveedor."
+
+msgid "All assets"
+msgstr "Todos los activos"
+
+msgid "Configuration, inventory and activity for this asset."
+msgstr "Configuración, inventario y actividad de este activo."
+
+msgid "Review the registered details and configuration of this asset."
+msgstr "Consulta los datos y la configuración registrada de este activo."
+
+msgid "Information"
+msgstr "Información"
+
+msgid "Image"
+msgstr "Imagen"
+
+msgid "Selected TCP ports"
+msgstr "Puertos TCP seleccionados"
+
+msgid "Limits"
+msgstr "Límites"
+
+msgid "%(timeout)s s per scan · %(interval)s s between scans · %(delay)s s between ports"
+msgstr "%(timeout)s s por escaneo · %(interval)s s entre escaneos · %(delay)s s entre puertos"
+
+msgid "Not configured"
+msgstr "No configurada"
+
+msgid "View SBOM"
+msgstr "Ver SBOM"
+
+msgid "Asset disabled."
+msgstr "Activo deshabilitado."
+
+msgid "A scan is already active:"
+msgstr "Ya hay un escaneo activo:"
+
+msgid "scan #%(scan_id)s"
+msgstr "escaneo #%(scan_id)s"
+
+msgid "Network authorization for repository scanners is disabled in this interface's configuration."
+msgstr "Autorización de red para escáneres de repositorios deshabilitada en la configuración de esta interfaz."
+
+msgid "Verify ownership of the target first."
+msgstr "Verifica primero la propiedad del destino."
+
+msgid "The source is not configured or authorized for scanning."
+msgstr "La fuente no está configurada o autorizada para escaneo."
+
+msgid "Review or change the authorized IP scope and its authorization events."
+msgstr "Revisa o modifica el alcance IP autorizado y consulta los eventos de autorización."
+
+msgid "Administrative IP authorization"
+msgstr "Autorización administrativa IP"
+
+msgid "Status:"
+msgstr "Estado:"
+
+msgid "Authorized"
+msgstr "Autorizada"
+
+msgid "until"
+msgstr "hasta"
+
+msgid "Not authorized or expired"
+msgstr "No autorizada o caducada"
+
+msgid "The declaration does not prove ownership. You must have permission for all selected ports on this IP. Changing the scope invalidates authorization; it expires after 30 days."
+msgstr "La declaración no prueba la propiedad. Debes tener permiso para todos los puertos seleccionados de esta IP. Cambiar el alcance invalida la autorización; caduca a los 30 días."
+
+msgid "Review authorized TCP ports"
+msgstr "Revisar puertos TCP autorizados"
+
+msgid "Nmap connects to each port and may send several service identification probes. The rate limit does not restrict all of these probes; no scripts or exploits are run."
+msgstr "Nmap conecta a cada puerto y puede enviar varias sondas de identificación de servicios. El límite de tasa no restringe todas esas sondas; no se ejecutan scripts ni explotaciones."
+
+msgid "Authorization reference (no secrets)"
+msgstr "Referencia de autorización (sin secretos)"
+
+msgid "I confirm permission for this IP and all selected ports."
+msgstr "Confirmo el permiso para esta IP y todos los puertos seleccionados."
+
+msgid "Authorize or renew for 30 days"
+msgstr "Autorizar o renovar 30 días"
+
+msgid "I confirm the revocation."
+msgstr "Confirmo la revocación."
+
+msgid "Revoke authorization"
+msgstr "Revocar autorización"
+
+msgid "Authorization history"
+msgstr "Historial de autorización"
+
+msgid "revision"
+msgstr "revisión"
+
+msgid "View audited scope"
+msgstr "Ver alcance auditado"
+
+msgid "License status"
+msgstr "Estado de licencia"
+
+msgid "Recognized SPDX expression"
+msgstr "Expresión SPDX reconocida"
+
+msgid "Custom license"
+msgstr "Licencia personalizada"
+
+msgid "Invalid"
+msgstr "Inválida"
+
+msgid "Review normalized components from the latest inventory or a specific scan."
+msgstr "Consulta los componentes normalizados del último inventario o de un escaneo concreto."
+
+msgid "Manage SBOM imports"
+msgstr "Administrar importaciones SBOM"
+
+msgid "Manage license groups"
+msgstr "Administrar grupos de licencias"
+
+msgid "SBOM inventory"
+msgstr "Inventario SBOM"
+
+msgid "Select an asset or scan to review components, services and licenses in the available inventory."
+msgstr "Selecciona un activo o escaneo para consultar componentes, servicios y licencias del inventario disponible."
+
+msgid "View inventory"
+msgstr "Consultar inventario"
+
+#, python-format
+msgid "%(count)s component"
+msgid_plural "%(count)s components"
+msgstr[0] "%(count)s componente"
+msgstr[1] "%(count)s componentes"
+
+#, python-format
+msgid "Generated %(date)s"
+msgstr "Generado %(date)s"
+
+msgid "Download license CSV"
+msgstr "Descargar CSV de licencias"
+
+msgid "The reference matches the registered source; branch or tag contents may have changed."
+msgstr "La referencia coincide con la fuente registrada; el contenido de una rama o etiqueta puede haber cambiado."
+
+msgid "The SBOM corresponds to a different or missing source. It is retained as historical evidence."
+msgstr "El SBOM corresponde a una fuente diferente o ausente. Se conserva como evidencia histórica."
+
+msgid "The source of this SBOM cannot be verified. It is retained as historical evidence."
+msgstr "No se puede verificar la fuente de este SBOM. Se conserva como evidencia histórica."
+
+msgid "Ecosystem"
+msgstr "Ecosistema"
+
+msgid "Relationship"
+msgstr "Relación"
+
+msgid "The SBOM exists but contains no components. This does not prove that the asset has no dependencies."
+msgstr "El SBOM existe, pero no contiene componentes. Esto no demuestra que el activo no tenga dependencias."
+
+msgid "SBOM pagination"
+msgstr "Paginación del SBOM"
+
+msgid "Declared services"
+msgstr "Servicios declarados"
+
+#, python-format
+msgid "%(count)s service"
+msgid_plural "%(count)s services"
+msgstr[0] "%(count)s servicio"
+msgstr[1] "%(count)s servicios"
+
+#, python-format
+msgid "Showing the first %(count)s"
+msgstr "Se muestran los primeros %(count)s"
+
+msgid "Service"
+msgstr "Servicio"
+
+msgid "Authenticated"
+msgstr "Autenticado"
+
+msgid "Trust boundary"
+msgstr "Frontera de confianza"
+
+msgid "Data flows"
+msgstr "Flujos de datos"
+
+msgid "Yes"
+msgstr "Sí"
+
+msgid "No"
+msgstr "No"
+
+#, python-format
+msgid "%(count)s hidden"
+msgid_plural "%(count)s hidden"
+msgstr[0] "%(count)s oculto"
+msgstr[1] "%(count)s ocultos"
+
+msgid "View URLs"
+msgstr "Consultar URLs"
+
+msgid "unspecified flow"
+msgstr "flujo sin especificar"
+
+msgid "The SBOM exists but declares no services."
+msgstr "El SBOM existe, pero no declara servicios."
+
+msgid "License declarations"
+msgstr "Declaraciones de licencia"
+
+#, python-format
+msgid "SPDX catalog %(version)s"
+msgstr "Catálogo SPDX %(version)s"
+
+msgid "Expression"
+msgstr "Expresión"
+
+msgid "Provenance"
+msgstr "Procedencia"
+
+msgid "Location"
+msgstr "Ubicación"
+
+msgid "Catalog"
+msgstr "Catálogo"
+
+msgid "No declaration evidence exists for this component."
+msgstr "No existe evidencia de declaración para este componente."
+
+msgid "There are no license declarations on this page."
+msgstr "No hay declaraciones de licencia para esta página."
+
+msgid "The classification describes syntax and identifier analysis; it is not a legal conclusion."
+msgstr "La clasificación describe el análisis de sintaxis e identificadores; no constituye una conclusión jurídica."
+
+msgid "There is no SBOM for the selected scope."
+msgstr "No existe un SBOM para la selección indicada."
+
+msgid "Select an asset to view its inventory."
+msgstr "Selecciona un activo para consultar su inventario."
+
+msgid "Status, coverage and recent activity for this source."
+msgstr "Estado, cobertura y actividad reciente de esta fuente."
+
+msgid "Back to intelligence"
+msgstr "Volver a inteligencia"
+
+msgid "Provenance and limitations"
+msgstr "Procedencia y limitaciones"
+
+#, python-format
+msgid "Mirror of the %(distribution)s ecosystem on OSV.dev, not a direct download from the vendor. It may contain records from other sources. See"
+msgstr "Espejo del ecosistema %(distribution)s en OSV.dev, no una descarga directa del fabricante. Puede contener registros de otras fuentes. Consulta"
+
+msgid "OSV: sources and licenses"
+msgstr "OSV: fuentes y licencias"
+
+msgid "Original source"
+msgstr "Fuente original"
+
+msgid "Corresponding data"
+msgstr "Datos correspondientes"
+
+msgid "retain attribution and comply with the terms when redistributing it."
+msgstr "conserva la atribución y cumple las condiciones al redistribuirlos."
+
+msgid "Import starts with the last 30 days of changes. Withdrawals may disappear from the ecosystem index: global coverage and the status of all records are unverified. Distribution packages are not automatically confirmed without verifiable identity and version semantics."
+msgstr "La importación comienza con los últimos 30 días de cambios. Las retiradas pueden desaparecer del índice del ecosistema: la cobertura global y el estado de todos los registros no están verificados. Los paquetes de distribución no se confirman automáticamente sin identidad y semántica de versión verificables."
+
+msgid "Provider overview"
+msgstr "Resumen del proveedor"
+
+msgid "Last data update"
+msgstr "Última actualización de datos"
+
+msgid "Published version"
+msgstr "Versión publicada"
+
+msgid "Not published by the source"
+msgstr "No publicada por la fuente"
+
+msgid "Active / known records"
+msgstr "Registros activos / conocidos"
+
+msgid "Recorded runs"
+msgstr "Ejecuciones registradas"
+
+msgid "Historical coverage"
+msgstr "Cobertura histórica"
+
+msgid "Complete within this scope"
+msgstr "Completa en este alcance"
+
+msgid "Partial or not global"
+msgstr "Parcial o no global"
+
+msgid "Unverified"
+msgstr "Sin verificar"
+
+msgid "Limited to known local CVEs."
+msgstr "Limitada a los CVE locales conocidos."
+
+msgid "Latest warning"
+msgstr "Último aviso"
+
+msgid "OSV equivalences require review"
+msgstr "Hay equivalencias OSV que requieren revisión"
+
+msgid "Advisories were imported using their primary identifier, but their ambiguous aliases were not merged with multiple CVEs. Coverage remains partial to avoid incorrect correlations."
+msgstr "Los avisos se importaron usando su identificador principal, pero sus alias ambiguos no se fusionaron con varios CVE. La cobertura se mantiene parcial para evitar correlaciones incorrectas."
+
+msgid "Review recent run details to identify records that need review."
+msgstr "Consulta el detalle de las ejecuciones recientes para identificar los registros que necesitan revisión."
+
+msgid "Update history"
+msgstr "Historial de actualizaciones"
+
+#, python-format
+msgid "%(count)s recorded run; the 50 most recent are shown."
+msgid_plural "%(count)s recorded runs; the 50 most recent are shown."
+msgstr[0] "%(count)s ejecución registrada; se muestran las 50 más recientes."
+msgstr[1] "%(count)s ejecuciones registradas; se muestran las 50 más recientes."
+
+msgid "Mode"
+msgstr "Modo"
+
+msgid "Ended"
+msgstr "Fin"
+
+msgid "Fetched"
+msgstr "Recibidos"
+
+msgid "Details"
+msgstr "Detalle"
+
+msgid "Full"
+msgstr "Completo"
+
+msgid "Incremental"
+msgstr "Incremental"
+
+msgid "View warning"
+msgstr "Ver aviso"
+
+msgid "Partial or non-global coverage"
+msgstr "Cobertura parcial o no global"
+
+msgid "No updates recorded yet."
+msgstr "Todavía no hay actualizaciones registradas."
+
+msgid "Generate a report for a scan or for an asset and period."
+msgstr "Genera un informe para un escaneo o para un activo y período."
+
+msgid "Report sections"
+msgstr "Secciones de informes"
+
+msgid "Generate report"
+msgstr "Generar informe"
+
+msgid "Select a scan or an asset, not both. Dates only apply to asset reports; the end limit is exclusive."
+msgstr "Selecciona un escaneo o un activo, no ambos. Las fechas solo se aplican a informes de activo; el límite final es exclusivo."
+
+#, python-format
+msgid "Dates without a time zone are interpreted in the server's configured zone: %(report_timezone)s. Times made ambiguous or nonexistent by clock changes are rejected."
+msgstr "Las fechas sin zona se interpretan en la zona configurada del servidor: %(report_timezone)s. Las horas ambiguas o inexistentes por cambios de horario se rechazan."
+
+msgid "Reports include TCP observations by default, including services, products and versions, which may be sensitive. Share them only with authorized recipients. An open port is not a vulnerability. Packages and normalized correlation evidence are omitted unless explicitly requested; paths and raw evidence are always omitted. A partial or failed scan does not imply complete coverage. Maximum: 500 scans, 5000 findings, 5000 TCP observations and 1 MB per report."
+msgstr "Los informes incluyen por defecto observaciones TCP, incluidos servicios, productos y versiones, que pueden ser sensibles. Compártelos solo con destinatarios autorizados. Un puerto abierto no es una vulnerabilidad. Los paquetes y la evidencia de correlación normalizada se omiten salvo solicitud explícita; las rutas y la evidencia cruda se omiten siempre. Un escaneo parcial o fallido no implica cobertura completa. Máximo: 500 escaneos, 5000 hallazgos, 5000 observaciones TCP y 1 MB por informe."
+
+msgid "Report activity"
+msgstr "Actividad de informes"
+
+msgid "Generated reports"
+msgstr "Informes generados"
+
+msgid "Metadata is retained until manually deleted, not files. Regenerating creates a new report with current data. Each user sees their own; superusers see all. Available past MCP audit entries are included; earlier API and dashboard reports cannot be recovered."
+msgstr "Se conservan metadatos hasta su eliminación manual, no archivos. Regenerar crea un informe nuevo con los datos actuales. Cada usuario ve los suyos; los superusuarios ven todos. Se incluye la auditoría MCP anterior disponible; los informes anteriores de API y panel no se pueden recuperar."
+
+msgid "Date"
+msgstr "Fecha"
+
+msgid "User"
+msgstr "Usuario"
+
+msgid "Origin"
+msgstr "Origen"
+
+msgid "Scope"
+msgstr "Alcance"
+
+#, python-format
+msgid "Scan #%(id)s"
+msgstr "Escaneo #%(id)s"
+
+#, python-format
+msgid "Asset #%(id)s"
+msgstr "Activo #%(id)s"
+
+#, python-format
+msgid "From %(date)s"
+msgstr "Desde %(date)s"
+
+#, python-format
+msgid "Until %(date)s (exclusive)"
+msgstr "Hasta %(date)s (exclusivo)"
+
+msgid "packages"
+msgstr "paquetes"
+
+msgid "evidence"
+msgstr "evidencia"
+
+msgid "trends"
+msgstr "tendencias"
+
+msgid "Regenerate"
+msgstr "Regenerar"
+
+msgid "Delete"
+msgstr "Eliminar"
+
+msgid "There are no reports in the history yet."
+msgstr "Todavía no hay informes en el historial."
+
+msgid "Report history pages"
+msgstr "Páginas del historial de informes"
+
+msgid "From (ISO 8601 with time zone)"
+msgstr "Desde (ISO 8601 con zona horaria)"
+
+msgid "Until exclusive (ISO 8601 with time zone)"
+msgstr "Hasta exclusivo (ISO 8601 con zona horaria)"
+
+msgid "Include package names and versions (sensitive information)"
+msgstr "Incluir nombres y versiones de paquetes (información sensible)"
+
+msgid "Only in HTML, PDF, Markdown and XLSX. Share the report carefully."
+msgstr "Solo en HTML, PDF, Markdown y XLSX. Comparte el informe con precaución."
+
+msgid "Include normalized correlation evidence (sensitive information)"
+msgstr "Incluir evidencia de correlación normalizada (información sensible)"
+
+msgid "Includes correlation indicators, never secrets or raw evidence."
+msgstr "Incluye indicadores de correlación, nunca secretos ni evidencia cruda."
+
+msgid "Include license evidence (sensitive information)"
+msgstr "Incluir evidencia de licencias (información sensible)"
+
+msgid "Includes normalized declarations, provenance and catalog; this is not legal advice."
+msgstr "Incluye declaraciones normalizadas, procedencia y catálogo; no es asesoría legal."
+
+msgid "Include aggregated historical project metrics"
+msgstr "Incluir métricas históricas agregadas del proyecto"
+
+msgid "Includes the two latest snapshots and their difference for the assigned project; if there are no snapshots, no trend is added."
+msgstr "Incluye las dos últimas instantáneas y su diferencia para el proyecto asignado; si no hay instantáneas, no se añade una tendencia."
+
+msgid "Use an ISO 8601 date with a time zone."
+msgstr "Usa una fecha ISO 8601 con zona horaria."
+
+msgid "From"
+msgstr "Desde"
+
+msgid "Until exclusive"
+msgstr "Hasta exclusivo"
+
+msgid "Select an asset"
+msgstr "Selecciona un activo"
+
+msgid "Select a scan"
+msgstr "Selecciona un escaneo"
+
+msgid "Enter a date and time."
+msgstr "Indica fecha y hora."
+
+msgid "Edit asset"
+msgstr "Editar activo"
+
+msgid "Register asset"
+msgstr "Registrar activo"
+
+msgid "Back to assets"
+msgstr "Volver a activos"
+
+msgid "Asset management"
+msgstr "Gestión de activos"
+
+msgid "Update its details and authorized source."
+msgstr "Actualiza sus datos y la fuente autorizada."
+
+msgid "Only add assets you are authorized to analyze."
+msgstr "Añade únicamente activos que estés autorizado a analizar."
+
+msgid "Asset type"
+msgstr "Tipo de activo"
+
+msgid "GitHub repository"
+msgstr "Repositorio GitHub"
+
+msgid "Local image"
+msgstr "Imagen local"
+
+msgid "Public IP"
+msgstr "IP pública"
+
+msgid "GitHub source"
+msgstr "Fuente GitHub"
+
+msgid "IP scope"
+msgstr "Alcance IP"
+
+msgid "Save asset"
+msgstr "Guardar activo"
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "Asset enabled"
+msgstr "Activo habilitado"
+
+msgid "Owner or organization"
+msgstr "Propietario u organización"
+
+msgid "Branch or reference"
+msgstr "Rama o referencia"
+
+msgid "Token environment variable name"
+msgstr "Nombre de la variable del token"
+
+msgid "Only the environment variable name, never the token value. Leave it empty to use the default configuration."
+msgstr "Solo el nombre de la variable de entorno, nunca el valor del token. Déjalo vacío para usar la configuración predeterminada."
+
+msgid "The credential variable is not authorized in local configuration."
+msgstr "La variable de credencial no está autorizada en la configuración local."
+
+msgid "Check the owner, repository and reference."
+msgstr "Comprueba el propietario, el repositorio y la referencia."
+
+msgid "This repository reference is already registered."
+msgstr "Esta referencia de repositorio ya está registrada."
+
+msgid "Image reference"
+msgstr "Referencia de la imagen"
+
+msgid "Scanning requires enabling local Docker and authorizing this reference in the configuration."
+msgstr "El escaneo requiere habilitar Docker local y autorizar esta referencia en la configuración."
+
+msgid "The local image reference is invalid."
+msgstr "La referencia de imagen local no es válida."
+
+msgid "TCP ports"
+msgstr "Puertos TCP"
+
+msgid "Explicit list, for example 22,80,443 or 1-1024."
+msgstr "Lista explícita, por ejemplo 22,80,443 o 1-1024."
+
+msgid "Single public IP"
+msgstr "IP pública individual"
+
+msgid "Maximum ports"
+msgstr "Máximo de puertos"
+
+msgid "Maximum duration (seconds)"
+msgstr "Duración máxima (segundos)"
+
+msgid "Minimum interval between scans (seconds)"
+msgstr "Intervalo mínimo entre escaneos (segundos)"
+
+msgid "Delay between ports (seconds)"
+msgstr "Pausa entre puertos (segundos)"
+
+msgid "Enter valid TCP ports or ranges."
+msgstr "Introduce puertos o rangos TCP válidos."
+
+msgid "Ports must be between 1 and 65535."
+msgstr "Los puertos deben estar entre 1 y 65535."
+
+msgid "Scheme"
+msgstr "Esquema"
+
+msgid "Port"
+msgstr "Puerto"
+
+msgid "Path scope"
+msgstr "Alcance de rutas"
+
+msgid "Public domain name, without scheme or port."
+msgstr "Nombre de dominio público, sin esquema ni puerto."
+
+msgid "Authorized path and subpaths; they will not be scanned during this phase."
+msgstr "Ruta y subrutas autorizadas; no se analizarán durante esta fase."
+
+msgid "Historical metrics"
+msgstr "Métricas históricas"
+
+msgid "Project trends"
+msgstr "Tendencias por proyecto"
+
+msgid "Only captured observations are stored; earlier history is not reconstructed."
+msgstr "Solo se guardan observaciones capturadas; no se reconstruye historia anterior."
+
+msgid "Choose an authorized project and optionally a version to view its metrics history."
+msgstr "Elige un proyecto autorizado y, opcionalmente, una versión para consultar su historial de métricas."
+
+msgid "Project and version"
+msgstr "Proyecto y versión"
+
+msgid "Authorized project"
+msgstr "Proyecto autorizado"
+
+msgid "Open project"
+msgstr "Abrir proyecto"
+
+msgid "No projects are available. You need access to a project to view its trends."
+msgstr "No hay proyectos disponibles. Necesitas acceso a un proyecto para consultar sus tendencias."
+
+msgid "Project version"
+msgstr "Versión de proyecto"
+
+msgid "All versions"
+msgstr "Todas las versiones"
+
+msgid "Filter history"
+msgstr "Filtrar historial"
+
+msgid "Capture metrics from the latest observed scan per asset in the selected project and version."
+msgstr "Captura métricas a partir del último escaneo observado por activo en el proyecto y versión seleccionados."
+
+msgid "Capture snapshot"
+msgstr "Capturar instantánea"
+
+msgid "This is calculated using the latest observed scan per asset within the selected scope."
+msgstr "Se calculará con el último escaneo observado por activo dentro del alcance seleccionado."
+
+msgid "I confirm creating a new historical snapshot."
+msgstr "Confirmo crear una nueva instantánea histórica."
+
+msgid "Capture metrics"
+msgstr "Capturar métricas"
+
+msgid "Review and compare snapshots captured in this scope; history before the first capture is not reconstructed."
+msgstr "Consulta y compara las instantáneas capturadas en este alcance; la historia anterior a la primera captura no se reconstruye."
+
+#, python-format
+msgid "History of %(name)s (%(count)s)"
+msgstr "Historial de %(name)s (%(count)s)"
+
+msgid "Authenticated badge (not public):"
+msgstr "Insignia autenticada (no pública):"
+
+msgid "CicloSec vulnerability count"
+msgstr "Recuento de vulnerabilidades de CicloSec"
+
+msgid "Vulnerabilities"
+msgstr "Vulnerabilidades"
+
+msgid "Vulnerabilities per visible snapshot"
+msgstr "Vulnerabilidades por instantánea visible"
+
+msgid "The visual series is generated from the snapshot table below."
+msgstr "La serie visual se genera a partir de la tabla de instantáneas que aparece debajo."
+
+msgid "Captured"
+msgstr "Capturada"
+
+msgid "Coverage"
+msgstr "Cobertura"
+
+msgid "Average risk"
+msgstr "Riesgo medio"
+
+msgid "Violations"
+msgstr "Violaciones"
+
+msgid "Complete"
+msgstr "Completa"
+
+msgid "Compare snapshots"
+msgstr "Comparar instantáneas"
+
+msgid "Before"
+msgstr "Anterior"
+
+msgid "After"
+msgstr "Posterior"
+
+msgid "Select a snapshot"
+msgstr "Selecciona una instantánea"
+
+msgid "Compare"
+msgstr "Comparar"
+
+msgid "Numeric difference (after − before)"
+msgstr "Diferencia numérica (posterior − anterior)"
+
+msgid "There are no snapshots on this page."
+msgstr "No hay instantáneas en esta página."
+
+msgid "There are no snapshots in this scope. Capture one to start the history."
+msgstr "No hay instantáneas en este alcance. Captura una para iniciar el historial."
+
+msgid "Select a valid offset."
+msgstr "Selecciona un desplazamiento válido."
+
+msgid "Select a valid project."
+msgstr "Selecciona un proyecto válido."
+
+msgid "Select a valid version."
+msgstr "Selecciona una versión válida."
+
+msgid "The version does not belong to the project."
+msgstr "La versión no pertenece al proyecto."
+
+msgid "Confirm the metrics capture."
+msgstr "Confirma la captura de métricas."
+
+msgid "The snapshot could not be captured."
+msgstr "No se pudo capturar la instantánea."
+
+msgid "Historical snapshot saved."
+msgstr "Instantánea histórica guardada."
+
+msgid "Trends are unavailable."
+msgstr "Las tendencias no están disponibles."
+
+msgid "Select two snapshots to compare."
+msgstr "Selecciona dos instantáneas para comparar."
+
+msgid "One of the snapshots was not found."
+msgstr "No se encontró una de las instantáneas."
+
+msgid "Project not found."
+msgstr "Proyecto no encontrado."
+
+msgid "The snapshots could not be compared."
+msgstr "No se pudo comparar las instantáneas."
+
+msgid "Project isolation"
+msgstr "Aislamiento por proyecto"
+
+msgid "Manual scans"
+msgstr "Escaneos manuales"
+
+msgid "Analyze Python quality with Ruff"
+msgstr "Analizar calidad Python con Ruff"
+
+msgid "Analyze code security with Semgrep"
+msgstr "Analizar seguridad de código con Semgrep"
+
+msgid "Find generic secrets with Gitleaks"
+msgstr "Buscar secretos genéricos con Gitleaks"
+
+msgid "Analyze Dockerfiles with Hadolint"
+msgstr "Analizar Dockerfiles con Hadolint"
+
+msgid "Analyze infrastructure with Checkov"
+msgstr "Analizar infraestructura con Checkov"
+
+msgid "Allow repository scanners with network access"
+msgstr "Autorizar escáneres de repositorios con acceso a red"
+
+msgid "Use local databases for repository scanners"
+msgstr "Usar bases locales para escáneres de repositorios"
+
+msgid "Scan timeout in seconds"
+msgstr "Tiempo máximo de escaneo en segundos"
+
+msgid "Maximum concurrent scans"
+msgstr "Máximo de escaneos simultáneos"
+
+msgid "Maximum queued scans"
+msgstr "Máximo de escaneos en cola"
+
+msgid "Repository interval"
+msgstr "Intervalo de repositorios"
+
+msgid "Image interval"
+msgstr "Intervalo de imágenes"
+
+msgid "Enable local image scans"
+msgstr "Habilitar escaneo de imágenes locales"
+
+msgid "Allow local Docker daemon access"
+msgstr "Autorizar acceso al daemon Docker local"
+
+msgid "Intelligence freshness limit"
+msgstr "Límite de antigüedad de inteligencia"
+
+msgid "Enable configured notifications"
+msgstr "Habilitar notificaciones configuradas"
+
+msgid "Enable MCP server at startup"
+msgstr "Habilitar servidor MCP al arrancar"
+
+msgid "Allow reports from MCP"
+msgstr "Autorizar informes desde MCP"
+
+msgid "Allow intelligence synchronization from MCP"
+msgstr "Autorizar sincronización de inteligencia desde MCP"
+
+msgid "Allow finding decisions from MCP"
+msgstr "Autorizar decisiones de hallazgos desde MCP"
+
+msgid "Allow configuration from MCP"
+msgstr "Autorizar configuración desde MCP"
+
+msgid "Allow account management from MCP"
+msgstr "Autorizar gestión de cuentas desde MCP"
+
+msgid "Allow portfolio management from MCP"
+msgstr "Autorizar gestión del portafolio desde MCP"
+
+msgid "Allow workflow execution from MCP"
+msgstr "Autorizar ejecución de flujos desde MCP"
+
+msgid "Allow policy evaluation in MCP workflows"
+msgstr "Autorizar evaluación de políticas en flujos MCP"
+
+msgid "Allow scan cancellation from MCP"
+msgstr "Autorizar cancelación de escaneos desde MCP"
+
+msgid "Allow asset management from MCP"
+msgstr "Autorizar gestión de activos desde MCP"
+
+msgid "Allow verification and authorization from MCP"
+msgstr "Autorizar verificación y autorización desde MCP"
+
+msgid "Allow scan scheduling from MCP"
+msgstr "Autorizar programación de escaneos desde MCP"
+
+msgid "Allow OpenAPI documents from MCP"
+msgstr "Autorizar documentos OpenAPI desde MCP"
+
+msgid "Allow SBOM imports from MCP"
+msgstr "Autorizar importaciones SBOM desde MCP"
+
+msgid "Allow original SBOM downloads from MCP"
+msgstr "Autorizar descarga de SBOM originales desde MCP"
+
+#, python-format
+msgid "Schedule %(provider)s"
+msgstr "Programar %(provider)s"
+
+#, python-format
+msgid "Scheduled interval for %(provider)s"
+msgstr "Intervalo programado de %(provider)s"
+
+msgid "The control remains disabled until full UI, API and MCP coverage is verified. Historical items without a project remain restricted to superusers."
+msgstr "El control permanece desactivado hasta verificar la cobertura completa de UI, API y MCP. Los elementos históricos sin proyecto quedan reservados a superadministradores."
+
+msgid "Web and API check this when requesting a scan."
+msgstr "Web y API lo comprueban al solicitar un escaneo."
+
+msgid "The worker checks this when preparing a scan. Ruff does not modify files."
+msgstr "El worker lo consulta al preparar un escaneo. Ruff no modifica los archivos."
+
+msgid "The worker uses local rules without applying changes. It does not stop a started run."
+msgstr "El worker usa reglas locales sin aplicar cambios. No detiene una ejecución iniciada."
+
+msgid "Finds possible generic secrets; they may be false positives and require review."
+msgstr "Busca posibles secretos genéricos; pueden ser falsos positivos y requieren revisión."
+
+msgid "The worker analyzes Dockerfiles without building images or modifying files."
+msgstr "El worker analiza Dockerfiles sin construir imágenes ni modificar archivos."
+
+msgid "Analyzes IaC in an isolated container; external modules are out of scope."
+msgstr "Analiza IaC en un contenedor aislado; los módulos externos quedan fuera del alcance."
+
+msgid "Web, API and workers check this authorization before new operations; it does not stop operations already started."
+msgstr "Web, API y workers comprueban esta autorización antes de nuevas operaciones; no detiene operaciones ya iniciadas."
+
+msgid "The worker checks this when preparing a scan; it does not eliminate all network communication."
+msgstr "El worker lo consulta al preparar un escaneo; no elimina toda comunicación de red."
+
+msgid "The worker checks this when preparing a scan."
+msgstr "El worker lo consulta al preparar un escaneo."
+
+msgid "Workers check this when claiming a scan."
+msgstr "Los workers lo consultan al reclamar un escaneo."
+
+msgid "Web, API and schedules check this when reserving a scan."
+msgstr "Web, API y programaciones lo consultan al reservar un escaneo."
+
+msgid "The worker checks this when scheduling repositories; it also affects coverage."
+msgstr "El worker lo consulta al programar repositorios; también afecta a la cobertura."
+
+msgid "The worker checks this when scheduling images; it also affects coverage."
+msgstr "El worker lo consulta al programar imágenes; también afecta a la cobertura."
+
+msgid "Web, API and workers check this for local image scans."
+msgstr "Web, API y workers lo comprueban para escaneos de imágenes locales."
+
+msgid "Web, API and workers check this authorization; it does not stop operations already started."
+msgstr "Web, API y workers comprueban la autorización; no detiene operaciones ya iniciadas."
+
+msgid "Checked when calculating intelligence freshness."
+msgstr "Se consulta al calcular la antigüedad de inteligencia."
+
+msgid "The worker checks this on completion; a configured channel is required."
+msgstr "El worker lo consulta al finalizar; requiere un canal configurado."
+
+msgid "Checked when MCP starts; disabling it does not stop a process already started."
+msgstr "Se comprueba al arrancar MCP; deshabilitarlo no detiene un proceso ya iniciado."
+
+msgid "MCP checks this during authentication and reservation; it does not cancel accepted jobs."
+msgstr "MCP lo comprueba al autenticar y al reservar; no cancela trabajos aceptados."
+
+msgid "MCP checks this during authentication and when recording each report."
+msgstr "MCP lo comprueba al autenticar y al registrar cada informe."
+
+msgid "MCP checks this during authentication and when saving a decision."
+msgstr "MCP lo comprueba al autenticar y al guardar una decisión."
+
+msgid "Allows viewing and changing options through MCP with superuser credentials."
+msgstr "Permite consultar y modificar opciones mediante MCP con credenciales de superadministrador."
+
+msgid "Allows managing users and groups through MCP with superuser credentials."
+msgstr "Permite administrar usuarios y grupos mediante MCP con credenciales de superadministrador."
+
+msgid "Allows managing portfolio projects, versions, tags, assignments and permissions through MCP with superuser credentials."
+msgstr "Permite gestionar proyectos, versiones, etiquetas, asignaciones y permisos del portafolio mediante MCP con credenciales de superadministrador."
+
+msgid "Allows running workflows from MCP; each action also requires its MCP permission."
+msgstr "Permite ejecutar flujos desde MCP; cada acción necesita además su permiso MCP."
+
+msgid "Allows policy evaluation from authorized MCP workflow steps."
+msgstr "Permite evaluar políticas desde pasos de flujos MCP autorizados."
+
+msgid "Allows requesting audited cancellations from MCP with operator credentials."
+msgstr "Permite solicitar cancelaciones auditadas desde MCP con credenciales de operador."
+
+msgid "Allows creating, changing and deleting assets and sources from MCP with confirmation."
+msgstr "Permite crear, modificar y borrar activos y fuentes desde MCP con confirmación."
+
+msgid "Allows verifying web ownership and managing IP authorizations from MCP."
+msgstr "Permite verificar propiedad web y administrar autorizaciones IP desde MCP."
+
+msgid "Allows managing confirmed schedules from MCP; enabling them starts a scan."
+msgstr "Permite gestionar programaciones confirmadas desde MCP; habilitarlas inicia un escaneo."
+
+msgid "Allows loading or deleting OpenAPI documents from a file configured on the MCP host."
+msgstr "Permite cargar o borrar documentos OpenAPI desde un archivo configurado en el host MCP."
+
+msgid "Allows importing and cancelling SBOMs from the file configured on the MCP host."
+msgstr "Permite importar y cancelar SBOM desde el archivo configurado en el host MCP."
+
+msgid "Allows returning sensitive original SBOMs to the MCP client with confirmation."
+msgstr "Permite devolver SBOM originales sensibles al cliente MCP con confirmación."
+
+msgid "I confirm this change"
+msgstr "Confirmo este cambio"
+
+msgid "Positive duration, for example 6h or 7d."
+msgstr "Duración positiva, por ejemplo 6h o 7d."
+
+msgid "Only changes the schedule at the next Beat startup; it does not block manual synchronization or cancel jobs."
+msgstr "Solo modifica la programación al próximo arranque de Beat; no bloquea la sincronización manual ni cancela trabajos."
+
+msgid "Configuration option unavailable."
+msgstr "Opción de configuración no disponible."
+
+msgid "Check the value and confirm the change."
+msgstr "Revisa el valor y confirma el cambio."
+
+msgid "Configuration changed; reload the page."
+msgstr "La configuración cambió; recarga la página."
+
+msgid "The value is invalid for this setting."
+msgstr "El valor no es válido para esta configuración."
+
+msgid "Configuration is unavailable."
+msgstr "La configuración no está disponible."
+
+msgid "The value did not change; no audit event was created."
+msgstr "El valor no cambió; no se creó un evento de auditoría."
+
+msgid "Change saved and recorded in the audit log."
+msgstr "Cambio guardado y registrado en la auditoría."
+
+msgid "Local images"
+msgstr "Imágenes locales"
+
+msgid "Notifications"
+msgstr "Notificaciones"
+
+msgid "Other options"
+msgstr "Otras opciones"
+
+msgid "Change this option and confirm the change. Do not enter credentials."
+msgstr "Modifica esta opción y confirma el cambio. No introduzcas credenciales."
+
+#, python-format
+msgid "Save %(label)s"
+msgstr "Guardar %(label)s"
+
+msgid "Save change"
+msgstr "Guardar cambio"
+
+msgid "Application status"
+msgstr "Estado de aplicación"
+
+#, python-format
+msgid "Desired revision: %(revision)s."
+msgstr "Revisión deseada: %(revision)s."
+
+msgid "Unknown status"
+msgstr "Desconocido"
+
+msgid "latest signals below"
+msgstr "últimas señales abajo"
+
+msgid "External MCP"
+msgstr "MCP externo"
+
+msgid "Observed Beat signals"
+msgstr "Señales observadas de Beat"
+
+#, python-format
+msgid "startup revision %(revision)s"
+msgstr "revisión de arranque %(revision)s"
+
+#, python-format
+msgid "last signal %(date)s"
+msgstr "última señal %(date)s"
+
+msgid "recent signal, matching revision"
+msgstr "señal reciente, revisión coincidente"
+
+msgid "recent signal, previous revision: restart pending"
+msgstr "señal reciente, revisión anterior: reinicio pendiente"
+
+msgid "status unknown"
+msgstr "estado desconocido"
+
+msgid "No signals recorded; status is unknown."
+msgstr "No hay señales registradas; el estado es desconocido."
+
+msgid "Statuses are calculated when this page loads; reload it to refresh them. Up to 50 signals are shown. A recent signal only confirms a previous scheduler iteration, not that it remains active or that other instances are up to date. Old or missing signals and instances that do not report remain unknown. The revision identifies startup overrides; it does not verify that YAML is identical across processes."
+msgstr "Estados calculados al cargar esta página; recárgala para actualizarlos. Se muestran hasta 50 señales. Una señal reciente solo confirma una iteración anterior del programador, no que siga activo ni que otras instancias estén actualizadas. Las instancias antiguas o sin señal, y otras instancias que no informan, permanecen desconocidas. La revisión identifica los overrides de arranque, no verifica que el YAML sea igual en todos los procesos."
+
+msgid "The version used by web, workers or external MCP servers cannot be verified. Check running jobs before manually restarting affected processes. Do not start Beat without reviewing its scheduled tasks. MCP must be restarted in its runtime environment."
+msgstr "No se puede verificar qué versión usan web, workers o servidores MCP externos. Comprueba los trabajos en curso antes de reiniciar manualmente los procesos afectados. No inicies Beat sin revisar sus tareas programadas. MCP debe reiniciarse en su entorno de ejecución."
+
+msgid "To inspect services and worker activity in Docker:"
+msgstr "Para revisar los servicios y la actividad del worker en Docker:"
+
+msgid "If there are no active or pending jobs and a restart is appropriate: <code>docker compose restart web worker</code>. Also check the queue and ongoing scans first. This command does not start Beat or restart external MCP."
+msgstr "Si no hay trabajos activos ni pendientes y corresponde reiniciarlos: <code>docker compose restart web worker</code>. Comprueba también la cola y los escaneos en curso antes de hacerlo. Este comando no inicia Beat ni reinicia MCP externo."
+
+msgid "Changes do not stop processes or requests already started. Account settings and other capabilities are not yet available in this section."
+msgstr "Los cambios no detienen procesos o solicitudes ya iniciados. Las opciones de cuentas y otras capacidades todavía no están disponibles en esta sección."
+
+msgid "Notifications only work for channels already configured. Using local databases does not prevent all network communication."
+msgstr "Las notificaciones solo funcionan para canales ya configurados. Usar bases locales no impide toda comunicación de red."
+
+msgid "Options"
+msgstr "Opciones"
+
+msgid "Available options"
+msgstr "Opciones disponibles"
+
+msgid "Every change requires confirmation and is recorded. Effective values combine YAML with persistent overrides; do not enter credentials here."
+msgstr "Cada cambio requiere confirmación y queda registrado. Los valores efectivos combinan el YAML con las sobrescrituras persistentes; no introduzcas credenciales aquí."
+
+msgid "Option groups"
+msgstr "Grupos de opciones"
+
+msgid "Intelligence scheduling"
+msgstr "Programación de inteligencia"
+
+msgid "These controls only modify the schedule loaded when Beat starts. To apply them, manually restart Beat if it is running; do not start it if it was stopped. An earlier schedule may continue submitting jobs until that restart."
+msgstr "Estos controles solo modifican la programación que Beat carga al arrancar. Para aplicarlos hay que reiniciar manualmente Beat si está en ejecución; no lo inicies si estaba detenido. Una programación anterior puede seguir enviando trabajos hasta ese reinicio."
+
+msgid "<strong>Disabling a schedule does not block manual synchronization</strong>, which requests all providers, or cancel queued, running or retrying jobs. Enabling it may cause requests to external services when Beat is active. A saved interval does not enable a provider by itself."
+msgstr "<strong>Deshabilitar una programación no bloquea la sincronización manual</strong>, que solicita todos los proveedores, ni cancela trabajos en cola, en ejecución o reintentos. Habilitarla puede causar solicitudes a servicios externos cuando Beat esté activo. Un intervalo guardado no habilita por sí solo un proveedor."
+
+msgid "Version"
+msgstr "Versión"
+
+msgid "Format"
+msgstr "Formato"
+
+msgid "Idempotency key"
+msgstr "Clave idempotente"
+
+msgid "I confirm the import"
+msgstr "Confirmo la importación"
+
+msgid "The file exceeds 10 MiB."
+msgstr "El archivo supera 10 MiB."
+
+msgid "The key already belongs to another import."
+msgstr "La clave ya corresponde a otra importación."
+
+msgid "The import queue is full."
+msgstr "La cola de importaciones está llena."
+
+msgid "The file or selected project is invalid."
+msgstr "El archivo o el proyecto seleccionado no son válidos."
+
+msgid "Confirmation is required."
+msgstr "Se requiere confirmación."
+
+msgid "The import has already finished."
+msgstr "La importación ya ha terminado."
+
+msgid "The original is unavailable or invalid."
+msgstr "El original no está disponible o no es válido."
+
+msgid "Software inventory"
+msgstr "Inventario de software"
+
+msgid "Import a JSON inventory without running a security scan."
+msgstr "Importa un inventario JSON sin ejecutar un escaneo de seguridad."
+
+msgid "New import"
+msgstr "Nueva importación"
+
+msgid "Import"
+msgstr "Importar"
+
+msgid "The import is processed in the background. Originals may contain sensitive information."
+msgstr "La importación se procesa en segundo plano. Los originales pueden contener información sensible."
+
+msgid "Imports"
+msgstr "Importaciones"
+
+msgid "Actions"
+msgstr "Acciones"
+
+msgid "Accepted"
+msgstr "Aceptada"
+
+msgid "Processing"
+msgstr "En proceso"
+
+msgid "Download original"
+msgstr "Descargar original"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "No imports."
+msgstr "No hay importaciones."
+
+#, python-format
+msgid "Page %(number)s of %(total)s"
+msgstr "Página %(number)s de %(total)s"
+
+msgid "External sources"
+msgstr "Fuentes externas"
+
+msgid "Monitor provider freshness and recent synchronizations."
+msgstr "Supervisa la frescura y las últimas sincronizaciones de los proveedores."
+
+msgid "Update providers"
+msgstr "Actualizar proveedores"
+
+msgid "Updating queries external sources and may take time. Submitting a request does not confirm that it has finished."
+msgstr "La actualización consulta fuentes externas y puede tardar. Enviar una solicitud no confirma que haya terminado."
+
+msgid "Provider"
+msgstr "Proveedor"
+
+msgid "All providers"
+msgstr "Todos los proveedores"
+
+msgid "I confirm querying the selected external providers."
+msgstr "Confirmo la consulta a los proveedores externos seleccionados."
+
+msgid "Request update"
+msgstr "Solicitar actualización"
+
+msgid "Latest manual request by provider"
+msgstr "Última solicitud manual por proveedor"
+
+msgid "Latest request"
+msgstr "Última solicitud"
+
+msgid "Notes"
+msgstr "Observaciones"
+
+msgid "Not requested"
+msgstr "Sin solicitud"
+
+msgid "Dispatch pending"
+msgstr "Envío pendiente"
+
+msgid "Retrying"
+msgstr "Reintentando"
+
+msgid "Completed"
+msgstr "Completada"
+
+msgid "Status unavailable"
+msgstr "Estado no disponible"
+
+msgid "follow-up delivery pending"
+msgstr "envío posterior pendiente"
+
+msgid "follow-up delivery unconfirmed"
+msgstr "envío posterior sin confirmar"
+
+msgid "Provider status"
+msgstr "Estado de proveedores"
+
+msgid "An up-to-date status does not imply complete historical coverage. A source without a complete success may appear unavailable even if it processed partial data; EPSS coverage remains unverified."
+msgstr "Un estado actualizado no implica cobertura histórica completa. Una fuente sin éxito completo puede aparecer como no disponible aunque haya procesado datos parciales; EPSS conserva cobertura no verificada."
+
+msgid "Last attempt"
+msgstr "Último intento"
+
+msgid "Last success"
+msgstr "Último éxito"
+
+msgid "Source date"
+msgstr "Fecha de la fuente"
+
+#, python-format
+msgid "Snapshot through %(date)s"
+msgstr "Instantánea hasta %(date)s"
+
+msgid "No snapshot recorded"
+msgstr "Sin instantánea registrada"
+
+msgid "Local aliases; global coverage unverified"
+msgstr "Alias locales; cobertura global no verificada"
+
+#, python-format
+msgid "Since %(date)s; end not yet verified"
+msgstr "Desde %(date)s; límite aún no verificado"
+
+msgid "No window recorded"
+msgstr "Ventana no registrada"
+
+msgid "No coverage recorded"
+msgstr "Sin cobertura registrada"
+
+msgid "(complete within this scope)"
+msgstr "(completa en este alcance)"
+
+msgid "(partial or not global)"
+msgstr "(parcial o no global)"
+
+msgid "(unverified)"
+msgstr "(sin verificar)"
+
+msgid "No providers available."
+msgstr "No hay proveedores disponibles."
+
+msgid "Recent synchronizations"
+msgstr "Sincronizaciones recientes"
+
+msgid "Processed"
+msgstr "Procesados"
+
+msgid "Failed records"
+msgstr "Fallidos"
+
+msgid "No synchronizations recorded yet."
+msgstr "Todavía no hay sincronizaciones registradas."
+
+msgid "Personal preferences and, for superusers, operational settings."
+msgstr "Preferencias personales y, para superadministradores, configuración operativa."
+
+msgid "Settings sections"
+msgstr "Secciones de configuración"
+
+msgid "Interface"
+msgstr "Interfaz"
+
+msgid "Superusers can also review operational status and configure options and intelligence scheduling."
+msgstr "Los superadministradores también pueden revisar el estado operativo y configurar opciones y la programación de inteligencia."
+
+msgid "Access system data from authorized tools."
+msgstr "Accede a los datos del sistema desde herramientas autorizadas."
+
+msgid "Local API"
+msgstr "API local"
+
+msgid "The API requires an active account using session or Basic authentication. Session writes require CSRF; operations and permissions depend on the role and configuration."
+msgstr "La API requiere una cuenta activa mediante sesión o autenticación Basic. Las escrituras con sesión requieren CSRF; operaciones y permisos dependen del rol y la configuración."
+
+msgid "Also: <code>GET /api/assets/{id}/sbom/</code>, <code>GET /api/reports/</code>, scan scheduling, queued cancellation, finding decisions and intelligence synchronization. Check parameters, limits and permissions before operating."
+msgstr "También: <code>GET /api/assets/{id}/sbom/</code>, <code>GET /api/reports/</code>, programación de escaneos, cancelación en cola, decisiones de hallazgos y sincronización de inteligencia. Consulta parámetros, límites y permisos antes de operar."
+
+msgid "Example: <code>GET /api/reports/?scan_id=1&amp;format=json</code>. Choose a scan or an asset; API dates must include a time zone. The report is limited and may contain sensitive information if packages are requested."
+msgstr "Ejemplo: <code>GET /api/reports/?scan_id=1&amp;format=json</code>. Elige un escaneo o un activo; las fechas de API deben incluir zona horaria. El informe está limitado y puede contener información sensible si se solicitan paquetes."
+
+msgid "Contract documentation"
+msgstr "Documentación del contrato"
+
+msgid "MCP server"
+msgstr "Servidor MCP"
+
+msgid "Local stdio server, read-only by default and without a network port. Optional access requires enabling it and credentials for an active staff account; the server does not run scanners directly."
+msgstr "Servidor local por stdio, de consulta por defecto y sin puerto de red. Los accesos opcionales requieren habilitación y credenciales de una cuenta staff activa; el servidor no ejecuta escáneres directamente."
+
+msgid "Enabled in configuration"
+msgstr "Habilitado en la configuración"
+
+msgid "Disabled in configuration"
+msgstr "Deshabilitado en la configuración"
+
+msgid "Enable it in local configuration and start it from the project directory:"
+msgstr "Habilítalo en la configuración local y arráncalo desde el directorio del proyecto:"
+
+msgid "Read-only tools"
+msgstr "Herramientas de consulta"
+
+msgid "<code>list_assets</code>, <code>get_asset_coverage</code>, <code>list_scan_history</code>, <code>list_sbom_components</code>, <code>list_findings</code> and <code>get_intelligence_freshness</code>. <code>get_manual_intelligence_sync_status</code> requires additional permissions."
+msgstr "<code>list_assets</code>, <code>get_asset_coverage</code>, <code>list_scan_history</code>, <code>list_sbom_components</code>, <code>list_findings</code> y <code>get_intelligence_freshness</code>. <code>get_manual_intelligence_sync_status</code> requiere permisos adicionales."
+
+msgid "Optional operations"
+msgstr "Operaciones opcionales"
+
+msgid "<code>generate_report</code>, <code>run_scan</code>, <code>review_finding</code> and <code>request_intelligence_sync</code> require their specific permissions. Writes require confirmation; report generation does not."
+msgstr "<code>generate_report</code>, <code>run_scan</code>, <code>review_finding</code> y <code>request_intelligence_sync</code> requieren sus permisos específicos. Las escrituras requieren confirmación; la generación de informes no."
+
+msgid "The options are <code>mcp.allow_report_generation</code>, <code>mcp.allow_run_scan</code>, <code>mcp.allow_finding_decisions</code> and <code>mcp.allow_intelligence_sync</code>. Protected operations use <code>CICLOSEC_MCP_ADMIN_USERNAME</code> and <code>CICLOSEC_MCP_ADMIN_PASSWORD</code> in the server environment. Never publish their values."
+msgstr "Las opciones son <code>mcp.allow_report_generation</code>, <code>mcp.allow_run_scan</code>, <code>mcp.allow_finding_decisions</code> y <code>mcp.allow_intelligence_sync</code>. Las operaciones protegidas usan <code>CICLOSEC_MCP_ADMIN_USERNAME</code> y <code>CICLOSEC_MCP_ADMIN_PASSWORD</code> en el entorno del servidor. Nunca publiques sus valores."
+
+msgid "Tool example: <code>generate_report</code> with <code>{\"scan_id\": 1, \"format\": \"json\"}</code>. Paginated queries support up to 100 records. The report is recorded without saving the file."
+msgstr "Ejemplo de herramienta: <code>generate_report</code> con <code>{\"scan_id\": 1, \"format\": \"json\"}</code>. Las consultas paginadas admiten hasta 100 registros. El informe queda registrado sin guardar el archivo."
+
+msgid "The MCP host can access the data returned by its tools and does not apply per-asset permissions. Connect only trusted hosts. There is no full SBOM export or arbitrary filesystem access."
+msgstr "El host MCP puede acceder a los datos que devuelven sus herramientas y no aplica permisos por activo. Conecta solo hosts de confianza. No hay exportación SBOM completa ni acceso arbitrario al sistema de archivos."
+
+msgid "Skip to main content"
+msgstr "Saltar al contenido principal"
+
+msgid "Search findings..."
+msgstr "Buscar hallazgos..."
+
+msgid "Open JSON summary"
+msgstr "Abrir resumen JSON"
+
+msgid "JSON summary"
+msgstr "Resumen JSON"
+
+msgid "Local analysis of authorized assets"
+msgstr "Análisis local de activos autorizados"
+
+msgid "Status and notifications"
+msgstr "Estado y notificaciones"
+
+msgid "Connecting live updates…"
+msgstr "Conectando actualización en directo…"
+
+msgid "Counts are not up to date; retrying."
+msgstr "Contadores sin actualizar; se reintentará."
+
+msgid "Dismiss notification"
+msgstr "Cerrar notificación"
+
+msgid "Help"
+msgstr "Ayuda"
+
+msgid "Help for this page"
+msgstr "Ayuda de esta página"
+
+msgid "CicloSec, dashboard"
+msgstr "CicloSec, panel"
+
+msgid "Collapse menu"
+msgstr "Plegar menú"
+
+msgid "Expand menu"
+msgstr "Desplegar menú"
+
+msgid "Main navigation"
+msgstr "Navegación principal"
+
+msgid "Dashboard"
+msgstr "Panel"
+
+msgid "Operations"
+msgstr "Operación"
+
+msgid "Assets"
+msgstr "Activos"
+
+msgid "registered assets"
+msgstr "activos registrados"
+
+msgid "Findings"
+msgstr "Hallazgos"
+
+msgid "historical findings"
+msgstr "hallazgos históricos"
+
+msgid "History"
+msgstr "Historial"
+
+msgid "running scans"
+msgstr "escaneos en ejecución"
+
+msgid "Analysis"
+msgstr "Análisis"
+
+msgid "Intelligence"
+msgstr "Inteligencia"
+
+msgid "Policies"
+msgstr "Políticas"
+
+msgid "Trends"
+msgstr "Tendencias"
+
+msgid "Reports"
+msgstr "Informes"
+
+msgid "visible reports"
+msgstr "informes visibles"
+
+msgid "Private advisories"
+msgstr "Avisos privados"
+
+msgid "Integrations"
+msgstr "Integraciones"
+
+msgid "API and MCP"
+msgstr "API y MCP"
+
+msgid "Administration"
+msgstr "Administración"
+
+msgid "Workflows"
+msgstr "Flujos"
+
+msgid "Portfolio"
+msgstr "Portafolio"
+
+msgid "Settings"
+msgstr "Configuración"
+
+msgid "Sign out"
+msgstr "Cerrar sesión"
+
+msgid "Invalid filters"
+msgstr "Filtros no válidos"
+
+msgid "URL filters are active."
+msgstr "Hay filtros activos en la URL."
+
+msgid "View all data"
+msgstr "Ver todos los datos"
+
+msgid "Where to focus"
+msgstr "En qué centrarse"
+
+msgid "Priorities and exposure"
+msgstr "Prioridades y exposición"
+
+msgid "Historical results according to active filters."
+msgstr "Resultados históricos según los filtros activos."
+
+msgid "Operational status"
+msgstr "Estado operativo"
+
+msgid "Activity and intelligence"
+msgstr "Actividad e inteligencia"
+
+msgid "Recorded activity and source freshness, without filters."
+msgstr "Actividad registrada y frescura de fuentes, sin filtros."
+
+msgid "Explore"
+msgstr "Explorar"
+
+msgid "Environment details"
+msgstr "Detalle del entorno"
+
+msgid "Explore lists, history, and integration without leaving the dashboard."
+msgstr "Consulta listas, historial e integración sin salir del panel."
+
+msgid "Recent CVEs"
+msgstr "CVE recientes"
+
+msgid "Effective coverage"
+msgstr "Cobertura efectiva"
+
+msgid "Coverage overview"
+msgstr "Resumen de cobertura"
+
+msgid "No enabled assets"
+msgstr "Sin activos habilitados"
+
+msgid "Coverage pending"
+msgstr "Cobertura pendiente"
+
+msgid "Recent coverage"
+msgstr "Cobertura reciente"
+
+msgid "Percentage of enabled assets with a complete scan within their freshness window. This does not measure the absence of vulnerabilities."
+msgstr "Porcentaje de activos habilitados con un escaneo completo dentro de su ventana de frescura. No mide la ausencia de vulnerabilidades."
+
+msgid "Your scan coverage is"
+msgstr "Tu cobertura de escaneo es"
+
+#, python-format
+msgid "%(current)s of %(total)s enabled assets have a complete and recent scan. Review your assets before prioritizing results."
+msgstr "%(current)s de %(total)s activos habilitados tienen un escaneo completo y reciente. Revisa tus activos antes de priorizar los resultados."
+
+msgid "Start with your"
+msgstr "Empieza por tus"
+
+msgid "assets"
+msgstr "activos"
+
+msgid "There are no enabled assets to calculate coverage. Register or enable one to get started."
+msgstr "No hay activos habilitados para calcular la cobertura. Registra o habilita uno para comenzar."
+
+msgid "Manage assets"
+msgstr "Gestionar activos"
+
+msgid "View JSON summary"
+msgstr "Ver resumen JSON"
+
+msgid "Enabled assets with a complete scan within their freshness window, without filters. The total excludes disabled assets."
+msgstr "Activos habilitados con escaneo completo dentro de su ventana de frescura, sin aplicar filtros. El total no incluye activos deshabilitados."
+
+#, python-format
+msgid "%(current)s of %(total)s enabled assets with a complete and recent scan"
+msgstr "%(current)s de %(total)s activos habilitados con escaneo completo y reciente"
+
+msgid "Assets with a recent scan"
+msgstr "Activos con escaneo reciente"
+
+#, python-format
+msgid "%(enabled)s enabled · %(disabled)s disabled"
+msgstr "%(enabled)s habilitados · %(disabled)s deshabilitados"
+
+msgid "Key metrics"
+msgstr "Indicadores principales"
+
+msgid "Visible assets"
+msgstr "Activos visibles"
+
+msgid "Registered assets visible to your account, both enabled and disabled. This figure is not affected by dashboard filters."
+msgstr "Activos registrados visibles para tu cuenta, tanto habilitados como deshabilitados. Esta cifra no se ve afectada por los filtros del panel."
+
+msgid "Registered within your scope"
+msgstr "Registrados en tu alcance"
+
+msgid "Explore assets"
+msgstr "Explorar activos"
+
+msgid "Historical findings"
+msgstr "Hallazgos históricos"
+
+msgid "Total visible historical findings of all types, according to URL filters. A historical finding is not necessarily still current."
+msgstr "Total de hallazgos históricos visibles, de todos los tipos, según los filtros de la URL. Un hallazgo histórico no implica que siga vigente."
+
+msgid "Recorded, not necessarily current"
+msgstr "Registrados, no necesariamente vigentes"
+
+msgid "Review findings"
+msgstr "Revisar hallazgos"
+
+msgid "Ongoing activity"
+msgstr "Actividad en curso"
+
+msgid "Visible scans and syncs recorded as running, without filters. Queued tasks are excluded; a status may be outdated after an interruption."
+msgstr "Escaneos visibles y sincronizaciones registrados en ejecución, sin aplicar filtros. No incluye tareas en cola; un estado puede quedar desactualizado tras una interrupción."
+
+#, python-format
+msgid "%(count)s scan"
+msgid_plural "%(count)s scans"
+msgstr[0] "%(count)s escaneo"
+msgstr[1] "%(count)s escaneos"
+
+#, python-format
+msgid "%(count)s sync"
+msgid_plural "%(count)s syncs"
+msgstr[0] "%(count)s sincronización"
+msgstr[1] "%(count)s sincronizaciones"
+
+msgid "View activity"
+msgstr "Ver actividad"
+
+#, python-format
+msgid "Help: %(title)s"
+msgstr "Ayuda: %(title)s"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Preferences saved."
+msgstr "Preferencias guardadas."
+
+msgid "Interface preferences"
+msgstr "Preferencias de la interfaz"
+
+msgid "Personal settings"
+msgstr "Configuración personal"
+
+msgid "These preferences apply to your account on every device."
+msgstr "Estas preferencias se aplican a tu cuenta en todos tus dispositivos."
+
+msgid "Choose the dashboard language for your account. API and background processes do not use this preference."
+msgstr "Elige el idioma del panel para tu cuenta. La API y los procesos en segundo plano no usan esta preferencia."
+
+msgid "Translation is in progress. Some dashboard sections are still displayed in Spanish."
+msgstr "La traducción está en curso. Algunas secciones del panel aún se muestran en español."
+
+msgid "Save preferences"
+msgstr "Guardar preferencias"
+
+msgid "Appearance"
+msgstr "Apariencia"
+
+msgid "Color themes are being prepared and are not available yet."
+msgstr "Los temas de color se están preparando y todavía no están disponibles."
+
+msgid "Green CicloSEC is currently the only available theme. More color themes are in development."
+msgstr "Green CicloSEC es actualmente el único tema disponible. Se están desarrollando más temas de color."
+
+msgid "Choose your personal interface language and color theme. This does not change application settings or API responses."
+msgstr "Elige el idioma y el tema de color personales de la interfaz. Esto no cambia la configuración de la aplicación ni las respuestas de la API."
+
+msgid "Color theme"
+msgstr "Tema de color"
+
+msgid "High contrast"
+msgstr "Alto contraste"
+
+msgid "Light"
+msgstr "Claro"
+
+msgid "Dark"
+msgstr "Oscuro"
+
+msgid "Night"
+msgstr "Noche"
+
+msgid "Language and appearance"
+msgstr "Idioma y apariencia"
+
+msgid "Choose the dashboard language and color theme for your account. API and background processes do not use these preferences."
+msgstr "Elige el idioma y el tema de color del panel para tu cuenta. La API y los procesos en segundo plano no usan estas preferencias."
+
+msgid "Asset ID"
+msgstr "ID del activo"
+
+msgid "Activity"
+msgstr "Actividad"
+
+msgid "Scan history"
+msgstr "Historial de escaneos"
+
+msgid "Review the status and results of each run, including partial or failed runs."
+msgstr "Consulta el estado y los resultados de cada ejecución, incluidas las parciales o fallidas."
+
+msgid "Global scan capacity"
+msgstr "Capacidad global de escaneos"
+
+msgid "Queued"
+msgstr "En cola"
+
+msgid "Running"
+msgstr "En ejecución"
+
+msgid "Unconfirmed deliveries"
+msgstr "Envíos sin confirmar"
+
+msgid "The scan queue is full; new requests will not be accepted until capacity is available."
+msgstr "La cola de escaneos está llena; no se aceptarán nuevas solicitudes hasta liberar capacidad."
+
+msgid "Counts are global, even when filters are applied. They do not confirm broker or worker status and may change."
+msgstr "Cuenta registros globales, incluso con filtros. No confirma el estado del broker ni del worker; los valores pueden cambiar."
+
+msgid "After a Redis outage, review all queued jobs, including those without a warning: the message may have been lost."
+msgstr "Tras una interrupción de Redis, revisa todos los trabajos en cola, incluso los que no tengan aviso: el mensaje podría haberse perdido."
+
+msgid "Scans"
+msgstr "Escaneos"
+
+msgid "Filter runs and open a scan to review its coverage, status and results."
+msgstr "Filtra las ejecuciones y abre un escaneo para consultar su cobertura, estado y resultados."
+
+msgid "Filter"
+msgstr "Filtrar"
+
+msgid "Clear"
+msgstr "Limpiar"
+
+msgid "%(count)s scan recorded."
+msgid_plural "%(count)s scans recorded."
+msgstr[0] "%(count)s escaneo registrado."
+msgstr[1] "%(count)s escaneos registrados."
+
+msgid "Scan"
+msgstr "Escaneo"
+
+msgid "Asset"
+msgstr "Activo"
+
+msgid "Status"
+msgstr "Estado"
+
+msgid "Requested"
+msgstr "Solicitado"
+
+msgid "Started"
+msgstr "Inicio"
+
+msgid "Finished"
+msgstr "Finalización"
+
+msgid "Issues"
+msgstr "Incidencias"
+
+msgid "%(count)s warning"
+msgid_plural "%(count)s warnings"
+msgstr[0] "%(count)s alerta"
+msgstr[1] "%(count)s alertas"
+
+msgid "Error"
+msgstr "Con error"
+
+msgid "Delivery unconfirmed"
+msgstr "Envío sin confirmar"
+
+msgid "No scans yet."
+msgstr "Todavía no hay escaneos."
+
+msgid "History pagination"
+msgstr "Paginación del historial"
+
+msgid "In progress"
+msgstr "En curso"
+
+msgid "Succeeded"
+msgstr "Correcto"
+
+msgid "Partial"
+msgstr "Parcial"
+
+msgid "Failed"
+msgstr "Fallido"
+
+msgid "Cancelled"
+msgstr "Cancelado"
+
+msgid "Page %(page)s of %(total)s"
+msgstr "Página %(page)s de %(total)s"
+
+msgid "Previous"
+msgstr "Anterior"
+
+msgid "Next"
+msgstr "Siguiente"
+
+msgid "Asset editor"
+msgstr "Editor de activos"
+
+msgid "Asset details"
+msgstr "Detalle del activo"
+
+msgid "Finding details"
+msgstr "Detalle del hallazgo"
+
+msgid "Scan details"
+msgstr "Detalle del escaneo"
+
+msgid "Intelligence provider"
+msgstr "Proveedor de inteligencia"
+
+msgid "SBOM imports"
+msgstr "Importaciones SBOM"
+
+msgid "Workflow editor"
+msgstr "Editor de flujos"
+
+msgid "Configure the asset and its authorized source. Save your changes before running scans; options depend on the asset type."
+msgstr "Configura el activo y su fuente autorizada. Guarda los cambios antes de ejecutar análisis; las opciones dependen del tipo de activo."
+
+msgid "Review configuration, inventory and activity. Depending on the asset type and your permissions, edit the asset, verify ownership, authorize the IP scope or schedule scans."
+msgstr "Consulta configuración, inventario y actividad. Según el tipo y tus permisos, edita el activo, verifica su propiedad, autoriza el alcance IP o programa escaneos."
+
+msgid "Examine evidence, impact and risk. If authorized, record a human decision and review its history."
+msgstr "Examina evidencia, afectación y riesgo. Si tienes permisos, registra una decisión humana y consulta su historial."
+
+msgid "Review the scan status, coverage and results. A partial or failed run does not represent complete coverage."
+msgstr "Revisa estado, cobertura y resultados del escaneo. Una ejecución parcial o fallida no representa cobertura completa."
+
+msgid "Review the freshness, coverage, warnings and history of this source. Partial or unverified coverage does not imply a complete catalog."
+msgstr "Consulta la frescura, cobertura, avisos e historial de esta fuente. La cobertura parcial o sin verificar no implica un catálogo completo."
+
+msgid "Import JSON SBOM inventories and check their status; pending imports can be cancelled and originals downloaded when available."
+msgstr "Importa inventarios SBOM JSON y consulta su estado; puedes cancelar importaciones pendientes o descargar el original cuando esté disponible."
+
+msgid "Add actions, dependencies and conditions; review the preview and save the workflow. Do not write secrets in the definition."
+msgstr "Añade acciones, dependencias y condiciones; revisa la vista previa y guarda el flujo. No escribas secretos en la definición."
+
+msgid "Review coverage, historical priorities, activity and source freshness. Use the detail tabs to explore assets, findings, history, CVEs and integration. URL filters only affect the indicated results."
+msgstr "Revisa cobertura, prioridades históricas, actividad y frescura de fuentes. Usa las pestañas de detalle para explorar activos, hallazgos, historial, CVE e integración. Los filtros de la URL solo afectan a los resultados indicados."
+
+msgid "Review authorized assets and open their details. Authorized users can register, edit and request scans."
+msgstr "Consulta los activos autorizados y abre sus detalles. Los usuarios autorizados pueden registrar, editar y solicitar escaneos."
+
+msgid "Filter results by asset, severity and impact. Open a finding to review its evidence and applicable decisions."
+msgstr "Filtra los resultados por activo, severidad y afectación. Abre un hallazgo para revisar su evidencia y las decisiones aplicables."
+
+msgid "Review scans and their status; open a run to see coverage and results. Pending tasks can be cancelled if you have permission."
+msgstr "Consulta los escaneos y su estado; abre una ejecución para ver cobertura y resultados. Las tareas pendientes pueden cancelarse si tienes permiso."
+
+msgid "Review each provider's status, coverage and synchronizations. If authorized, select sources and confirm an update; requesting it does not mean it has finished."
+msgstr "Revisa el estado, la cobertura y las sincronizaciones de cada proveedor. Si tienes permiso, selecciona fuentes y confirma una actualización; solicitarla no significa que haya terminado."
+
+msgid "Select an asset or scan to explore components, services and licenses. Open imports to add a JSON SBOM."
+msgstr "Selecciona un activo o escaneo para explorar componentes, servicios y licencias. Accede a importaciones para añadir un SBOM JSON."
+
+msgid "Import signed evidence, manage trusted issuers, review statements and export approved selections according to your permissions."
+msgstr "Importa evidencia firmada, gestiona emisores confiables, revisa afirmaciones y exporta las selecciones aprobadas según tus permisos."
+
+msgid "Evaluate scans, review violations and reviews, and examine recent evaluations. Unknown or partial data does not equal approval."
+msgstr "Evalúa escaneos, consulta violaciones y revisiones y examina evaluaciones recientes. Los datos desconocidos o parciales no equivalen a una aprobación."
+
+msgid "Choose a project and version to review snapshots and their chart. If authorized, capture metrics; select two snapshots to compare their evolution."
+msgstr "Elige proyecto y versión para consultar instantáneas y su gráfica. Si tienes permiso, captura métricas; selecciona dos instantáneas para comparar su evolución."
+
+msgid "Generate reports for a scan or for an asset and period. Review history to open or delete available reports according to your permissions."
+msgstr "Genera informes de un escaneo o de un activo y período. Consulta el historial para abrir o eliminar informes disponibles según tus permisos."
+
+msgid "Select a project to review its private advisories. Authorized users can create and manage advisories and their reviews."
+msgstr "Selecciona un proyecto para consultar sus avisos privados. Los usuarios autorizados pueden crear y gestionar avisos y sus revisiones."
+
+msgid "Review API endpoints and MCP tools. Available operations depend on configuration and authorization."
+msgstr "Consulta los puntos de acceso API y las herramientas MCP. Las operaciones disponibles dependen de la configuración y las autorizaciones."
+
+msgid "Create or edit workflows, run actions and review their steps and results. Manage scheduling and CI authorizations when applicable."
+msgstr "Crea o edita flujos, ejecuta acciones y consulta sus pasos y resultados. Gestiona programación y autorizaciones CI cuando corresponda."
+
+msgid "Organize projects, versions, tags and permissions; assign assets and classify historical scans. Changes require confirmation and are audited."
+msgstr "Organiza proyectos, versiones, etiquetas y permisos; asigna activos y clasifica escaneos históricos. Los cambios requieren confirmación y quedan auditados."
+
+msgid "Review operational status and configure available options, intelligence scheduling and integrations. Only superusers can access this page."
+msgstr "Revisa el estado operativo y configura opciones, programación de inteligencia e integraciones disponibles. Solo los superadministradores pueden acceder."
+
+msgid "Use the menu to navigate assets, results and options available according to your permissions."
+msgstr "Usa el menú para navegar por los activos, resultados y opciones disponibles según tus permisos."
+
+msgid "Counts global queued and running records; it does not verify the current broker or worker status."
+msgstr "Cuenta registros globales en cola y en ejecución; no verifica el estado actual del broker ni del worker."
+
+msgid "Sections"
+msgstr "Secciones"
+
+msgid "Section {number}"
+msgstr "Sección {number}"
+
+msgid "Filter this page"
+msgstr "Filtrar esta página"
+
+msgid "Search results…"
+msgstr "Buscar en los resultados…"
+
+msgid "Filter rows in this table"
+msgstr "Filtrar las filas de esta tabla"
+
+msgid "Rows per page"
+msgstr "Filas por página"
+
+msgid "All"
+msgstr "Todas"
+
+msgid "Previous table page"
+msgstr "Página anterior de la tabla"
+
+msgid "Next table page"
+msgstr "Página siguiente de la tabla"
+
+msgid "Sort by {label}"
+msgstr "Ordenar por {label}"
+
+msgid "{filtered} of {total} rows · page {page} of {pages}"
+msgstr "{filtered} de {total} filas · página {page} de {pages}"
+
+msgid "No results match this filter."
+msgstr "No hay resultados para este filtro."
+
+msgid "Page {page} / {pages}"
+msgstr "Página {page} / {pages}"
+
+msgid "Metric"
+msgstr "Métrica"
+
+msgid "{label}: {count} snapshot, from {first} to {last}."
+msgstr "{label}: {count} instantánea, de {first} a {last}."
+
+msgid "{label}: {count} snapshots, from {first} to {last}."
+msgstr "{label}: {count} instantáneas, de {first} a {last}."
+
+msgid "Could not refresh the data; retrying automatically."
+msgstr "No se pudieron actualizar los datos; se reintentará automáticamente."
+
+msgid "Refresh pending while you edit or interact with the page."
+msgstr "Actualización pendiente mientras editas o interactúas con la página."
+
+msgid "Fallback refresh active."
+msgstr "Actualización de respaldo activa."
+
+msgid "Live updates active."
+msgstr "Actualización en directo activa."
+
+msgid "Live connection interrupted; fallback refresh active."
+msgstr "Conexión en directo interrumpida; actualización de respaldo activa."
+
+msgid "Periodic fallback"
+msgstr "Respaldo periódico"
+
+msgid "Live"
+msgstr "En directo"
+
+msgid "{mode} · Last updated: {time}"
+msgstr "{mode} · Última actualización: {time}"
+
+msgid "Refresh paused while you interact with the dashboard."
+msgstr "Actualización pausada mientras interactúas con el panel."
+
+msgid "The request could not be confirmed. Check the history before trying again."
+msgstr "No se pudo confirmar la solicitud. Consulta el historial antes de volver a intentarlo."
+
+msgid "Affected status"
+msgstr "Afectación"
+
+msgid "All statuses"
+msgstr "Todos"
+
+msgid "Confirmed"
+msgstr "Confirmada"
+
+msgid "Potential"
+msgstr "Potencial"
+
+msgid "Not affected"
+msgstr "No afectada"
+
+msgid "Not applicable"
+msgstr "No aplicable"
+
+msgid "Pending verification"
+msgstr "Pendiente de verificar"
+
+msgid "Critical"
+msgstr "Crítica"
+
+msgid "High"
+msgstr "Alta"
+
+msgid "Medium"
+msgstr "Media"
+
+msgid "Low"
+msgstr "Baja"
+
+msgid "Unclassified"
+msgstr "Sin clasificar"
+
+msgid "Up to date"
+msgstr "Actualizada"
+
+msgid "Outdated"
+msgstr "Desactualizada"
+
+msgid "Unavailable"
+msgstr "No disponible"
+
+msgid "Unknown"
+msgstr "Desconocida"
+
+msgid "Shows up to five historical high- or critical-risk findings without closure, risk acceptance or false-positive decisions, according to active filters."
+msgstr "Muestra hasta cinco hallazgos históricos de riesgo alto o crítico sin cierre, aceptación de riesgo ni falso positivo, según los filtros activos."
+
+msgid "Next steps"
+msgstr "Próximos pasos"
+
+msgid "Urgent tasks"
+msgstr "Tareas urgentes"
+
+msgid "View priorities"
+msgstr "Ver prioridades"
+
+msgid "Up to five high- or critical-risk findings without closure, risk acceptance or false-positive decisions. URL filters apply, if present. These are historical results: verify they are current before acting."
+msgstr "Hasta cinco hallazgos de riesgo alto o crítico sin cierre, aceptación de riesgo ni falso positivo. Se aplican los filtros de la URL, si existen. Son resultados históricos: verifica su vigencia antes de actuar."
+
+msgid "View finding"
+msgstr "Ver hallazgo"
+
+msgid "Critical risk"
+msgstr "Riesgo crítico"
+
+msgid "High risk"
+msgstr "Riesgo alto"
+
+msgid "No tasks meet these criteria"
+msgstr "Sin tareas que cumplan este criterio"
+
+msgid "This does not mean there are no other risks. Verify that results are current."
+msgstr "Esto no significa que no haya otros riesgos. Verifica la vigencia de los resultados."
+
+msgid "Distribution of historical vulnerabilities under the active filters; results are not necessarily still current."
+msgstr "Distribución de vulnerabilidades históricas según los filtros activos; los resultados no necesariamente siguen vigentes."
+
+msgid "Detected risk"
+msgstr "Riesgo detectado"
+
+msgid "Findings by severity"
+msgstr "Hallazgos por severidad"
+
+msgid "View findings"
+msgstr "Ver hallazgos"
+
+msgid "Includes historical findings, which are not necessarily still current."
+msgstr "Incluye hallazgos históricos, que no necesariamente siguen vigentes."
+
+msgid "%(count)s historical vulnerability; the severity distribution is shown below"
+msgid_plural "%(count)s historical vulnerabilities; the severity distribution is shown below"
+msgstr[0] "%(count)s vulnerabilidad histórica; la distribución por severidad se muestra a continuación"
+msgstr[1] "%(count)s vulnerabilidades históricas; la distribución por severidad se muestra a continuación"
+
+msgid "vulnerabilities"
+msgstr "vulnerabilidades"
+
+msgid "%(count)s finding, %(percentage)s percent of the highest severity"
+msgid_plural "%(count)s findings, %(percentage)s percent of the highest severity"
+msgstr[0] "%(count)s hallazgo, %(percentage)s por ciento de la severidad más alta"
+msgstr[1] "%(count)s hallazgos, %(percentage)s por ciento de la severidad más alta"
+
+msgid "Vulnerability distribution under active filters."
+msgstr "Distribución de vulnerabilidades según los filtros activos."
+
+msgid "Shows scans and synchronizations in progress, excluding queued tasks. Recorded statuses may be outdated after an interruption."
+msgstr "Muestra escaneos y sincronizaciones en curso, sin incluir tareas en cola. Los estados registrados pueden quedar desactualizados tras una interrupción."
+
+msgid "View history"
+msgstr "Ver historial"
+
+msgid "Activity for visible assets and providers, without filters. Queued tasks are excluded; recorded statuses may be outdated if a process is interrupted."
+msgstr "Actividad de los activos visibles y proveedores, sin filtros. No incluye tareas en cola; los estados registrados pueden quedar desactualizados si un proceso se interrumpe."
+
+msgid "Scans (%(count)s)"
+msgstr "Escaneos (%(count)s)"
+
+msgid "since %(started)s"
+msgstr "desde %(started)s"
+
+msgid "No scans are recorded as running."
+msgstr "No hay escaneos registrados en ejecución."
+
+msgid "The five most recent scans are shown."
+msgstr "Se muestran los cinco más recientes."
+
+msgid "Synchronizations (%(count)s)"
+msgstr "Sincronizaciones (%(count)s)"
+
+msgid "No synchronizations are recorded as running."
+msgstr "No hay sincronizaciones registradas en ejecución."
+
+msgid "The five most recent synchronizations are shown."
+msgstr "Se muestran las cinco más recientes."
+
+msgid "Summarizes each provider’s status and last known success. Freshness does not guarantee complete coverage."
+msgstr "Resume el estado y el último éxito conocido de cada proveedor. La frescura no garantiza cobertura completa."
+
+msgid "Source freshness"
+msgstr "Frescura de fuentes"
+
+msgid "No providers configured."
+msgstr "No hay proveedores configurados."
+
+msgid "Review the latest visible runs and open each scan to see its coverage and results."
+msgstr "Consulta las últimas ejecuciones visibles y abre cada escaneo para revisar su cobertura y resultados."
+
+msgid "Latest %(shown)s of %(total)s"
+msgstr "Últimos %(shown)s de %(total)s"
+
+msgid "Recent history"
+msgstr "Historial reciente"
+
+msgid "View all"
+msgstr "Ver todo"
+
+msgid "No scans recorded."
+msgstr "No hay escaneos registrados."
+
+msgid "Scan history pagination"
+msgstr "Paginación del historial de escaneos"
+
+msgid "Groups local CVEs with known publication dates, distinguishing those related to assets. This does not represent every published CVE."
+msgstr "Agrupa los CVE locales con fecha de publicación conocida, diferenciando los relacionados con activos. No representa todos los CVE publicados."
+
+msgid "Local intelligence"
+msgstr "Inteligencia local"
+
+msgid "Recently published CVEs"
+msgstr "CVE publicados recientemente"
+
+msgid "View sources"
+msgstr "Ver fuentes"
+
+msgid "Up to five per group, ordered by known publication date; when a grouped CVE has no date of its own, its group's date is used. These depend on synchronized sources and do not represent every published CVE. Dashboard filters do not apply here."
+msgstr "Hasta cinco por grupo, ordenados por fecha de publicación conocida; cuando falta la fecha propia de un CVE agrupado se usa la de su grupo. Dependen de las fuentes sincronizadas y no representan todos los CVE publicados. Los filtros del panel no se aplican aquí."
+
+msgid "Related to assets"
+msgstr "Relacionados con activos"
+
+msgid "At least one linked finding exists, possibly historical; this does not imply current impact."
+msgstr "Existe al menos un hallazgo vinculado, también histórico; no implica afectación actual."
+
+msgid "All CVEs in local intelligence"
+msgstr "Todos los CVE de la inteligencia local"
+
+msgid "These may include CVEs related to assets. The absence of a link does not guarantee assets are unaffected."
+msgstr "Pueden incluir CVE relacionados con activos. La ausencia de un vínculo no garantiza que no estén afectados."
+
+msgid "Published"
+msgstr "Publicado"
+
+msgid "unidentified"
+msgstr "no identificado"
+
+msgid "Associated record"
+msgstr "Registro asociado"
+
+msgid "Source %(status)s"
+msgstr "Fuente %(status)s"
+
+msgid "Last synchronization"
+msgstr "Última sincronización"
+
+msgid "No CVEs with an available publication date for this group."
+msgstr "No hay CVE con fecha de publicación disponible para este grupo."
+
+msgid "Access API query resources and MCP integration information."
+msgstr "Accede a los recursos de consulta de la API y a la información de integración MCP."
+
+msgid "Integration"
+msgstr "Integración"
+
+msgid "Programmatic access"
+msgstr "Acceso programático"
+
+msgid "Review coverage, findings and history through API or MCP."
+msgstr "Consulta cobertura, hallazgos e historial por API o MCP."
+
+msgid "View integration"
+msgstr "Ver integración"
+
+msgid "Shows visible assets and their status. Authorized operators can request scans when configuration permits."
+msgstr "Muestra los activos visibles y su estado. Los operadores autorizados pueden solicitar escaneos cuando la configuración lo permita."
+
+msgid "%(count)s total"
+msgstr "%(count)s en total"
+
+msgid "Registered assets"
+msgstr "Activos registrados"
+
+msgid "View assets"
+msgstr "Ver activos"
+
+msgid "Showing %(shown)s of %(total)s assets."
+msgstr "Mostrando %(shown)s de %(total)s activos."
+
+msgid "Type"
+msgstr "Tipo"
+
+msgid "Environment"
+msgstr "Entorno"
+
+msgid "Exposure"
+msgstr "Exposición"
+
+msgid "Enabled"
+msgstr "Habilitado"
+
+msgid "Disabled"
+msgstr "Deshabilitado"
+
+msgid "Components"
+msgstr "Componentes"
+
+msgid "Read-only"
+msgstr "Solo lectura"
+
+msgid "Review scope and scan"
+msgstr "Revisar alcance y escanear"
+
+msgid "Network authorization for scanners is disabled"
+msgstr "Autorización de red para escáneres deshabilitada"
+
+msgid "Request scan"
+msgstr "Solicitar escaneo"
+
+msgid "Disabled by configuration"
+msgstr "Deshabilitado por configuración"
+
+msgid "Asset disabled"
+msgstr "Activo deshabilitado"
+
+msgid "No assets registered yet."
+msgstr "Todavía no hay activos registrados."
+
+msgid "Asset pagination"
+msgstr "Paginación de activos"
+
+msgid "Review historical results and open details to examine evidence and impact. A source match does not guarantee that results are current."
+msgstr "Consulta resultados históricos y abre el detalle para revisar evidencia y afectación. Una coincidencia de fuente no garantiza vigencia."
+
+msgid "Showing %(shown)s of %(total)s"
+msgstr "Mostrando %(shown)s de %(total)s"
+
+msgid "Recent findings"
+msgstr "Hallazgos recientes"
+
+msgid "Includes historical results; a source match does not guarantee that they are still current."
+msgstr "Incluye resultados históricos; una fuente coincidente no garantiza que sigan vigentes."
+
+msgid "Asset source"
+msgstr "Fuente del activo"
+
+msgid "Vulnerability"
+msgstr "Vulnerabilidad"
+
+msgid "Component"
+msgstr "Componente"
+
+msgid "Severity"
+msgstr "Severidad"
+
+msgid "Risk"
+msgstr "Riesgo"
+
+msgctxt "risk level"
+msgid "Critical"
+msgstr "Crítico"
+
+msgctxt "risk level"
+msgid "High"
+msgstr "Alto"
+
+msgctxt "risk level"
+msgid "Medium"
+msgstr "Medio"
+
+msgctxt "risk level"
+msgid "Low"
+msgstr "Bajo"
+
+msgctxt "risk level"
+msgid "Informational"
+msgstr "Informativo"
+
+msgctxt "severity"
+msgid "Informational"
+msgstr "Informativa"
+
+msgctxt "risk level"
+msgid "Unknown"
+msgstr "Desconocido"
+
+msgid "Unknown · no score"
+msgstr "Desconocido · sin puntuación"
+
+msgid "No findings to display."
+msgstr "No hay hallazgos que mostrar."
+
+msgid "Findings pagination"
+msgstr "Paginación de hallazgos"
+
+msgid "Source matches"
+msgstr "Fuente coincidente"
+
+msgid "Source changed or missing"
+msgstr "Fuente modificada o ausente"
+
+msgid "Unknown identity"
+msgstr "Identidad desconocida"
+
+msgid "Repository"
+msgstr "Repositorio"
+
+msgid "Container image"
+msgstr "Imagen de contenedor"
+
+msgid "Domain"
+msgstr "Dominio"
+
+msgid "Web service"
+msgstr "Servicio web"
+
+msgid "IP address"
+msgstr "Dirección IP"
+
+msgid "Production"
+msgstr "Producción"
+
+msgid "Staging"
+msgstr "Preproducción"
+
+msgid "Development"
+msgstr "Desarrollo"
+
+msgid "Test"
+msgstr "Pruebas"
+
+msgid "Local"
+msgstr "Local"
+
+msgid "Unknown environment"
+msgstr "Entorno desconocido"
+
+msgid "Internet facing"
+msgstr "Expuesto a Internet"
+
+msgid "Internal"
+msgstr "Interno"
+
+msgid "Unknown exposure"
+msgstr "Exposición desconocida"
+
+msgid "Debian (via OSV)"
+msgstr "Debian (vía OSV)"
+
+msgid "Ubuntu (via OSV)"
+msgstr "Ubuntu (vía OSV)"
+
+msgid "Red Hat (via OSV)"
+msgstr "Red Hat (vía OSV)"
+
+msgid "Alpine (via OSV)"
+msgstr "Alpine (vía OSV)"
+
+msgid "Local database mode: OSV-Scanner uses --offline and Trivy does not update its databases or contact identification or telemetry services. Previously downloaded databases are required; if missing, a source may be unavailable or the required SBOM may fail. CicloSec does not check their age and marks every completed scan as partial. Repository checkout, the API and Dependabot still use GitHub and require global authorization. This is not an isolated mode or a firewall."
+msgstr "Modo de bases locales: OSV-Scanner usa --offline y Trivy no actualiza sus bases ni consulta servicios de identificación o telemetría. Se requieren bases ya descargadas; si faltan, alguna fuente puede no estar disponible o el SBOM requerido puede fallar. CicloSec no verifica su antigüedad y marca como parcial todo escaneo que termina. El checkout del repositorio, la API y Dependabot siguen usando GitHub y requieren autorización global. Esto no es un modo aislado ni un cortafuegos."
+
+msgid "Before scanning: OSV-Scanner 2.7.1 may send names, versions, ecosystems and file fingerprints to osv.dev; it may query deps.dev and package registries to resolve dependencies. According to its documentation, it does not send source code. Trivy 0.76.2 may download databases from OCI registries, query Maven Central to identify Java packages, and send telemetry and version checks to check.trivy.dev. The GitHub API receives the repository identity and reference and the configured token; file downloads from codeload.github.com do not forward that token. Authorization is global; it does not guarantee network isolation."
+msgstr "Antes de escanear: OSV-Scanner 2.7.1 puede enviar a osv.dev nombres, versiones, ecosistemas y huellas de archivos; para resolver dependencias puede consultar deps.dev y registros de paquetes. Según su documentación, no envía código fuente. Trivy 0.76.2 puede descargar bases desde registros OCI, consultar Maven Central para identificar paquetes Java y enviar telemetría y comprobaciones de versión a check.trivy.dev. La API de GitHub recibe la identidad y referencia del repositorio y el token configurado; la descarga de archivos desde codeload.github.com no reenvía ese token. La autorización es global; no garantiza aislamiento de red."
+
+msgid "Inventory"
+msgstr "Inventario"
+
+msgid "Manage assets authorized for analysis."
+msgstr "Gestiona los activos autorizados para el análisis."
+
+msgid "+ Register asset"
+msgstr "+ Registrar activo"
+
+msgid "Assets registered for analysis."
+msgstr "Activos registrados para el análisis."
+
+msgid "Asset inventory"
+msgstr "Inventario de activos"
+
+msgid "Filter authorized assets and open their details to review configuration and activity."
+msgstr "Filtra los activos autorizados y abre sus detalles para revisar su configuración y actividad."
+
+msgid "Search"
+msgstr "Buscar"
+
+msgid "Search by name"
+msgstr "Buscar por nombre"
+
+msgid "All asset types"
+msgstr "Todos"
+
+msgid "All affected statuses"
+msgstr "Todas"
+
+msgid "Scan ID"
+msgstr "ID del escaneo"
+
+msgid "Sort order"
+msgstr "Orden"
+
+msgid "Highest priority"
+msgstr "Mayor prioridad"
+
+msgid "Most recent"
+msgstr "Más recientes"
+
+msgid "%(count)s asset found."
+msgid_plural "%(count)s assets found."
+msgstr[0] "%(count)s activo encontrado."
+msgstr[1] "%(count)s activos encontrados."
+
+msgid "View details"
+msgstr "Ver detalle"
+
+msgid "No assets match the search."
+msgstr "No hay activos que coincidan con la búsqueda."
+
+msgid "Explore results and their affected status. A pending finding is not a confirmed vulnerability."
+msgstr "Explora los resultados y su estado de afectación. Un hallazgo pendiente no es una vulnerabilidad confirmada."
+
+msgid "Results"
+msgstr "Resultados"
+
+msgid "Filter historical findings and open each result to review its evidence, affected status and risk."
+msgstr "Filtra los hallazgos históricos y abre cada resultado para consultar su evidencia, afectación y riesgo."
+
+msgid "%(count)s finding found."
+msgid_plural "%(count)s findings found."
+msgstr[0] "%(count)s hallazgo encontrado."
+msgstr[1] "%(count)s hallazgos encontrados."
+
+msgid "Includes historical results. A matching source does not prove that a finding is still current."
+msgstr "Incluye resultados históricos. Una fuente coincidente no demuestra que un hallazgo siga vigente."
+
+msgid "Priority sorts by risk score (0–100), highest first; findings without a score appear last. Severity describes the vulnerability; risk also considers asset context and impact."
+msgstr "La prioridad ordena por la puntuación de riesgo (0–100), de mayor a menor; los hallazgos sin puntuación aparecen al final. La severidad describe la vulnerabilidad; el riesgo también considera el contexto del activo y la afectación."
+
+msgid "How to interpret affected status"
+msgstr "Cómo interpretar la afectación"
+
+msgid "Confirmed: there is evidence of impact. Potential: there are indications, but no confirmation. Pending verification: there is insufficient information. Not affected and not applicable mean the assessment does not consider the component affected or the advisory applicable."
+msgstr "Confirmada: existe evidencia de afectación. Potencial: hay indicios, pero no confirmación. Pendiente de verificar: falta información suficiente. No afectada y no aplicable indican que la evaluación no considera afectado el componente o aplicable el aviso."
+
+msgid "An unknown score does not mean zero risk. Open the finding to review the available explanation and evidence."
+msgstr "Una puntuación desconocida no equivale a riesgo cero. Abre el hallazgo para consultar la explicación y la evidencia disponibles."
+
+msgid "Identifier"
+msgstr "Identificador"
+
+msgid "No findings match these filters."
+msgstr "No hay hallazgos con estos filtros."
+
+msgid "The specified asset does not match."
+msgstr "El activo indicado no coincide."
+
+msgid "The asset no longer exists."
+msgstr "El activo ya no existe."
+
+msgid "The account no longer has operator permissions."
+msgstr "La cuenta ya no tiene permisos de operador."
+
+msgid "Scan #%(scan_id)s requested."
+msgstr "Escaneo #%(scan_id)s solicitado."
+
+msgid "Delivery could not be confirmed. Check the scan and worker before acting."
+msgstr "No se pudo confirmar el envío. Revisa el escaneo y el worker antes de actuar."
+
+msgid "Network authorization for repository scanners is disabled."
+msgstr "Autorización de red para escáneres de repositorios deshabilitada."
+
+msgid "On-demand scans are disabled."
+msgstr "Los escaneos bajo demanda están deshabilitados."
+
+msgid "There is already an active scan for this asset. Check its history."
+msgstr "Ya hay un escaneo activo para este activo. Consulta su historial."
+
+msgid "The scan queue is full. Check history before retrying."
+msgstr "La cola de escaneos está llena. Revisa el historial antes de reintentar."
+
+msgid "The scan could not be requested. Check that the asset and its source are enabled and authorized in the configuration."
+msgstr "No se pudo solicitar el escaneo. Comprueba que el activo y su fuente estén habilitados y autorizados en la configuración."
+
+msgid "Status and coverage of this execution."
+msgstr "Estado y cobertura de esta ejecución."
+
+msgid "Review the status, coverage and result sources for this execution. A partial result does not mean complete coverage."
+msgstr "Revisa el estado, la cobertura y las fuentes de resultados de esta ejecución. Un resultado parcial no equivale a cobertura completa."
+
+msgid "Tool"
+msgstr "Herramienta"
+
+msgid "Not available"
+msgstr "No disponible"
+
+msgid "Analyzed repository"
+msgstr "Repositorio analizado"
+
+msgid "Commit reported by GitHub"
+msgstr "Commit informado por GitHub"
+
+msgid "SHA-256 of downloaded archive"
+msgstr "SHA-256 del archivo descargado"
+
+msgid "Warnings"
+msgstr "Alertas"
+
+msgid "The execution reported an error"
+msgstr "La ejecución registró un error"
+
+msgid "The fingerprint identifies the downloaded archive, not a verified commit or necessarily the final analyzed content."
+msgstr "La huella identifica el archivo descargado, no un commit verificado ni necesariamente el contenido final analizado."
+
+msgid "The ZIP was requested from GitHub by this commit; its contents were not cryptographically verified against it."
+msgstr "El ZIP se solicitó a GitHub por este commit; su contenido no se verificó criptográficamente contra él."
+
+#, python-format
+msgid "The temporary directory %(name)s was retained for review. Do not delete it without checking that no process or service is using it."
+msgstr "El directorio temporal %(name)s se conservó para revisión. No lo elimines sin comprobar que ningún proceso o servicio lo usa."
+
+msgid "Result sources"
+msgstr "Fuentes de resultados"
+
+msgid "available"
+msgstr "disponible"
+
+msgid "local database, date unverified"
+msgstr "base local, fecha sin verificar"
+
+msgid "skipped"
+msgstr "omitido"
+
+msgid "partial"
+msgstr "parcial"
+
+msgid "unavailable"
+msgstr "no disponible"
+
+#, python-format
+msgid "%(count)s finding"
+msgid_plural "%(count)s findings"
+msgstr[0] "%(count)s hallazgo"
+msgstr[1] "%(count)s hallazgos"
+
+msgid "Web checks"
+msgstr "Comprobaciones web"
+
+msgid "skipped due to scope or asset type"
+msgstr "omitida por alcance o tipo de activo"
+
+msgid "Redirects are not followed, and unredacted bodies, cookies or headers are not saved. TLS shows only the negotiated protocol."
+msgstr "No se siguen redirecciones ni se guardan cuerpos, cookies o cabeceras sin redactar. TLS muestra solo el protocolo negociado."
+
+msgid "The source changed during the scan; results correspond to the repository shown above."
+msgstr "La fuente cambió durante el escaneo; los resultados corresponden al repositorio indicado arriba."
+
+msgid "Queue delivery could not be confirmed. Check the worker status before acting; it may have received the job."
+msgstr "No se pudo confirmar el envío a la cola. Revisa el estado del worker antes de actuar; el trabajo podría haberse recibido."
+
+msgid "A running status does not confirm that the worker is still active. Check the worker and its processes before acting; do not modify the database or retry blindly. Recovery of started jobs requires maintenance."
+msgstr "El estado en curso no confirma que el worker siga activo. Comprueba el worker y sus procesos antes de actuar; no modifiques la base de datos ni reintentes a ciegas. La recuperación de trabajos iniciados requiere mantenimiento."
+
+msgid "The scan was cancelled before it started. Pending messages will be discarded when received by updated workers."
+msgstr "El escaneo se canceló antes de iniciarse. Los mensajes pendientes se descartarán cuando los reciban los workers actualizados."
+
+msgid "TCP port inventory"
+msgstr "Inventario de puertos TCP"
+
+msgid "An open port is not a vulnerability. 'table' is an estimate based on port number; 'probed' indicates active identification."
+msgstr "Un puerto abierto no es una vulnerabilidad. «table» es una estimación por número de puerto; «probed» indica identificación activa."
+
+msgid "Product"
+msgstr "Producto"
+
+msgid "Detection"
+msgstr "Detección"
+
+msgid "No observations."
+msgstr "Sin observaciones."
+
+msgid "Port pagination"
+msgstr "Paginación de puertos"
+
+msgid "Cancellation requested. The status changes to cancelled only once the process has stopped."
+msgstr "Cancelación solicitada. El estado cambia a cancelado únicamente cuando el proceso se haya detenido."
+
+msgid "Cancellation is only possible before the worker starts the scan. The message is not removed from the queue and is not restarted automatically."
+msgstr "Solo se puede cancelar antes de que el worker inicie el escaneo. No se elimina el mensaje de la cola ni se vuelve a iniciar automáticamente."
+
+msgid "I confirm that I want to cancel this queued scan."
+msgstr "Confirmo que deseo cancelar este escaneo en cola."
+
+msgid "Cancel queued scan"
+msgstr "Cancelar escaneo en cola"
+
+msgid "I confirm that I want to stop the scan."
+msgstr "Confirmo que deseo detener el escaneo."
+
+msgid "Stop scan"
+msgstr "Detener escaneo"
+
+msgid "The execution does not have complete coverage."
+msgstr "La ejecución no tiene cobertura completa."
+
+msgid "View SBOM for this scan"
+msgstr "Ver SBOM de este escaneo"
+
+msgid "View findings for this scan"
+msgstr "Ver hallazgos de este escaneo"
+
+msgid "Interoperability"
+msgstr "Interoperabilidad"
+
+msgid "Import signed CycloneDX statements, review them as independent evidence and export approved selections."
+msgstr "Importa declaraciones CycloneDX firmadas, revísalas como evidencia independiente y exporta selecciones aprobadas."
+
+msgid "Import requires a valid JSF signature and a public key allowlisted for the project. Imported statements do not change local triage. Exports are unsigned."
+msgstr "La importación exige una firma JSF válida y una clave pública allowlisted para el proyecto. Las afirmaciones importadas no cambian el triaje local. Las exportaciones se generan sin firma."
+
+msgid "VEX and VDR sections"
+msgstr "Secciones VEX y VDR"
+
+msgid "Import evidence"
+msgstr "Importar evidencia"
+
+msgid "Import signed evidence"
+msgstr "Importar evidencia firmada"
+
+msgid "Verify and import"
+msgstr "Verificar e importar"
+
+msgid "Trusted issuers"
+msgstr "Emisores confiables"
+
+msgid "Trusted issuers by project"
+msgstr "Emisores confiables por proyecto"
+
+msgid "Only the public key is stored. Use a unique JSF keyId per project and revoke retired keys."
+msgstr "Solo se guarda la clave pública. Usa un keyId JSF único por proyecto y revoca las claves retiradas."
+
+msgid "Allowlist public key"
+msgstr "Allowlist de clave pública"
+
+msgid "Project"
+msgstr "Proyecto"
+
+msgid "Issuer"
+msgstr "Emisor"
+
+msgid "Algorithms"
+msgstr "Algoritmos"
+
+msgid "Action"
+msgstr "Acción"
+
+msgid "Revoked"
+msgstr "Revocada"
+
+msgid "Active"
+msgstr "Activa"
+
+msgid "Revoke"
+msgstr "Revocar"
+
+msgid "No issuers have been registered."
+msgstr "No hay emisores registrados."
+
+msgid "Received documents"
+msgstr "Documentos recibidos"
+
+msgid "Project / version"
+msgstr "Proyecto / versión"
+
+msgid "Profile"
+msgstr "Perfil"
+
+msgid "Signature"
+msgstr "Firma"
+
+msgid "Statements"
+msgstr "Afirmaciones"
+
+msgid "No VEX/VDR documents have been imported."
+msgstr "No hay documentos VEX/VDR importados."
+
+msgid "A conflict indicates incompatible states for the same CVE and package. Resolving a review here only classifies evidence; it does not approve or close a local finding."
+msgstr "Un conflicto indica estados incompatibles para el mismo CVE y paquete. Resolver una revisión aquí solo clasifica la evidencia; no aprueba ni cierra un hallazgo local."
+
+msgid "Affected packages"
+msgstr "Paquetes afectados"
+
+msgid "VEX status"
+msgstr "Estado VEX"
+
+msgid "Review"
+msgstr "Revisión"
+
+msgid "Review statement"
+msgstr "Revisar"
+
+msgid "Conflict"
+msgstr "Conflicto"
+
+msgid "Not specified"
+msgstr "No especificado"
+
+msgid "Disposition"
+msgstr "Disposición"
+
+msgid "Accept as evidence"
+msgstr "Aceptar como evidencia"
+
+msgid "Reject as evidence"
+msgstr "Rechazar como evidencia"
+
+msgid "Justification"
+msgstr "Justificación"
+
+msgid "Save review"
+msgstr "Guardar revisión"
+
+msgid "There are no visible statements."
+msgstr "No hay afirmaciones visibles."
+
+msgid "Export selection"
+msgstr "Exportar selección"
+
+msgid "Only accepted, conflict-free statements for the selected version are exported. The generated file contains neither the supplier signature nor a CicloSec signature."
+msgstr "Solo se exportan afirmaciones aceptadas, sin conflictos y de la versión elegida. El archivo generado no contiene la firma del proveedor ni una firma CicloSec."
+
+msgid "Download VEX/VDR"
+msgstr "Descargar VEX/VDR"
+
+msgid "CycloneDX JSON document"
+msgstr "Documento CycloneDX JSON"
+
+msgid "I confirm the signed import"
+msgstr "Confirmo la importación firmada"
+
+msgid "PEM public key"
+msgstr "Clave pública PEM"
+
+msgid "Allowed algorithms"
+msgstr "Algoritmos permitidos"
+
+msgid "Accepted, conflict-free statements"
+msgstr "Afirmaciones aceptadas y sin conflicto"
+
+msgid "The document exceeds the configured limit."
+msgstr "El documento supera el límite configurado."
+
+msgid "Review requires a valid status and justification."
+msgstr "La revisión requiere estado y justificación válidos."
+
+msgid "The export selection is invalid."
+msgstr "La selección de exportación no es válida."
+
+msgid "Only a superuser can manage trusted issuers."
+msgstr "Solo un superusuario puede administrar emisores de confianza."
+
+msgid "The issuer details are invalid."
+msgstr "Los datos del emisor no son válidos."
+
+msgid "Superuser access and explicit confirmation are required."
+msgstr "Se requiere superusuario y confirmación explícita."
+
+msgid "The asset and version must belong to the same project."
+msgstr "El activo y la versión deben pertenecer al mismo proyecto."
+
+msgid "Documents cannot be imported to an archived version."
+msgstr "No se pueden importar documentos a una versión archivada."
+
+msgid "The version must belong to the selected project."
+msgstr "La versión debe pertenecer al proyecto seleccionado."
+
+msgid "Could not authorize import for this project."
+msgstr "No se pudo autorizar la importación para este proyecto."
+
+msgid "Could not authorize review of this statement."
+msgstr "No se pudo autorizar la revisión de esta afirmación."
+
+msgid "Could not authorize the export."
+msgstr "No se pudo autorizar la exportación."
+
+msgid "Could not register the issuer's public key."
+msgstr "No se pudo registrar la clave pública del emisor."
+
+msgid "Could not authorize revocation of the issuer."
+msgstr "No se pudo autorizar la revocación del emisor."
+
+msgid "no status"
+msgstr "sin estado"
+
+msgid "Pending review"
+msgstr "Pendiente de revisión"
+
+msgid "Accepted as evidence"
+msgstr "Aceptada como evidencia"
+
+msgid "Rejected as evidence"
+msgstr "Rechazada como evidencia"
+
+msgid "Human decision"
+msgstr "Decisión humana"
+
+msgid "Justification type"
+msgstr "Tipo de justificación"
+
+msgid "Assignee"
+msgstr "Responsable"
+
+msgid "Reason"
+msgstr "Motivo"
+
+msgid "Comment"
+msgstr "Comentario"
+
+msgid "Expires (optional)"
+msgstr "Vence (opcional)"
+
+msgid "Expires"
+msgstr "Vence"
+
+msgid "Open"
+msgstr "Abierto"
+
+msgid "Assigned"
+msgstr "Asignado"
+
+msgid "Accepted risk"
+msgstr "Riesgo aceptado"
+
+msgid "False positive"
+msgstr "Falso positivo"
+
+msgid "Closed"
+msgstr "Cerrado"
+
+msgid "Mitigated"
+msgstr "Mitigado"
+
+msgid "Duplicate"
+msgstr "Duplicado"
+
+msgid "Other"
+msgstr "Otro"
+
+msgid "Decision"
+msgstr "Decisión"
+
+msgid "Approval"
+msgstr "Aprobación"
+
+msgid "Revocation"
+msgstr "Revocación"
+
+msgid "Continuous intelligence"
+msgstr "Inteligencia continua"
+
+msgid "Web posture"
+msgstr "Postura web"
+
+msgid "Secret"
+msgstr "Secreto"
+
+msgid "Code quality"
+msgstr "Calidad del código"
+
+msgid "Code security"
+msgstr "Seguridad del código"
+
+msgid "Confidence"
+msgstr "Confianza"
+
+msgid "Source"
+msgstr "Fuente"
+
+#, python-format
+msgid "Finding #%(id)s"
+msgstr "Hallazgo #%(id)s"
+
+msgid "All findings"
+msgstr "Todos los hallazgos"
+
+msgid "Finding"
+msgstr "Hallazgo"
+
+msgid "Applicability and priority depend on the available evidence."
+msgstr "La afectación y la prioridad dependen de la evidencia disponible."
+
+msgid "Result"
+msgstr "Resultado"
+
+msgid "Fixed version"
+msgstr "Versión corregida"
+
+msgid "This result is historical; a matching source does not prove that the finding is still current."
+msgstr "Este resultado es histórico; una fuente coincidente no demuestra que el hallazgo siga vigente."
+
+msgid "Risk explained"
+msgstr "Riesgo explicado"
+
+msgid "Policy"
+msgstr "Política"
+
+msgid "There is no risk assessment yet."
+msgstr "Todavía no hay una evaluación de riesgo."
+
+msgid "Effective decision"
+msgstr "Decisión efectiva"
+
+msgid "Inherited from another finding with the same canonical CVE and exact PURL within the project."
+msgstr "Heredada de otro hallazgo con el mismo CVE canónico y PURL exacto dentro del proyecto."
+
+msgid "The review expired; the effective status returned to open."
+msgstr "La revisión venció; el estado efectivo volvió a abierto."
+
+msgid "The decision does not change the technical result or replace automatic reassessment."
+msgstr "La decisión no modifica el resultado técnico ni reemplaza la reevaluación automática."
+
+msgid "Record decision"
+msgstr "Registrar decisión"
+
+msgid "Human review history"
+msgstr "Historial humano"
+
+msgid "There are no human decisions yet."
+msgstr "Todavía no hay decisiones humanas."
+
+msgid "Check the status, assignee and reason."
+msgstr "Revisa el estado, el responsable y el motivo."
+
+msgid "You do not have permission to review this project."
+msgstr "No tienes permiso para revisar este proyecto."
+
+msgid "The human decision was recorded."
+msgstr "La decisión humana quedó registrada."
+
+msgid "Dependency governance"
+msgstr "Gobierno de dependencias"
+
+msgid "Policies and CI gates"
+msgstr "Políticas y gates CI"
+
+msgid "Review versioned evaluations. Unknown data and partial scans are not converted into approvals."
+msgstr "Revisa evaluaciones versionadas. Los datos desconocidos y escaneos parciales no se convierten en aprobaciones."
+
+msgid "Policy sections"
+msgstr "Secciones de políticas"
+
+msgid "Evaluate scan"
+msgstr "Evaluar escaneo"
+
+msgid "Evaluate a scan"
+msgstr "Evaluar un escaneo"
+
+msgid "Evaluation is idempotent for the same policy version and evidence. Rule changes create a new version."
+msgstr "La evaluación es idempotente para la misma versión de política y evidencia. Los cambios de reglas crean una versión nueva."
+
+msgid "Evaluate policies"
+msgstr "Evaluar políticas"
+
+msgid "No completed or partial scans are available."
+msgstr "No hay escaneos completados o parciales disponibles."
+
+#, python-format
+msgid "<a href=\"%(admin_url)s\">View policies and results in admin</a>; administrative changes are made through the API."
+msgstr "<a href=\"%(admin_url)s\">Consultar políticas y resultados en el admin</a>; los cambios administrativos se realizan mediante la API."
+
+msgid "Violations and reviews"
+msgstr "Violaciones y revisiones"
+
+msgid "The human review is associated with the rule result and does not change the technical evaluation result."
+msgstr "La revisión humana queda asociada al resultado de regla y no altera el resultado técnico de la evaluación."
+
+msgid "Policy / rule"
+msgstr "Política / regla"
+
+msgid "Technical result"
+msgstr "Resultado técnico"
+
+msgid "Open (review expired)"
+msgstr "Abierta (revisión vencida)"
+
+msgid "Not reviewed"
+msgstr "Sin revisar"
+
+msgid "No events."
+msgstr "Sin eventos."
+
+msgid "No policy violations have been recorded."
+msgstr "No hay violaciones de políticas registradas."
+
+msgid "Recent evaluations"
+msgstr "Evaluaciones recientes"
+
+msgid "`fail` and `warn` represent triggered rules; `unknown` indicates insufficient evidence. The execution column separates a partial scan from the compliance result."
+msgstr "`fail` y `warn` representan reglas activadas; `unknown` indica evidencia insuficiente. La columna de ejecución separa un escaneo parcial del resultado de cumplimiento."
+
+msgid "Execution"
+msgstr "Ejecución"
+
+msgid "Evidence"
+msgstr "Evidencia"
+
+#, python-format
+msgid "View rules (%(count)s)"
+msgstr "Ver reglas (%(count)s)"
+
+msgid "No rule results."
+msgstr "Sin resultados de reglas."
+
+msgid "There are no policy evaluations yet."
+msgstr "Todavía no hay evaluaciones de políticas."
+
+msgid "Pass"
+msgstr "Aprobado"
+
+msgid "Warn"
+msgstr "Advertencia"
+
+msgid "Fail"
+msgstr "Fallido"
+
+msgctxt "policy state"
+msgid "Clear"
+msgstr "Sin activar"
+
+msgctxt "policy state"
+msgid "Unknown"
+msgstr "Desconocido"
+
+msgid "Triggered"
+msgstr "Activada"
+
+msgid "Excepted"
+msgstr "Con excepción"
+
+msgid "Select an available violation."
+msgstr "Selecciona una violación disponible."
+
+msgid "Check the decision details."
+msgstr "Revisa los datos de la decisión."
+
+msgid "You do not have permission to review this violation."
+msgstr "No tienes permiso para revisar esta violación."
+
+msgid "Policy decision recorded."
+msgstr "Decisión de política registrada."
+
+msgid "Select an available scan."
+msgstr "Selecciona un escaneo disponible."
+
+msgid "You do not have permission to evaluate this project."
+msgstr "No tienes permiso para evaluar este proyecto."
+
+#, python-format
+msgid "Evaluation completed: %(outcome)s (%(count)s policy)."
+msgid_plural "Evaluation completed: %(outcome)s (%(count)s policies)."
+msgstr[0] "Evaluación terminada: %(outcome)s (%(count)s política)."
+msgstr[1] "Evaluación terminada: %(outcome)s (%(count)s políticas)."
+
+msgid "Confidential intelligence"
+msgstr "Inteligencia confidencial"
+
+msgid "Advisories and their revisions are visible only within the authorized project."
+msgstr "Los avisos y sus revisiones solo son visibles dentro del proyecto autorizado."
+
+msgid "You have no projects with access to private advisories."
+msgstr "No tienes proyectos con acceso a avisos privados."
+
+msgid "Private advisory management"
+msgstr "Gestión de avisos privados"
+
+msgid "Create advisory"
+msgstr "Crear aviso"
+
+msgid "Register a private advisory for this project. Confirmation is required and its contents are visible only within the authorized scope."
+msgstr "Registra un aviso privado para este proyecto. La confirmación es obligatoria y su contenido solo es visible dentro del ámbito autorizado."
+
+#, python-format
+msgid "Create advisory in %(name)s"
+msgstr "Crear aviso en %(name)s"
+
+msgid "Create private advisory"
+msgstr "Crear aviso privado"
+
+msgid "Project advisories"
+msgstr "Avisos del proyecto"
+
+msgid "View the project’s visible private advisories and their revisions. Authorized users can create new revisions."
+msgstr "Consulta los avisos privados visibles del proyecto y sus revisiones. Los usuarios autorizados pueden crear nuevas revisiones."
+
+#, python-format
+msgid "Project advisories (%(count)s)"
+msgstr "Avisos del proyecto (%(count)s)"
+
+msgid "The first 50 advisories are shown; use the paginated API to view the rest."
+msgstr "Se muestran los primeros 50 avisos; usa la API paginada para consultar el resto."
+
+msgid "View this private advisory’s details and history. Authorized users can record a new revision."
+msgstr "Consulta los datos y el historial de este aviso privado. Los usuarios autorizados pueden registrar una nueva revisión."
+
+msgid "Affected versions"
+msgstr "Versiones afectadas"
+
+msgid "No affected versions have been listed."
+msgstr "No se han enumerado versiones afectadas."
+
+msgid "The version scope is incomplete or unknown."
+msgstr "El alcance de versiones es incompleto o desconocido."
+
+msgid "Related public vulnerability"
+msgstr "Vulnerabilidad pública relacionada"
+
+#, python-format
+msgid "Revision history (%(count)s)"
+msgstr "Historial de revisiones (%(count)s)"
+
+msgid "Create revision"
+msgstr "Crear revisión"
+
+msgid "Save new revision"
+msgstr "Guardar nueva revisión"
+
+msgid "There are no published advisories for this project."
+msgstr "No hay avisos publicados para este proyecto."
+
+msgid "Confirm change"
+msgstr "Confirmar cambio"
+
+msgid "Title"
+msgstr "Título"
+
+msgid "Private description"
+msgstr "Descripción privada"
+
+msgid "Package"
+msgstr "Paquete"
+
+msgid "Affected versions (one per line)"
+msgstr "Versiones afectadas (una por línea)"
+
+msgid "The list contains all known affected versions"
+msgstr "La lista contiene todas las versiones afectadas conocidas"
+
+msgid "Reason for change"
+msgstr "Motivo del cambio"
+
+msgid "Related public vulnerability ID"
+msgstr "ID de vulnerabilidad pública relacionada"
+
+msgid "Private identifier"
+msgstr "Identificador privado"
+
+msgid "Enter up to 1000 versions of 512 characters."
+msgstr "Indica hasta 1000 versiones de 512 caracteres."
+
+msgid "Access to private advisories requires project permissions."
+msgstr "El acceso a avisos privados requiere permisos de proyecto."
+
+msgid "Select an available project."
+msgstr "Selecciona un proyecto disponible."
+
+msgid "You do not have permission to modify advisories in this project."
+msgstr "No tienes permiso para modificar avisos de este proyecto."
+
+msgid "Private advisory not found."
+msgstr "Aviso privado no encontrado."
+
+msgid "You do not have permission to modify this advisory."
+msgstr "No tienes permiso para modificar este aviso."
+
+msgid "New private revision recorded."
+msgstr "Nueva revisión privada registrada."
+
+msgid "You do not have permission to create advisories in this project."
+msgstr "No tienes permiso para crear avisos en este proyecto."
+
+msgid "Private advisory created with an initial revision."
+msgstr "Aviso privado creado con una revisión inicial."
+
+msgid "Draft"
+msgstr "Borrador"
+
+msgid "Withdrawn"
+msgstr "Retirado"
+
+msgid "Created"
+msgstr "Creado"
+
+msgid "Revised"
+msgstr "Revisado"
+
+msgid "Unsupported human review status"
+msgstr "Estado de revisión humana no admitido"
+
+msgid "A reason is required"
+msgstr "Es obligatorio indicar un motivo"
+
+msgid "An assignee is required"
+msgstr "Es obligatorio indicar un responsable"
+
+msgid "Unsupported human review justification"
+msgstr "Justificación de revisión humana no admitida"
+
+msgid "Human review comment is too long"
+msgstr "El comentario de revisión humana es demasiado largo"
+
+msgid "Review expiration must be within five years"
+msgstr "La fecha de vencimiento debe estar dentro de los próximos cinco años"
+
+msgid "Finding not found"
+msgstr "Hallazgo no encontrado"
+
+msgid "Unsupported policy review status"
+msgstr "Estado de revisión de política no admitido"
+
+msgid "Unsupported policy review justification"
+msgstr "Justificación de revisión de política no admitida"
+
+msgid "Policy review comment is too long"
+msgstr "El comentario de revisión de política es demasiado largo"
+
+msgid "Policy violation not found"
+msgstr "Violación de política no encontrada"
+
+msgid "Review the data and evidence for the selected finding."
+msgstr "Revisa los datos y la evidencia del hallazgo seleccionado."
+
+msgid "Review the available factors contributing to the risk assessment."
+msgstr "Consulta los factores disponibles que contribuyen a la evaluación del riesgo."
+
+msgid "View the decision applicable to the finding according to recorded evidence and reviews."
+msgstr "Muestra la decisión aplicable al hallazgo según la evidencia y las revisiones registradas."
+
+msgid "Record a human review when authorized and review its implications."
+msgstr "Registra una revisión humana cuando tengas permisos y consulta sus implicaciones."
+
+msgid "Review recorded human decisions and their traceability."
+msgstr "Consulta las decisiones humanas registradas y su trazabilidad."
+
+msgid "Request a policy evaluation for the selected scan."
+msgstr "Solicita una evaluación de políticas para el escaneo seleccionado."
+
+msgid "Examine violations and record reviews when authorized."
+msgstr "Examina las violaciones y registra revisiones cuando tengas autorización."
+
+msgid "Review recorded policy evaluations and their results."
+msgstr "Consulta las evaluaciones de políticas registradas y sus resultados."
+
+msgid "Select an authorized project to view and manage its private advisories."
+msgstr "Selecciona un proyecto autorizado para consultar y gestionar sus avisos privados."
+
+msgid "Organize projects, versions, tags and permissions. Changes require confirmation and are audited."
+msgstr "Organiza proyectos, versiones, etiquetas y permisos. Los cambios requieren confirmación y quedan auditados."
+
+msgid "Portfolio sections"
+msgstr "Secciones del portafolio"
+
+msgid "Create project"
+msgstr "Crear proyecto"
+
+msgid "Register a project to organize assets, versions and permissions. This operation requires confirmation."
+msgstr "Registra un proyecto para organizar activos, versiones y permisos. La operación requiere confirmación."
+
+msgid "Projects"
+msgstr "Proyectos"
+
+msgid "Manage projects and their versions, tags and permissions in each project’s sections."
+msgstr "Administra los proyectos y sus versiones, etiquetas y permisos mediante las secciones de cada uno."
+
+msgid "Manage this project’s details, versions, tags and permissions. Changes require confirmation and are audited."
+msgstr "Administra los datos, versiones, etiquetas y permisos de este proyecto. Los cambios requieren confirmación y quedan auditados."
+
+msgid "Archived"
+msgstr "Archivado"
+
+#, python-format
+msgid "Manage %(name)s"
+msgstr "Gestión de %(name)s"
+
+msgid "General"
+msgstr "General"
+
+msgid "Save project"
+msgstr "Guardar proyecto"
+
+msgid "Versions"
+msgstr "Versiones"
+
+msgid "Save version"
+msgstr "Guardar versión"
+
+msgid "This project has no versions yet."
+msgstr "Este proyecto aún no tiene versiones."
+
+msgid "Add version"
+msgstr "Añadir versión"
+
+msgid "Tags"
+msgstr "Etiquetas"
+
+msgid "I confirm removal of this tag"
+msgstr "Confirmo retirar esta etiqueta"
+
+msgid "Remove"
+msgstr "Retirar"
+
+msgid "No tags assigned."
+msgstr "Sin etiquetas asignadas."
+
+msgid "Assign tag"
+msgstr "Asignar etiqueta"
+
+msgid "Permissions"
+msgstr "Permisos"
+
+msgid "Group permissions"
+msgstr "Permisos de grupo"
+
+msgid "read"
+msgstr "lectura"
+
+msgid "operate"
+msgstr "operación"
+
+msgid "export SBOM"
+msgstr "exportar SBOM"
+
+msgid "I confirm removal of this permission"
+msgstr "Confirmo retirar este permiso"
+
+msgid "Remove permission"
+msgstr "Retirar permiso"
+
+msgid "No permissions assigned."
+msgstr "Sin permisos asignados."
+
+msgid "Save group permissions"
+msgstr "Guardar permisos de grupo"
+
+msgid "No projects have been created."
+msgstr "No hay proyectos creados."
+
+msgid "Global tags"
+msgstr "Etiquetas globales"
+
+msgid "Create, modify or delete tags available to classify projects."
+msgstr "Crea, modifica o elimina etiquetas disponibles para clasificar proyectos."
+
+msgid "Save tag"
+msgstr "Guardar etiqueta"
+
+msgid "I confirm deletion of this tag"
+msgstr "Confirmo eliminar esta etiqueta"
+
+msgid "Delete tag"
+msgstr "Eliminar etiqueta"
+
+msgid "There are no tags."
+msgstr "No hay etiquetas."
+
+msgid "Create tag"
+msgstr "Crear etiqueta"
+
+msgid "Assign assets"
+msgstr "Asignar activos"
+
+msgid "Assign assets to projects. Assets with scan history cannot be moved."
+msgstr "Asigna activos a proyectos. Los activos con historial de escaneos no se pueden mover."
+
+msgid "Assign assets to projects"
+msgstr "Asignar activos a proyectos"
+
+msgid "An asset with scan history cannot be moved to another project. Assets without a project are visible only to superusers when isolation is enabled."
+msgstr "Un activo con historial de escaneos no se puede mover de proyecto. Los activos sin proyecto solo son visibles para superadministradores cuando el aislamiento esté activo."
+
+msgid "Assign asset"
+msgstr "Asignar activo"
+
+msgid "Unassigned"
+msgstr "Sin asignar"
+
+msgid "There are no assets."
+msgstr "No hay activos."
+
+msgid "Classify scans"
+msgstr "Clasificar escaneos"
+
+msgid "Assign versions to recent scans that do not yet have a registered version."
+msgstr "Asigna versiones a escaneos recientes que aún no tengan una versión registrada."
+
+msgid "Classify historical scans"
+msgstr "Clasificar escaneos históricos"
+
+msgid "Only the 50 most recent scans without an assigned version whose assets belong to a project are shown."
+msgstr "Solo se muestran los 50 escaneos recientes sin versión asignada cuyos activos tienen proyecto."
+
+#, python-format
+msgid "scan #%(id)s"
+msgstr "escaneo #%(id)s"
+
+msgid "Classify scan"
+msgstr "Clasificar escaneo"
+
+msgid "There are no recent scans awaiting classification."
+msgstr "No hay escaneos recientes pendientes de clasificación."
+
+msgid "Project name"
+msgstr "Nombre del proyecto"
+
+msgid "Parent project"
+msgstr "Proyecto padre"
+
+msgid "Archived project"
+msgstr "Proyecto archivado"
+
+msgid "Archived version"
+msgstr "Versión archivada"
+
+msgid "Tag"
+msgstr "Etiqueta"
+
+msgid "Group"
+msgstr "Grupo"
+
+msgid "Read"
+msgstr "Lectura"
+
+msgid "Operate"
+msgstr "Operación"
+
+msgid "Export SBOM"
+msgstr "Exportar SBOM"
+
+msgid "Export VEX/VDR"
+msgstr "Exportar VEX/VDR"
+
+#, python-format
+msgid "Check the project: %(details)s"
+msgstr "Revisa el proyecto: %(details)s"
+
+#, python-format
+msgid "Check the version: %(details)s"
+msgstr "Revisa la versión: %(details)s"
+
+#, python-format
+msgid "Check the tag: %(details)s"
+msgstr "Revisa la etiqueta: %(details)s"
+
+#, python-format
+msgid "Check the assignment: %(details)s"
+msgstr "Revisa la asignación: %(details)s"
+
+#, python-format
+msgid "Check the permissions: %(details)s"
+msgstr "Revisa los permisos: %(details)s"
+
+#, python-format
+msgid "Check the classification: %(details)s"
+msgstr "Revisa la clasificación: %(details)s"
+
+msgid "Confirm deletion of the tag."
+msgstr "Confirma la eliminación de la etiqueta."
+
+msgid "Confirm removal of the permission."
+msgstr "Confirma la retirada del permiso."
+
+msgid "Portfolio operation unavailable."
+msgstr "Operación de portafolio no disponible."
+
+msgid "The portfolio resource no longer exists."
+msgstr "El recurso de portafolio ya no existe."
+
+#, python-format
+msgid "The change was not saved: %(details)s"
+msgstr "No se guardó el cambio: %(details)s"
+
+msgid "Invalid portfolio identifier."
+msgstr "Identificador de portafolio no válido."
+
+msgid "The portfolio is unavailable."
+msgstr "El portafolio no está disponible."
+
+msgid "Portfolio change saved and audited."
+msgstr "Cambio del portafolio guardado y auditado."
+
+msgid "A project name is required."
+msgstr "El nombre del proyecto es obligatorio."
+
+msgid "An archived project cannot be a parent."
+msgstr "Un proyecto archivado no puede ser el proyecto padre."
+
+msgid "Project hierarchy cannot contain cycles."
+msgstr "La jerarquía de proyectos no puede contener ciclos."
+
+msgid "An archived project cannot receive new versions."
+msgstr "Un proyecto archivado no puede recibir versiones nuevas."
+
+msgid "A version of an archived project cannot be active."
+msgstr "Una versión de un proyecto archivado no puede estar activa."
+
+msgid "Remove the tag from all projects before deleting it."
+msgstr "Retira la etiqueta de todos los proyectos antes de eliminarla."
+
+msgid "Project hierarchy contains a cycle."
+msgstr "La jerarquía de proyectos contiene un ciclo."
+
+msgid "The project is archived."
+msgstr "El proyecto está archivado."
+
+msgid "An asset with scan history cannot be moved."
+msgstr "Un activo con historial de escaneos no se puede mover."
+
+msgid "The project or version is archived."
+msgstr "El proyecto o la versión está archivado."
+
+msgid "The version must belong to the asset's project."
+msgstr "La versión debe pertenecer al proyecto del activo."
+
+msgid "A classified scan cannot be reassigned."
+msgstr "Un escaneo clasificado no se puede reasignar."
+
+msgid "Automation"
+msgstr "Automatización"
+
+msgid "Add steps, dependencies and conditions; do not include secrets."
+msgstr "Añade pasos, dependencias y condiciones; no incluyas secretos."
+
+msgid "Workflow definition"
+msgstr "Definición del flujo"
+
+msgid "Define the workflow details and steps. The server validates dependencies and permissions on save; do not include secret values."
+msgstr "Define los datos del flujo y sus pasos. El servidor valida dependencias y permisos al guardar; no incluyas valores secretos."
+
+msgid "Available: scans, intelligence, reports, policies, account and secret management. Secret operations require enabled managers and specific permissions; values are not stored in the definition."
+msgstr "Disponible: escaneos, inteligencia, informes, políticas, gestión de cuentas y secretos. Las operaciones de secretos requieren gestores habilitados y permisos específicos; los valores no se guardan en la definición."
+
+msgid "The visual editor requires JavaScript."
+msgstr "El editor visual necesita JavaScript."
+
+msgid "The project cannot be changed while editing. Saving creates a new version."
+msgstr "El proyecto no se puede cambiar al editar. Guardar crea una nueva versión."
+
+msgid "Steps"
+msgstr "Pasos"
+
+msgid "Steps without dependencies can run in parallel. Separate dependency identifiers with commas."
+msgstr "Los pasos sin dependencias pueden ejecutarse en paralelo. Separa los identificadores de dependencias con comas."
+
+msgid "Preview actions, dependencies and conditions; the server validates the definition on save."
+msgstr "Vista previa de acciones, dependencias y condiciones; el servidor valida la definición al guardar."
+
+msgid "Workflow preview"
+msgstr "Vista del flujo"
+
+msgid "The preview updates as steps are edited. The server validates dependencies on save."
+msgstr "La vista se actualiza al editar los pasos. El servidor valida las dependencias al guardar."
+
+msgid "Add step"
+msgstr "Añadir paso"
+
+msgid "Save workflow"
+msgstr "Guardar flujo"
+
+msgid "Step"
+msgstr "Paso"
+
+msgid "Help: Step"
+msgstr "Ayuda: Paso"
+
+msgid "Define the action, its dependencies and conditions. Steps without dependencies can run in parallel."
+msgstr "Define la acción, sus dependencias y condiciones. Los pasos sin dependencias pueden ejecutarse en paralelo."
+
+msgid "Scan asset"
+msgstr "Escanear activo"
+
+msgid "Update intelligence"
+msgstr "Actualizar inteligencia"
+
+msgid "Create user"
+msgstr "Crear usuario"
+
+msgid "Activate or deactivate user"
+msgstr "Activar o desactivar usuario"
+
+msgid "Manage secret"
+msgstr "Gestionar secreto"
+
+msgid "Optional for repositories: use an authorized credential from a manager. If left blank, the variable configured on the asset is used."
+msgstr "Opcional para repositorios: usa una credencial autorizada desde un gestor. Si lo dejas vacío, se usa la variable configurada en el activo."
+
+msgid "Repository credential manager"
+msgstr "Gestor de credencial del repositorio"
+
+msgid "Use asset credential"
+msgstr "Usar credencial del activo"
+
+msgid "Authorized environment variable"
+msgstr "Variable de entorno autorizada"
+
+msgid "Credential name or path"
+msgstr "Nombre o ruta de la credencial"
+
+msgid "Select a provider"
+msgstr "Selecciona un proveedor"
+
+msgid "Accounts are global and are created without a usable password. An administrator must set one later. CI and MCP require additional permissions."
+msgstr "Las cuentas son globales y se crean sin contraseña utilizable. Un administrador debe establecerla después. CI y MCP requieren permisos adicionales."
+
+msgid "Username"
+msgstr "Nombre de usuario"
+
+msgid "Role"
+msgstr "Rol"
+
+msgid "Standard user"
+msgstr "Usuario estándar"
+
+msgid "Staff"
+msgstr "Personal"
+
+msgid "Superuser"
+msgstr "Superadministrador"
+
+msgid "Accounts are global. Last-administrator protections are enforced and you cannot deactivate the workflow operator. CI and MCP require additional permissions."
+msgstr "Las cuentas son globales. Se respetan las protecciones del último administrador y no puedes desactivar al operador del flujo. CI y MCP requieren permisos adicionales."
+
+msgid "Account"
+msgstr "Cuenta"
+
+msgid "Select an account"
+msgstr "Selecciona una cuenta"
+
+msgid "Activate"
+msgstr "Activar"
+
+msgid "Deactivate"
+msgstr "Desactivar"
+
+msgid "Secrets never appear in history, reports or MCP/CI responses. External operations are not always reversible; AWS deletion uses a seven-day recovery period."
+msgstr "Los secretos nunca aparecen en el historial, informes ni respuestas MCP/CI. Las operaciones externas no siempre son reversibles; eliminar en AWS usa siete días de recuperación."
+
+msgid "Operation"
+msgstr "Operación"
+
+msgid "Create or update"
+msgstr "Crear o actualizar"
+
+msgid "Copy between managers"
+msgstr "Copiar entre gestores"
+
+msgid "Destination manager"
+msgstr "Gestor de destino"
+
+msgid "Select an enabled manager"
+msgstr "Selecciona un gestor habilitado"
+
+msgid "Name or path"
+msgstr "Nombre o ruta"
+
+msgid "Value source"
+msgstr "Origen del valor"
+
+msgid "Ephemeral value at execution"
+msgstr "Valor efímero al ejecutar"
+
+msgid "Ephemeral value key"
+msgstr "Clave del valor efímero"
+
+msgid "Authorized variable"
+msgstr "Variable autorizada"
+
+msgid "Select an authorized variable"
+msgstr "Selecciona una variable autorizada"
+
+msgid "Source manager"
+msgstr "Gestor de origen"
+
+msgid "Source name"
+msgstr "Nombre de origen"
+
+msgid "Enter the exact name or path to authorize its deletion"
+msgstr "Escribe el nombre o la ruta exacta para autorizar su eliminación"
+
+msgid "Scan source"
+msgstr "Origen del escaneo"
+
+msgid "Existing scan"
+msgstr "Escaneo existente"
+
+msgid "Previous scan step"
+msgstr "Paso de escaneo anterior"
+
+msgid "Scan step identifier"
+msgstr "Identificador del paso de escaneo"
+
+msgid "The step fails if the result matches a selected option. Without a selection it only evaluates; an unknown result does not mean success."
+msgstr "El paso falla si el resultado coincide con alguna opción seleccionada. Sin selección, solo evalúa; un resultado desconocido no equivale a correcto."
+
+msgid "Fail on non-compliance"
+msgstr "Fallar si hay incumplimiento"
+
+msgid "Fail on warning"
+msgstr "Fallar si hay advertencia"
+
+msgid "Fail on unknown result"
+msgstr "Fallar si el resultado es desconocido"
+
+msgid "Fail on passing result"
+msgstr "Fallar si el resultado es correcto"
+
+msgid "Report source"
+msgstr "Origen del informe"
+
+msgid "Include packages (HTML, PDF, Markdown or XLSX)"
+msgstr "Incluir paquetes (HTML, PDF, Markdown o XLSX)"
+
+msgid "Include evidence"
+msgstr "Incluir evidencias"
+
+msgid "Include licenses"
+msgstr "Incluir licencias"
+
+msgid "Include metrics"
+msgstr "Incluir métricas"
+
+msgid "Depends on"
+msgstr "Depende de"
+
+msgid "Condition: identifier of a previous step (optional)"
+msgstr "Condición: identificador de un paso anterior (opcional)"
+
+msgid "Required status"
+msgstr "Estado requerido"
+
+msgid "Confirmed retries"
+msgstr "Reintentos confirmados"
+
+msgid "Continue after an error"
+msgstr "Continuar tras un error"
+
+msgid "Remove step"
+msgstr "Quitar paso"
+
+msgid "Add a step to preview the workflow."
+msgstr "Añade un paso para visualizar el flujo."
+
+msgid "(no identifier)"
+msgstr "(sin identificador)"
+
+msgid "After: {names}"
+msgstr "Después de: {names}"
+
+msgid "No dependencies"
+msgstr "Sin dependencias"
+
+msgid "(no user)"
+msgstr "(sin usuario)"
+
+msgid "(account unavailable)"
+msgstr "(cuenta no disponible)"
+
+msgid "(manager unavailable)"
+msgstr "(gestor no disponible)"
+
+msgid "(no name)"
+msgstr "(sin nombre)"
+
+msgid "If {step} finishes with status {status}"
+msgstr "Si {step} termina {status}"
+
+msgid "succeeded"
+msgstr "correcto"
+
+msgid "failed"
+msgstr "fallido"
+
+msgid "Add at least one step."
+msgstr "Añade al menos un paso."
+
+msgid "The workflow definition is invalid."
+msgstr "La definición del flujo no es válida."
+
+msgid "Select an available intelligence provider."
+msgstr "Selecciona un proveedor de inteligencia disponible."
+
+msgid "The workflow version is missing. Reload the page."
+msgstr "Falta la versión del flujo. Recarga la página."
+
+msgid "Check the details, project, steps and version."
+msgstr "Revisa los datos, el proyecto, los pasos y la versión."
+
+msgid "Workflow saved. The new version requires CI approval."
+msgstr "Flujo guardado. La nueva versión requiere aprobación CI."
+
+msgid "Configure chained actions and review their executions."
+msgstr "Configura acciones encadenadas y consulta sus ejecuciones."
+
+msgid "Workflow sections"
+msgstr "Secciones de flujos"
+
+msgid "Configured workflows"
+msgstr "Flujos configurados"
+
+msgid "Create or edit workflows and review their schedules. Automatic execution and removal of expired reports require active Beat and worker services; reports are retained for up to 24 hours."
+msgstr "Crea o edita flujos y consulta su programación. La ejecución automática y la eliminación de informes caducados necesitan Beat y un worker activos; los informes se conservan hasta 24 horas."
+
+msgid "Automatic execution and removal of expired reports require active Beat and worker services. Reports are retained for up to 24 hours."
+msgstr "La ejecución automática y la eliminación de informes caducados necesitan Beat y un worker activos. Los informes se conservan hasta 24 horas."
+
+msgid "Create workflow"
+msgstr "Crear flujo"
+
+msgid "Review the version, its actions and schedule; you can edit, run or authorize it for CI with the appropriate confirmations."
+msgstr "Revisa la versión, sus acciones y programación; puedes editarla, ejecutarla o autorizarla para CI con las confirmaciones correspondientes."
+
+#, python-format
+msgid "Version %(version)s"
+msgstr "Versión %(version)s"
+
+msgid "Recurring execution"
+msgstr "Ejecución recurrente"
+
+msgid "The interval is limited to 5 minutes through 7 days. Runs do not overlap; a period is skipped if one is active. Missed periods are not replayed. The schedule is pinned to a version."
+msgstr "Intervalo acotado entre 5 minutos y 7 días. No se solapan ejecuciones; si hay una activa, ese periodo se omite. Los periodos perdidos no se reproducen. La programación queda fijada a una versión."
+
+#, python-format
+msgid "Active every %(minutes)s minutes · version %(version)s · next: %(next)s"
+msgstr "Activa cada %(minutes)s minutos · versión %(version)s · próxima: %(next)s"
+
+#, python-format
+msgid "A new version is not scheduled. Recurrence will keep using version %(version)s until you schedule the current one."
+msgstr "Hay una versión nueva sin programar. La recurrencia seguirá usando la versión %(version)s hasta que programes la actual."
+
+msgid "Last period skipped: another run was in progress."
+msgstr "Último periodo omitido: había otra ejecución en curso."
+
+msgid "Not running: the creating administrator is no longer available."
+msgstr "No se ejecuta: el administrador creador ya no está disponible."
+
+msgid "Not running: the project is archived."
+msgstr "No se ejecuta: el proyecto está archivado."
+
+msgid "Not running: check the definition, project and authorizations."
+msgstr "No se ejecuta: revisa la definición, el proyecto y sus autorizaciones."
+
+msgid "No recurring schedule."
+msgstr "Sin programación recurrente."
+
+msgid "Interval in minutes"
+msgstr "Intervalo en minutos"
+
+#, python-format
+msgid "I confirm scheduling version %(version)s"
+msgstr "Confirmo programar la versión %(version)s"
+
+msgid "Schedule current version"
+msgstr "Programar versión actual"
+
+msgid "Disable recurrence"
+msgstr "Desactivar recurrencia"
+
+msgid "This version creates global accounts without a usable password:"
+msgstr "Esta versión crea cuentas globales sin contraseña utilizable:"
+
+msgid "superuser"
+msgstr "superadministrador"
+
+msgid "staff"
+msgstr "personal"
+
+msgid "standard user"
+msgstr "usuario estándar"
+
+msgid "Secret operations approved in this version:"
+msgstr "Operaciones de secretos aprobadas en esta versión:"
+
+msgid "This version changes the status of global accounts:"
+msgstr "Esta versión cambia el estado de cuentas globales:"
+
+#, python-format
+msgid "Account #%(id)s"
+msgstr "Cuenta #%(id)s"
+
+msgid "activate"
+msgstr "activar"
+
+msgid "deactivate"
+msgstr "desactivar"
+
+msgid "Edit"
+msgstr "Editar"
+
+msgid "I confirm running this version"
+msgstr "Confirmo ejecutar esta versión"
+
+#, python-format
+msgid "Ephemeral value for %(key)s"
+msgstr "Valor efímero para %(key)s"
+
+msgid "Run"
+msgstr "Ejecutar"
+
+msgid "Approve version for CI"
+msgstr "Aprobar versión para CI"
+
+msgid "The identity must have permission to execute workflows. Rotating the credential or editing the workflow requires a new approval."
+msgstr "La identidad debe tener permiso para ejecutar flujos. Rotar la credencial o editar el flujo exige una nueva aprobación."
+
+msgid "Creating global accounts also requires the specific CI user creation permission. Approving this version authorizes all accounts and roles listed above."
+msgstr "Crear cuentas globales requiere además el permiso CI específico de creación de usuarios. Aprobar esta versión autoriza todas las cuentas y roles indicados arriba."
+
+msgid "Activating or deactivating global accounts requires the specific CI user management permission."
+msgstr "Activar o desactivar cuentas globales requiere el permiso CI específico de gestión de usuarios."
+
+msgid "Managing secrets requires the specific CI secrets permission and explicit approval for this version."
+msgstr "Gestionar secretos requiere el permiso CI específico de secretos y una aprobación explícita para esta versión."
+
+msgid "CI identity"
+msgstr "Identidad CI"
+
+msgid "Select an identity"
+msgstr "Selecciona una identidad"
+
+#, python-format
+msgid "expires %(date)s"
+msgstr "caduca %(date)s"
+
+msgid "can create users"
+msgstr "puede crear usuarios"
+
+msgid "can manage users"
+msgstr "puede gestionar usuarios"
+
+msgid "can manage secrets"
+msgstr "puede gestionar secretos"
+
+msgid "I confirm authorizing this version"
+msgstr "Confirmo autorizar esta versión"
+
+msgid "Approve for CI"
+msgstr "Aprobar para CI"
+
+msgid "There are no configured workflows yet."
+msgstr "Todavía no hay flujos configurados."
+
+msgid "Recent executions"
+msgstr "Ejecuciones recientes"
+
+msgid "Statuses update automatically. An uncertain delivery is not automatically repeated."
+msgstr "Los estados se actualizan automáticamente. Una entrega incierta no se repite automáticamente."
+
+msgid "Review the source, status and result of the steps. A stuck step can be marked uncertain after confirmation."
+msgstr "Revisa el origen, estado y resultado de los pasos. Un paso bloqueado se puede marcar como incierto tras confirmarlo."
+
+msgid "Uncertain"
+msgstr "Incierto"
+
+msgid "Identity"
+msgstr "Identidad"
+
+msgid "Approved by"
+msgstr "Aprobado por"
+
+msgid "Operator"
+msgstr "Operador"
+
+msgid "Scheduled"
+msgstr "Programado"
+
+msgid "Administrator"
+msgstr "Administrador"
+
+msgid "Pending"
+msgstr "Pendiente"
+
+msgid "Skipped"
+msgstr "Omitido"
+
+msgid "attempts"
+msgstr "intentos"
+
+msgid "evaluation"
+msgstr "evaluación"
+
+#, python-format
+msgid "%(count)s policy"
+msgid_plural "%(count)s policies"
+msgstr[0] "%(count)s política"
+msgstr[1] "%(count)s políticas"
+
+#, python-format
+msgid "Secret: %(operation)s completed in %(provider)s"
+msgstr "Secreto: %(operation)s completado en %(provider)s"
+
+msgid "Download report"
+msgstr "Descargar informe"
+
+msgid "Recover stuck step"
+msgstr "Recuperar paso bloqueado"
+
+msgid "Marking it uncertain prevents retry and stops dependent steps. It does not cancel external operations already started."
+msgstr "Marcarlo como incierto impide repetirlo y detiene los pasos dependientes. No cancela operaciones externas ya iniciadas."
+
+msgid "I confirm marking the step as uncertain"
+msgstr "Confirmo marcar el paso como incierto"
+
+msgid "Mark uncertain"
+msgstr "Marcar incierto"
+
+msgid "There are no executions yet."
+msgstr "Aún no hay ejecuciones."
+
+msgid "Could not start: check the confirmation, version and scope."
+msgstr "No se pudo iniciar: revisa la confirmación, versión y alcance."
+
+msgid "Run created. The worker will process it with Beat active."
+msgstr "Ejecución creada. El worker la procesará con Beat activo."
+
+msgid "Confirm the scheduling change."
+msgstr "Confirma el cambio de programación."
+
+msgid "Could not schedule: use 5-10080 minutes and check the project and secrets status."
+msgstr "No se pudo programar: usa 5-10080 minutos y revisa el estado del proyecto y los secretos."
+
+msgid "Recurring execution disabled."
+msgstr "Ejecución recurrente desactivada."
+
+msgid "Recurring execution saved for the current version. Missed periods are skipped."
+msgstr "Ejecución recurrente guardada para la versión actual. Los periodos perdidos se omiten."
+
+msgid "Could not approve: check the identity and current version."
+msgstr "No se pudo aprobar: revisa la identidad y la versión actual."
+
+msgid "The CI identity does not exist."
+msgstr "La identidad CI no existe."
+
+msgid "CI approval recorded for this version and credential."
+msgstr "Aprobación CI registrada para esta versión y credencial."
+
+msgid "Confirm that you want to stop the step without retrying it."
+msgstr "Confirma que deseas detener el paso sin repetirlo."
+
+msgid "The step is no longer running."
+msgstr "El paso ya no está en ejecución."
+
+msgid "Step marked as uncertain; it will not be retried automatically."
+msgstr "Paso marcado como incierto; no se repetirá automáticamente."
+
+msgid "The report is unavailable or has expired."
+msgstr "El informe no está disponible o ha caducado."

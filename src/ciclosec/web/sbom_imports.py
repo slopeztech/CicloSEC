@@ -9,6 +9,7 @@ from django.core.paginator import Paginator
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
+from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
@@ -28,19 +29,19 @@ from ciclosec.inventory.sbom import SBOMValidationError
 
 class ImportForm(forms.Form):
     asset = forms.ModelChoiceField(
-        label="Activo", queryset=Asset.objects.filter(project__isnull=False)
+        label=gettext_lazy("Asset"), queryset=Asset.objects.filter(project__isnull=False)
     )
     version = forms.ModelChoiceField(
-        label="Versión",
+        label=gettext_lazy("Version"),
         queryset=ProjectVersion.objects.filter(archived=False, project__archived=False),
     )
-    format = forms.ChoiceField(label="Formato", choices=SBOMDocument.Format.choices)
+    format = forms.ChoiceField(label=gettext_lazy("Format"), choices=SBOMDocument.Format.choices)
     file = forms.FileField(label="SBOM JSON")
     idempotency_key = forms.RegexField(
-        label="Clave idempotente", regex=r"^[A-Za-z0-9._:-]{1,128}$", max_length=128,
+        label=gettext_lazy("Idempotency key"), regex=r"^[A-Za-z0-9._:-]{1,128}$", max_length=128,
         widget=forms.HiddenInput,
     )
-    confirm = forms.BooleanField(label="Confirmo la importación")
+    confirm = forms.BooleanField(label=gettext_lazy("I confirm the import"))
 
 
 def _actor_id(request: HttpRequest) -> int:
@@ -65,7 +66,7 @@ def imports_page(request: HttpRequest) -> HttpResponse:
         if form.is_valid():
             upload = form.cleaned_data["file"]
             if upload.size > MAX_SBOM_SIZE_BYTES:
-                form.add_error("file", "El archivo supera 10 MiB.")
+                form.add_error("file", gettext("The file exceeds 10 MiB."))
                 status = 413
             else:
                 try:
@@ -77,13 +78,13 @@ def imports_page(request: HttpRequest) -> HttpResponse:
                         payload=upload.read(MAX_SBOM_SIZE_BYTES + 1), channel="UI",
                     )
                 except ImportConflict:
-                    form.add_error(None, "La clave ya corresponde a otra importación.")
+                    form.add_error(None, gettext("The key already belongs to another import."))
                     status = 409
                 except ImportQueueFull:
-                    form.add_error(None, "La cola de importaciones está llena.")
+                    form.add_error(None, gettext("The import queue is full."))
                     status = 429
                 except (ValidationError, ObjectDoesNotExist):
-                    form.add_error(None, "El archivo o el proyecto seleccionado no son válidos.")
+                    form.add_error(None, gettext("The file or selected project is invalid."))
                     status = 400
                 else:
                     return redirect(f"{request.path}?job={job.pk}")
@@ -104,13 +105,13 @@ def imports_page(request: HttpRequest) -> HttpResponse:
 @require_POST
 def cancel_import_view(request: HttpRequest, pk: int) -> HttpResponse:
     if request.POST.get("confirm") != "true":
-        return HttpResponse("Se requiere confirmación.", status=400)
+        return HttpResponse(gettext("Confirmation is required."), status=400)
     try:
         cancel_import(actor_id=_actor_id(request), import_id=pk, channel="UI")
     except SBOMImport.DoesNotExist:
         raise Http404 from None
     except ValidationError:
-        return HttpResponse("La importación ya ha terminado.", status=409)
+        return HttpResponse(gettext("The import has already finished."), status=409)
     return redirect("sbom-imports")
 
 
@@ -123,7 +124,7 @@ def download_import_view(request: HttpRequest, pk: int) -> HttpResponse:
     except SBOMImport.DoesNotExist:
         raise Http404 from None
     except SBOMValidationError:
-        return HttpResponse("El original no está disponible o no es válido.", status=409)
+        return HttpResponse(gettext("The original is unavailable or invalid."), status=409)
     response = HttpResponse(content, content_type="application/json")
     response["Content-Disposition"] = 'attachment; filename="sbom.json"'
     response["X-Content-SHA256"] = checksum

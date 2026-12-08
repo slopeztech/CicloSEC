@@ -1,24 +1,26 @@
-<section class="panel insight-panel" aria-labelledby="urgent-title">
+{% load i18n %}
+<section class="panel insight-panel" aria-labelledby="urgent-title" data-card-help="{% translate 'Shows up to five historical high- or critical-risk findings without closure, risk acceptance or false-positive decisions, according to active filters.' %}">
   <div class="section-heading">
     <div>
-      <p class="eyebrow">Próximos pasos</p>
-      <h2 id="urgent-title">Tareas urgentes</h2>
+      <p class="eyebrow">{% translate "Next steps" %}</p>
+      <h2 id="urgent-title">{% translate "Urgent tasks" %}</h2>
     </div>
-    <a class="text-link" href="{% url 'findings' %}?sort=risk">Ver prioridades <span aria-hidden="true">→</span></a>
+    <a class="text-link" href="{% url 'findings' %}?sort=risk">{% translate "View priorities" %} <span aria-hidden="true">→</span></a>
   </div>
-  <p class="field-help">Hasta cinco hallazgos de riesgo alto o crítico sin cierre, aceptación de riesgo ni falso positivo. Se aplican los filtros de la URL, si existen. Son resultados históricos: verifica su vigencia antes de actuar.</p>
+  <p class="field-help">{% translate "Up to five high- or critical-risk findings without closure, risk acceptance or false-positive decisions. URL filters apply, if present. These are historical results: verify they are current before acting." %}</p>
   <ul class="insight-list">
     {% for finding in urgent_findings %}
       <li>
-        <a href="{% url 'web-finding-detail' finding.pk %}">{{ finding.external_id|default:finding.title|default:"Ver hallazgo" }}</a>
-        <span>{{ finding.asset.name }} · Riesgo {% if finding.risk_assessment.level == "critical" %}crítico{% else %}alto{% endif %}{% if finding.risk_assessment.score is not None %} ({{ finding.risk_assessment.score }}/100){% endif %}</span>
-        <span>Afectación: {% include "web/partials/affected_status.html" with status=finding.affected_status only %}</span>
+        {% translate "View finding" as finding_fallback %}
+        <a href="{% url 'web-finding-detail' finding.pk %}">{{ finding.external_id|default:finding.title|default:finding_fallback }}</a>
+        <span>{{ finding.asset.name }} · {% if finding.risk_assessment.level == "critical" %}{% translate "Critical risk" %}{% else %}{% translate "High risk" %}{% endif %}{% if finding.risk_assessment.score is not None %} ({{ finding.risk_assessment.score }}/100){% endif %}</span>
+        <span>{% translate "Affected status" %}: {% include "web/partials/affected_status.html" with status=finding.affected_status only %}</span>
       </li>
     {% empty %}
       <li class="empty-state home-priority-empty">
         <span class="home-priority-empty__icon" aria-hidden="true">✓</span>
-        <strong>Sin tareas que cumplan este criterio</strong>
-        <span>Esto no significa que no haya otros riesgos. Verifica la vigencia de los resultados.</span>
+        <strong>{% translate "No tasks meet these criteria" %}</strong>
+        <span>{% translate "This does not mean there are no other risks. Verify that results are current." %}</span>
       </li>
     {% endfor %}
   </ul>

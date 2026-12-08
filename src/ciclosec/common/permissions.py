@@ -40,14 +40,14 @@ def lock_active_operator(actor: Any) -> None:
         )
 
 
-def lock_project_operator(actor: Any, asset_id: int) -> None:
+def lock_project_operator(actor: Any, asset_id: int, *, lock_asset: bool = True) -> None:
     """Revalidate either a legacy operator or an explicitly granted project operator."""
     if actor.pk is None:
         raise PermissionDenied(
             {"detail": "An active operator is required.", "code": OPERATOR_REVOKED}
         )
     try:
-        require_asset_permission(actor.pk, asset_id, "operate")
+        require_asset_permission(actor.pk, asset_id, "operate", lock_asset=lock_asset)
     except builtins.PermissionError:
         raise PermissionDenied(
             {"detail": "Project operator authorization was revoked.", "code": OPERATOR_REVOKED}

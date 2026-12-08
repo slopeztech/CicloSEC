@@ -445,12 +445,15 @@ def test_persisted_freshness_threshold_is_used(admin, monkeypatch):
     assert get_source_freshness("nvd", now=now).status == IntelligenceSource.Status.STALE
 
 
-def test_settings_page_is_restricted_to_superusers(admin):
+def test_operational_settings_are_restricted_to_superusers(admin):
     client = Client()
     assert client.get("/settings/").status_code == 302
     staff = get_user_model().objects.create_user(username="settings-page-staff", is_staff=True)
     client.force_login(staff)
-    assert client.get("/settings/").status_code == 403
+    staff_page = client.get("/settings/")
+    assert staff_page.status_code == 200
+    assert b'name="theme"' in staff_page.content
+    assert b'intelligence.providers.nvd.enabled' not in staff_page.content
     response = client.post("/settings/", {"option": "scanning.execution.allow_on_demand"})
     assert response.status_code == 403
     client.force_login(admin)

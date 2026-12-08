@@ -1,16 +1,17 @@
-<section class="panel insight-panel" aria-labelledby="recent-cves-title">
+{% load i18n %}
+<section class="panel insight-panel" aria-labelledby="recent-cves-title" data-card-help="{% translate 'Groups local CVEs with known publication dates, distinguishing those related to assets. This does not represent every published CVE.' %}">
   <div class="section-heading">
     <div>
-      <p class="eyebrow">Inteligencia local</p>
-      <h2 id="recent-cves-title">CVE publicados recientemente</h2>
+      <p class="eyebrow">{% translate "Local intelligence" %}</p>
+      <h2 id="recent-cves-title">{% translate "Recently published CVEs" %}</h2>
     </div>
-    <a class="text-link" href="{% url 'intelligence' %}">Ver fuentes <span aria-hidden="true">→</span></a>
+    <a class="text-link" href="{% url 'intelligence' %}">{% translate "View sources" %} <span aria-hidden="true">→</span></a>
   </div>
-  <p class="field-help">Hasta cinco por grupo, ordenados por fecha de publicación conocida; cuando falta la fecha propia de un CVE agrupado se usa la de su grupo. Dependen de las fuentes sincronizadas y no representan todos los CVE publicados. Los filtros del panel no se aplican aquí.</p>
-  <h3>Relacionados con activos</h3>
-  <p class="field-help">Existe al menos un hallazgo vinculado, también histórico; no implica afectación actual.</p>
+  <p class="field-help">{% translate "Up to five per group, ordered by known publication date; when a grouped CVE has no date of its own, its group's date is used. These depend on synchronized sources and do not represent every published CVE. Dashboard filters do not apply here." %}</p>
+  <h3>{% translate "Related to assets" %}</h3>
+  <p class="field-help">{% translate "At least one linked finding exists, possibly historical; this does not imply current impact." %}</p>
   {% include "web/partials/recent_cve_list.html" with cves=recent_related_cves related=True only %}
-  <h3>Todos los CVE de la inteligencia local</h3>
-  <p class="field-help">Pueden incluir CVE relacionados con activos. La ausencia de un vínculo no garantiza que no estén afectados.</p>
+  <h3>{% translate "All CVEs in local intelligence" %}</h3>
+  <p class="field-help">{% translate "These may include CVEs related to assets. The absence of a link does not guarantee assets are unaffected." %}</p>
   {% include "web/partials/recent_cve_list.html" with cves=recent_local_cves related=False only %}
 </section>

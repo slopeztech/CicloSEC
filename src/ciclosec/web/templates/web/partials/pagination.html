@@ -1,11 +1,12 @@
+{% load i18n %}
 <nav class="pagination" aria-label="{{ label }}">
-  <span>Página {{ pagination.page }} de {{ pagination.total_pages }}</span>
+  <span>{% blocktranslate with page=pagination.page total=pagination.total_pages %}Page {{ page }} of {{ total }}{% endblocktranslate %}</span>
   <div>
     {% if pagination.previous_url %}
-      <a class="button button--quiet" href="{{ pagination.previous_url }}">Anterior</a>
+      <a class="button button--quiet" href="{{ pagination.previous_url }}">{% translate "Previous" %}</a>
     {% endif %}
     {% if pagination.next_url %}
-      <a class="button button--quiet" href="{{ pagination.next_url }}">Siguiente</a>
+      <a class="button button--quiet" href="{{ pagination.next_url }}">{% translate "Next" %}</a>
     {% endif %}
   </div>
 </nav>

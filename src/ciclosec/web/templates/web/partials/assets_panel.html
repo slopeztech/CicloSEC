@@ -1,12 +1,13 @@
-<section class="panel data-panel" id="assets" aria-labelledby="assets-title">
+{% load i18n %}
+<section class="panel data-panel" id="assets" aria-labelledby="assets-title" data-card-help="{% translate 'Shows visible assets and their status. Authorized operators can request scans when configuration permits.' %}">
   <div class="section-heading">
     <div>
-      <p class="eyebrow">{{ summary.assets.total }} en total</p>
-      <h2 id="assets-title">Activos registrados</h2>
+      <p class="eyebrow">{% blocktranslate with count=summary.assets.total %}{{ count }} total{% endblocktranslate %}</p>
+      <h2 id="assets-title">{% translate "Registered assets" %}</h2>
     </div>
-    <a class="text-link" href="{% url 'assets' %}">Ver activos <span aria-hidden="true">→</span></a>
+    <a class="text-link" href="{% url 'assets' %}">{% translate "View assets" %} <span aria-hidden="true">→</span></a>
   </div>
-  <p class="panel-subtitle">Mostrando {{ asset_rows|length }} de {{ summary.assets.total }} activos.</p>
+  <p class="panel-subtitle">{% blocktranslate with shown=asset_rows|length total=summary.assets.total %}Showing {{ shown }} of {{ total }} assets.{% endblocktranslate %}</p>
   {% if has_repository_assets %}
     {% include "web/partials/repository_network_notice.html" with repository_scanner_use_local_databases=repository_scanner_use_local_databases only %}
   {% endif %}
@@ -15,8 +16,8 @@
       <table class="data-table">
         <thead>
           <tr>
-            <th>Activo</th><th>Tipo</th><th>Entorno</th><th>Exposición</th>
-            <th>Estado</th><th>SBOM</th><th>Escaneo</th>
+            <th>{% translate "Asset" %}</th><th>{% translate "Type" %}</th><th>{% translate "Environment" %}</th><th>{% translate "Exposure" %}</th>
+            <th>{% translate "Status" %}</th><th>SBOM</th><th>{% translate "Scan" %}</th>
           </tr>
         </thead>
         <tbody>
@@ -28,31 +29,31 @@
               <td><span class="tag tag--{{ asset.exposure }}">{{ asset.exposure_label }}</span></td>
               <td>
                 {% if asset.enabled %}
-                  <span class="status status--current"><span class="status-dot"></span>Habilitado</span>
+                  <span class="status status--current"><span class="status-dot"></span>{% translate "Enabled" %}</span>
                 {% else %}
-                  <span class="status status--disabled"><span class="status-dot"></span>Deshabilitado</span>
+                  <span class="status status--disabled"><span class="status-dot"></span>{% translate "Disabled" %}</span>
                 {% endif %}
               </td>
-              <td><a class="table-link" href="{% url 'sbom' %}?asset={{ asset.id }}">Componentes <span aria-hidden="true">→</span></a></td>
+              <td><a class="table-link" href="{% url 'sbom' %}?asset={{ asset.id }}">{% translate "Components" %} <span aria-hidden="true">→</span></a></td>
               <td>
                 {% if not user.is_staff and not user.is_superuser %}
-                  <span class="muted">Solo lectura</span>
+                  <span class="muted">{% translate "Read-only" %}</span>
                 {% elif asset.kind == 'domain' or asset.kind == 'web_service' %}
-                  <a class="table-link" href="{% url 'web-asset-detail' asset.id %}">Revisar alcance y escanear</a>
+                  <a class="table-link" href="{% url 'web-asset-detail' asset.id %}">{% translate "Review scope and scan" %}</a>
                 {% elif manual_scans_enabled and asset.enabled and asset.kind == 'repository' and not repository_scanner_network_authorized %}
-                  <span class="muted">Autorización de red para escáneres deshabilitada</span>
+                  <span class="muted">{% translate "Network authorization for scanners is disabled" %}</span>
                 {% elif manual_scans_enabled and asset.enabled %}
                   <form method="post" action="{% url 'request-scan' asset.id %}" class="inline-form" data-live-scan-form>
                     {% csrf_token %}
                     <input type="hidden" name="asset" value="{{ asset.id }}">
-                    <button class="button button--scan" type="submit">Solicitar escaneo</button>
+                    <button class="button button--scan" type="submit">{% translate "Request scan" %}</button>
                   </form>
                 {% else %}
                   <span class="muted">
                     {% if not manual_scans_enabled %}
-                      Deshabilitado por configuración
+                      {% translate "Disabled by configuration" %}
                     {% else %}
-                      Activo deshabilitado
+                      {% translate "Asset disabled" %}
                     {% endif %}
                   </span>
                 {% endif %}
@@ -63,7 +64,8 @@
       </table>
     </div>
   {% else %}
-    <p class="empty-state">Todavía no hay activos registrados.</p>
+    <p class="empty-state">{% translate "No assets registered yet." %}</p>
   {% endif %}
-  {% include "web/partials/pagination.html" with pagination=asset_pagination label="Paginación de activos" only %}
+  {% translate "Asset pagination" as pagination_label %}
+  {% include "web/partials/pagination.html" with pagination=asset_pagination label=pagination_label only %}
 </section>

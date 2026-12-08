@@ -1,24 +1,24 @@
-{% load static %}
+{% load i18n static %}
 <!doctype html>
-<html lang="es">
+<html lang="{{ request.LANGUAGE_CODE }}">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="{% static 'web/dashboard.css' %}">
-    <title>Iniciar sesión · CicloSec</title>
+    <title>{% translate "Sign in" %} · CicloSec</title>
   </head>
   <body class="login-page">
     <main class="login-card" id="main-content">
       <h1><span class="brand-mark" aria-hidden="true">C</span> CicloSec</h1>
-      <p class="detail-copy">Inicia sesión para consultar el panel local.</p>
+      <p class="detail-copy">{% translate "Sign in to view the local dashboard." %}</p>
       {% if form.errors %}
-        <div class="notice notice--error" role="alert">Usuario o contraseña no válidos.</div>
+        <div class="notice notice--error" role="alert">{% translate "Invalid username or password." %}</div>
       {% endif %}
       <form method="post" class="login-form">
         {% csrf_token %}
         {{ form.as_p }}
         <input type="hidden" name="next" value="{{ next }}">
-        <button type="submit">Iniciar sesión</button>
+        <button type="submit">{% translate "Sign in" %}</button>
       </form>
     </main>
   </body>

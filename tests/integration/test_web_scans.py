@@ -6,12 +6,16 @@ from datetime import timedelta
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.db import close_old_connections, connection, transaction
+from django.test import Client
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from ciclosec.assets.models import Asset, OpenAPIDocument, WebTarget
+from ciclosec.assets.models import Asset, OpenAPIDocument, Project, ProjectGroupGrant, WebTarget
+from ciclosec.assets.portfolio import set_group_grant
 from ciclosec.assets.web_targets import update_web_target
+from ciclosec.common.models import ConfigurationState
 from ciclosec.findings.models import Finding
 from ciclosec.scanners import web_scans
 from ciclosec.scanners.spectral import SpectralCleanupError, SpectralFinding, SpectralResult
@@ -134,12 +138,29 @@ def test_web_cancellation_before_persistence_wins_over_success(
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("project_isolation", (False, True))
+@pytest.mark.parametrize("channel", ("api", "dashboard"))
 def test_postgres_cancellation_during_guard_stops_before_next_operation(
-    reserved: tuple[Asset, WebTarget, ScanRun, object], monkeypatch: pytest.MonkeyPatch
+    reserved: tuple[Asset, WebTarget, ScanRun, object], monkeypatch: pytest.MonkeyPatch,
+    project_isolation: bool, channel: str,
 ) -> None:
     if connection.vendor != "postgresql":
         pytest.skip("Requires PostgreSQL row locks")
-    _, _, scan, actor = reserved
+    asset, _, scan, actor = reserved
+    if project_isolation:
+        admin = get_user_model().objects.create_superuser(username="cancel-project-admin")
+        project = Project.objects.create(name="Cancel project")
+        group = Group.objects.create(name="cancel-project-operators")
+        actor.groups.add(group)
+        asset.project = project
+        asset.save(update_fields=["project"])
+        set_group_grant(
+            actor_id=admin.pk, project_id=project.pk, group_id=group.pk,
+            can_read=True, can_operate=True, can_export_sbom=False,
+        )
+        ConfigurationState.objects.update_or_create(
+            pk=1, defaults={"overrides": {"access.project_isolation_enabled": True}}
+        )
     ready = threading.Event()
     release = threading.Event()
     results: list[ScanRun] = []
@@ -161,7 +182,7 @@ def test_postgres_cancellation_during_guard_stops_before_next_operation(
         except Exception as error:
             errors.append(error)
         finally:
-            close_old_connections()
+            connection.close()
 
     monkeypatch.setattr(web_scans, "probe_target", probe)
     thread = threading.Thread(target=worker)
@@ -170,14 +191,64 @@ def test_postgres_cancellation_during_guard_stops_before_next_operation(
         assert ready.wait(5)
         api = APIClient()
         api.force_authenticate(actor)
-        response = api.post(f"/api/scans/{scan.pk}/cancel-web/", {"confirm": True}, format="json")
-        assert response.status_code == 202
+        if project_isolation:
+            set_group_grant(
+                actor_id=admin.pk, project_id=project.pk, group_id=group.pk,
+                can_read=True, can_operate=False, can_export_sbom=False,
+            )
+            denied = api.post(f"/api/scans/{scan.pk}/cancel-web/", {"confirm": True}, format="json")
+            assert denied.status_code == 403
+            set_group_grant(
+                actor_id=admin.pk, project_id=project.pk, group_id=group.pk,
+                can_read=True, can_operate=True, can_export_sbom=False,
+            )
+        if channel == "api":
+            response = api.post(
+                f"/api/scans/{scan.pk}/cancel-web/", {"confirm": True}, format="json"
+            )
+            assert response.status_code == 202
+        else:
+            dashboard = Client()
+            dashboard.force_login(actor)
+            response = dashboard.post(f"/history/{scan.pk}/cancel/", {"confirm": "true"})
+            assert response.status_code == 302
+        scan.refresh_from_db()
+        assert scan.metadata["cancel_requested_by_user_id"] == actor.pk
     finally:
         release.set()
         thread.join(10)
     assert not thread.is_alive() and not errors
     assert results[0].status == ScanRun.Status.CANCELLED
     assert not Finding.objects.filter(scan_run=scan).exists()
+
+
+@pytest.mark.parametrize(("scanner", "endpoint"), [
+    ("web-posture", "cancel-web"), ("tcp-inventory", "cancel-ip"),
+])
+@pytest.mark.parametrize("can_operate", (False, True))
+def test_running_cancellation_rechecks_project_operator_grant(
+    scanner: str, endpoint: str, can_operate: bool,
+) -> None:
+    actor = get_user_model().objects.create_user(username="project-cancel-operator")
+    group = Group.objects.create(name="project-cancel-group")
+    actor.groups.add(group)
+    project = Project.objects.create(name="Project with scan")
+    ProjectGroupGrant.objects.create(
+        project=project, group=group, can_read=True, can_operate=can_operate,
+    )
+    kind = Asset.Kind.WEB_SERVICE if scanner == "web-posture" else Asset.Kind.IP_ADDRESS
+    asset = Asset.objects.create(name="Scoped asset", kind=kind, project=project)
+    scan = ScanRun.objects.create(asset=asset, scanner_name=scanner, status=ScanRun.Status.RUNNING)
+    ConfigurationState.objects.update_or_create(
+        pk=1, defaults={"overrides": {"access.project_isolation_enabled": True}}
+    )
+    api = APIClient()
+    api.force_authenticate(actor)
+    response = api.post(f"/api/scans/{scan.pk}/{endpoint}/", {"confirm": True}, format="json")
+
+    assert response.status_code == (202 if can_operate else 403)
+    scan.refresh_from_db()
+    assert scan.metadata.get("cancel_requested_by_user_id") == (actor.pk if can_operate else None)
 
 
 def test_queued_web_cancellation_requires_confirmation_and_is_audited(

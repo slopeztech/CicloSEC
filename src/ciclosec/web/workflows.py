@@ -14,6 +14,7 @@ from django.db.models import Q
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
@@ -38,9 +39,9 @@ from ciclosec.workflows.services import (
 
 
 class WorkflowForm(forms.Form):
-    name = forms.CharField(label="Nombre", max_length=255)
+    name = forms.CharField(label=gettext_lazy("Name"), max_length=255)
     alias = forms.CharField(label="Alias", max_length=64)
-    project = forms.ModelChoiceField(label="Proyecto", queryset=Project.objects.none())
+    project = forms.ModelChoiceField(label=gettext_lazy("Project"), queryset=Project.objects.none())
     definition = forms.JSONField(widget=forms.HiddenInput())
     revision = forms.IntegerField(required=False, min_value=1, widget=forms.HiddenInput())
 
@@ -55,7 +56,7 @@ class WorkflowForm(forms.Form):
     def clean_definition(self) -> dict[str, object]:
         definition = self.cleaned_data["definition"]
         if not isinstance(definition, dict):
-            raise forms.ValidationError("La definición del flujo no es válida.")
+            raise forms.ValidationError(gettext("The workflow definition is invalid."))
         steps = definition.get("steps")
         if isinstance(steps, list):
             for step in steps:
@@ -66,7 +67,7 @@ class WorkflowForm(forms.Form):
                     and step.get("provider") not in SUPPORTED_PROVIDERS
                 ):
                     raise forms.ValidationError(
-                        "Selecciona un proveedor de inteligencia disponible."
+                        gettext("Select an available intelligence provider.")
                     )
         return definition
 
@@ -164,7 +165,7 @@ def workflow_edit(request: HttpRequest, pk: int | None = None) -> HttpResponse:
     form = WorkflowForm(request.POST or None, initial=initial)
     if request.method == "POST" and form.is_valid():
         if workflow is not None and form.cleaned_data["revision"] is None:
-            form.add_error(None, "Falta la versión del flujo. Recarga la página.")
+            form.add_error(None, gettext("The workflow version is missing. Reload the page."))
         else:
             try:
                 save_workflow(
@@ -177,10 +178,12 @@ def workflow_edit(request: HttpRequest, pk: int | None = None) -> HttpResponse:
                     expected_revision=form.cleaned_data["revision"],
                 )
             except (PermissionDenied, ValidationError, Workflow.DoesNotExist):
-                form.add_error(None, "Revisa los datos, el proyecto, los pasos y la versión.")
+                form.add_error(
+                    None, gettext("Check the details, project, steps and version.")
+                )
             else:
                 messages.success(
-                    request, "Flujo guardado. La nueva versión requiere aprobación CI."
+                    request, gettext("Workflow saved. The new version requires CI approval.")
                 )
                 return redirect("workflows")
     raw_definition = form["definition"].value()
@@ -253,9 +256,13 @@ def workflow_run(request: HttpRequest, pk: int) -> HttpResponse:
             secret_values=secret_values,
         )
     except (ValueError, ValidationError, PermissionDenied, ObjectDoesNotExist, WorkflowSecretError):
-        messages.error(request, "No se pudo iniciar: revisa la confirmación, versión y alcance.")
+        messages.error(
+            request, gettext("Could not start: check the confirmation, version and scope.")
+        )
     else:
-        messages.success(request, "Ejecución creada. El worker la procesará con Beat activo.")
+        messages.success(
+            request, gettext("Run created. The worker will process it with Beat active.")
+        )
     return redirect("workflows")
 
 
@@ -265,7 +272,7 @@ def workflow_run(request: HttpRequest, pk: int) -> HttpResponse:
 def workflow_schedule(request: HttpRequest, pk: int) -> HttpResponse:
     actor_id = _admin(request)
     if request.POST.get("confirm") != "on":
-        messages.error(request, "Confirma el cambio de programación.")
+        messages.error(request, gettext("Confirm the scheduling change."))
         return redirect("workflows")
     if "disable_schedule" in request.POST:
         interval_minutes = None
@@ -284,17 +291,20 @@ def workflow_schedule(request: HttpRequest, pk: int) -> HttpResponse:
     except (PermissionDenied, ValidationError, Workflow.DoesNotExist):
         messages.error(
             request,
-            "No se pudo programar: usa 5-10080 minutos y revisa el estado "
-            "del proyecto y los secretos.",
+            gettext(
+                "Could not schedule: use 5-10080 minutes and check the project "
+                "and secrets status."
+            ),
         )
     else:
         if interval_minutes is None:
-            messages.success(request, "Ejecución recurrente desactivada.")
+            messages.success(request, gettext("Recurring execution disabled."))
         else:
             messages.success(
                 request,
-                "Ejecución recurrente guardada para la versión actual. Los "
-                "periodos perdidos se omiten.",
+                gettext(
+                    "Recurring execution saved for the current version. Missed periods are skipped."
+                ),
             )
     return redirect("workflows")
 
@@ -313,11 +323,13 @@ def workflow_approve_ci(request: HttpRequest, pk: int) -> HttpResponse:
         version = workflow.versions.get(number=revision)
         approve_ci_workflow(actor_id=actor_id, version_id=version.pk, identity_id=identity_id)
     except (ValueError, ValidationError, PermissionDenied, WorkflowVersion.DoesNotExist):
-        messages.error(request, "No se pudo aprobar: revisa la identidad y la versión actual.")
+        messages.error(
+            request, gettext("Could not approve: check the identity and current version.")
+        )
     except ObjectDoesNotExist:
-        messages.error(request, "La identidad CI no existe.")
+        messages.error(request, gettext("The CI identity does not exist."))
     else:
-        messages.success(request, "Aprobación CI registrada para esta versión y credencial.")
+        messages.success(request, gettext("CI approval recorded for this version and credential."))
     return redirect("workflows")
 
 
@@ -328,14 +340,18 @@ def workflow_mark_uncertain(request: HttpRequest, run_id: int, step_id: str) -> 
     actor_id = _admin(request)
     get_object_or_404(WorkflowRun, pk=run_id)
     if request.POST.get("confirm") != "on":
-        messages.error(request, "Confirma que deseas detener el paso sin repetirlo.")
+        messages.error(
+            request, gettext("Confirm that you want to stop the step without retrying it.")
+        )
     else:
         try:
             mark_step_uncertain(actor_id=actor_id, run_id=run_id, step_id=step_id)
         except (ValidationError, ObjectDoesNotExist):
-            messages.error(request, "El paso ya no está en ejecución.")
+            messages.error(request, gettext("The step is no longer running."))
         else:
-            messages.success(request, "Paso marcado como incierto; no se repetirá automáticamente.")
+            messages.success(
+                request, gettext("Step marked as uncertain; it will not be retried automatically.")
+            )
     return redirect("workflows")
 
 
@@ -348,7 +364,7 @@ def workflow_report(request: HttpRequest, run_id: int, step_id: str) -> HttpResp
     try:
         report = get_workflow_report(actor_id=actor_id, run_id=run_id, step_id=step_id)
     except (WorkflowReportArtifact.DoesNotExist, ValidationError):
-        return HttpResponse("El informe no está disponible o ha caducado.", status=404)
+        return HttpResponse(gettext("The report is unavailable or has expired."), status=404)
     response = HttpResponse(report.content, content_type=report.content_type)
     response["Content-Disposition"] = f'attachment; filename="flujo-{run_id}.{report.extension}"'
     response["X-Content-Type-Options"] = "nosniff"

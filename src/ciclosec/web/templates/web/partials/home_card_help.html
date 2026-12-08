@@ -1,4 +1,5 @@
+{% load i18n %}
 <details class="card-help">
-  <summary aria-label="Ayuda: {{ title }}" title="Ayuda: {{ title }}"><svg class="icon" aria-hidden="true"><use href="#icon-help"></use></svg></summary>
+  <summary aria-label="{% blocktranslate %}Help: {{ title }}{% endblocktranslate %}" title="{% blocktranslate %}Help: {{ title }}{% endblocktranslate %}"><svg class="icon" aria-hidden="true"><use href="#icon-help"></use></svg></summary>
   <div class="card-help__content">{{ description }}</div>
 </details>

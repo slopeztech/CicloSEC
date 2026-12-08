@@ -1,13 +1,28 @@
 {% extends "web/base.html" %}
-{% load static %}
-{% block title %}Editor de flujos · CicloSec{% endblock %}
+{% load static i18n %}
+{% block title %}{% translate "Workflow editor" %} · CicloSec{% endblock %}
 {% block extra_styles %}<link rel="stylesheet" href="{% static 'web/workflows.css' %}?v=20261207-4">{% endblock %}
 {% block content %}
-  {% include "web/partials/page_heading.html" with eyebrow="Automatización" title="Editor de flujos" description="Añade pasos, dependencias y condiciones; no incluyas secretos." only %}
-  <section class="panel" data-card-title="Definición del flujo" data-card-help="Define los datos del flujo y sus pasos. El servidor valida dependencias y permisos al guardar; no incluyas valores secretos.">
-    <p class="field-help">Disponible: escaneos, inteligencia, informes, políticas, gestión de cuentas y secretos. Las operaciones de secretos requieren gestores habilitados y permisos específicos; los valores no se guardan en la definición.</p>
-    <noscript><p class="notice notice--error">El editor visual necesita JavaScript.</p></noscript>
-    <form method="post" id="workflow-editor">
+  {% translate "Automation" as heading_eyebrow %}
+  {% translate "Workflow editor" as heading_title %}
+  {% translate "Add steps, dependencies and conditions; do not include secrets." as heading_description %}
+  {% include "web/partials/page_heading.html" with eyebrow=heading_eyebrow title=heading_title description=heading_description only %}
+  <section class="panel" data-card-title="{% translate 'Workflow definition' %}" data-card-help="{% translate 'Define the workflow details and steps. The server validates dependencies and permissions on save; do not include secret values.' %}">
+    <p class="field-help">{% translate "Available: scans, intelligence, reports, policies, account and secret management. Secret operations require enabled managers and specific permissions; values are not stored in the definition." %}</p>
+    <noscript><p class="notice notice--error">{% translate "The visual editor requires JavaScript." %}</p></noscript>
+    <form method="post" id="workflow-editor"
+      data-preview-empty="{% translate 'Add a step to preview the workflow.' %}"
+      data-no-id="{% translate '(no identifier)' %}"
+      data-after="{% translate 'After: {names}' %}"
+      data-no-dependencies="{% translate 'No dependencies' %}"
+      data-no-user="{% translate '(no user)' %}"
+      data-no-account="{% translate '(account unavailable)' %}"
+      data-no-manager="{% translate '(manager unavailable)' %}"
+      data-no-name="{% translate '(no name)' %}"
+      data-condition="{% translate 'If {step} finishes with status {status}' %}"
+      data-succeeded="{% translate 'succeeded' %}"
+      data-failed="{% translate 'failed' %}"
+      data-add-step-required="{% translate 'Add at least one step.' %}">
       {% csrf_token %}
       {{ form.non_field_errors }}
       {% for field in form %}
@@ -16,51 +31,51 @@
           <label class="form-field">{{ field.label }} {{ field }} {{ field.errors }}</label>
         {% endif %}
       {% endfor %}
-      {% if workflow %}<p class="field-help">El proyecto no se puede cambiar al editar. Guardar crea una nueva versión.</p>{% endif %}
-      <h2>Pasos</h2>
-      <p class="field-help">Los pasos sin dependencias pueden ejecutarse en paralelo. Separa los identificadores de dependencias con comas.</p>
-      <section class="workflow-preview" aria-labelledby="workflow-preview-title" data-card-help="Vista previa de acciones, dependencias y condiciones; el servidor valida la definición al guardar.">
-        <h3 id="workflow-preview-title">Vista del flujo</h3>
-        <p class="field-help">La vista se actualiza al editar los pasos. El servidor valida las dependencias al guardar.</p>
+      {% if workflow %}<p class="field-help">{% translate "The project cannot be changed while editing. Saving creates a new version." %}</p>{% endif %}
+      <h2>{% translate "Steps" %}</h2>
+      <p class="field-help">{% translate "Steps without dependencies can run in parallel. Separate dependency identifiers with commas." %}</p>
+      <section class="workflow-preview" aria-labelledby="workflow-preview-title" data-card-help="{% translate 'Preview actions, dependencies and conditions; the server validates the definition on save.' %}">
+        <h3 id="workflow-preview-title">{% translate "Workflow preview" %}</h3>
+        <p class="field-help">{% translate "The preview updates as steps are edited. The server validates dependencies on save." %}</p>
         <div id="workflow-preview" class="workflow-preview__steps" aria-live="polite"></div>
       </section>
       <div id="workflow-steps"></div>
-      <button class="button button--secondary" id="add-workflow-step" type="button">Añadir paso</button>
-      <button class="button button--primary" id="save-workflow" type="submit" disabled>Guardar flujo</button>
-      <a class="button button--quiet" href="{% url 'workflows' %}">Cancelar</a>
+      <button class="button button--secondary" id="add-workflow-step" type="button">{% translate "Add step" %}</button>
+      <button class="button button--primary" id="save-workflow" type="submit" disabled>{% translate "Save workflow" %}</button>
+      <a class="button button--quiet" href="{% url 'workflows' %}">{% translate "Cancel" %}</a>
     </form>
   </section>
   <template id="workflow-step-template">
     <fieldset class="panel workflow-step">
-      <legend class="visually-hidden">Paso</legend>
+      <legend class="visually-hidden">{% translate "Step" %}</legend>
       <header class="card-header">
-        <h3>Paso</h3>
+        <h3>{% translate "Step" %}</h3>
         <details class="card-help">
-          <summary aria-label="Ayuda: Paso" title="Ayuda: Paso"><svg class="icon" aria-hidden="true"><use href="#icon-help"></use></svg></summary>
-          <div class="card-help__content">Define la acción, sus dependencias y condiciones. Los pasos sin dependencias pueden ejecutarse en paralelo.</div>
+          <summary aria-label="{% translate 'Help: Step' %}" title="{% translate 'Help: Step' %}"><svg class="icon" aria-hidden="true"><use href="#icon-help"></use></svg></summary>
+          <div class="card-help__content">{% translate "Define the action, its dependencies and conditions. Steps without dependencies can run in parallel." %}</div>
         </details>
       </header>
-      <label class="form-field">Identificador <input data-field="id" required maxlength="64" pattern="[a-z][a-z0-9_\-]*"></label>
-      <label class="form-field">Acción
+      <label class="form-field">{% translate "Identifier" %} <input data-field="id" required maxlength="64" pattern="[a-z][a-z0-9_\-]*"></label>
+      <label class="form-field">{% translate "Action" %}
         <select data-field="action">
-          <option value="scan">Escanear activo</option>
-          <option value="sync_intelligence">Actualizar inteligencia</option>
-          <option value="report">Generar informe</option>
-          <option value="evaluate_policy">Evaluar políticas</option>
-          <option value="create_user">Crear usuario</option>
-          <option value="set_user_active">Activar o desactivar usuario</option>
-          <option value="manage_secret">Gestionar secreto</option>
+          <option value="scan">{% translate "Scan asset" %}</option>
+          <option value="sync_intelligence">{% translate "Update intelligence" %}</option>
+          <option value="report">{% translate "Generate report" %}</option>
+          <option value="evaluate_policy">{% translate "Evaluate policies" %}</option>
+          <option value="create_user">{% translate "Create user" %}</option>
+          <option value="set_user_active">{% translate "Activate or deactivate user" %}</option>
+          <option value="manage_secret">{% translate "Manage secret" %}</option>
         </select>
       </label>
       <div data-action="scan">
-        <label class="form-field">Activo <select data-field="scan_asset">
-          <option value="">Selecciona un activo</option>
+        <label class="form-field">{% translate "Asset" %} <select data-field="scan_asset">
+          <option value="">{% translate "Select an asset" %}</option>
           {% for asset in assets %}<option value="{{ asset.pk }}" data-project="{{ asset.project_id }}">{{ asset.name }} · {{ asset.project.name }}</option>{% endfor %}
         </select></label>
-        <p class="field-help">Opcional para repositorios: usa una credencial autorizada desde un gestor. Si lo dejas vacío, se usa la variable configurada en el activo.</p>
-        <label class="form-field">Gestor de credencial del repositorio <select data-field="credential_secret_provider">
-          <option value="">Usar credencial del activo</option>
-          <option value="environment">Variable de entorno autorizada</option>
+        <p class="field-help">{% translate "Optional for repositories: use an authorized credential from a manager. If left blank, the variable configured on the asset is used." %}</p>
+        <label class="form-field">{% translate "Repository credential manager" %} <select data-field="credential_secret_provider">
+          <option value="">{% translate "Use asset credential" %}</option>
+          <option value="environment">{% translate "Authorized environment variable" %}</option>
           {% for provider in secret_providers %}
             {% if provider == "hashicorp_vault" %}<option value="{{ provider }}">HashiCorp Vault</option>
             {% elif provider == "aws_secrets_manager" %}<option value="{{ provider }}">AWS Secrets Manager</option>
@@ -68,40 +83,40 @@
             {% elif provider == "google_secret_manager" %}<option value="{{ provider }}">Google Secret Manager</option>{% endif %}
           {% endfor %}
         </select></label>
-        <label class="form-field">Nombre o ruta de la credencial <input data-field="credential_secret_name" maxlength="256"></label>
+        <label class="form-field">{% translate "Credential name or path" %} <input data-field="credential_secret_name" maxlength="256"></label>
       </div>
       <div data-action="sync_intelligence">
-        <label class="form-field">Proveedor <select data-field="provider">
-          <option value="">Selecciona un proveedor</option>
-          <option value="all">Todos los proveedores</option>
+        <label class="form-field">{% translate "Provider" %} <select data-field="provider">
+          <option value="">{% translate "Select a provider" %}</option>
+          <option value="all">{% translate "All providers" %}</option>
           <option value="nvd">NVD</option><option value="osv">OSV</option><option value="github_advisories">GitHub Advisories</option><option value="cisa_kev">CISA KEV</option><option value="epss">EPSS</option>
           <option value="debian_osv">Debian (OSV)</option><option value="ubuntu_osv">Ubuntu (OSV)</option><option value="redhat_osv">Red Hat (OSV)</option><option value="alpine_osv">Alpine (OSV)</option>
         </select></label>
       </div>
       <div data-action="create_user">
-        <p class="field-help">Las cuentas son globales y se crean sin contraseña utilizable. Un administrador debe establecerla después. CI y MCP requieren permisos adicionales.</p>
-        <label class="form-field">Nombre de usuario <input data-field="username" maxlength="150" autocomplete="off"></label>
-        <label class="form-field">Rol <select data-field="role">
-          <option value="standard">Usuario estándar</option><option value="staff">Personal</option><option value="superuser">Superadministrador</option>
+        <p class="field-help">{% translate "Accounts are global and are created without a usable password. An administrator must set one later. CI and MCP require additional permissions." %}</p>
+        <label class="form-field">{% translate "Username" %} <input data-field="username" maxlength="150" autocomplete="off"></label>
+        <label class="form-field">{% translate "Role" %} <select data-field="role">
+          <option value="standard">{% translate "Standard user" %}</option><option value="staff">{% translate "Staff" %}</option><option value="superuser">{% translate "Superuser" %}</option>
         </select></label>
       </div>
       <div data-action="set_user_active">
-        <p class="field-help">Las cuentas son globales. Se respetan las protecciones del último administrador y no puedes desactivar al operador del flujo. CI y MCP requieren permisos adicionales.</p>
-        <label class="form-field">Cuenta <select data-field="user_id">
-          <option value="">Selecciona una cuenta</option>
+        <p class="field-help">{% translate "Accounts are global. Last-administrator protections are enforced and you cannot deactivate the workflow operator. CI and MCP require additional permissions." %}</p>
+        <label class="form-field">{% translate "Account" %} <select data-field="user_id">
+          <option value="">{% translate "Select an account" %}</option>
           {% for account in accounts %}<option value="{{ account.pk }}">{{ account.username }} (#{{ account.pk }})</option>{% endfor %}
         </select></label>
-        <label class="form-field">Estado <select data-field="user_active">
-          <option value="true">Activar</option><option value="false">Desactivar</option>
+        <label class="form-field">{% translate "Status" %} <select data-field="user_active">
+          <option value="true">{% translate "Activate" %}</option><option value="false">{% translate "Deactivate" %}</option>
         </select></label>
       </div>
       <div data-action="manage_secret">
-        <p class="field-help">Los secretos nunca aparecen en el historial, informes ni respuestas MCP/CI. Las operaciones externas no siempre son reversibles; eliminar en AWS usa siete días de recuperación.</p>
-        <label class="form-field">Operación <select data-field="secret_operation">
-          <option value="set">Crear o actualizar</option><option value="copy">Copiar entre gestores</option><option value="delete">Eliminar</option>
+        <p class="field-help">{% translate "Secrets never appear in history, reports or MCP/CI responses. External operations are not always reversible; AWS deletion uses a seven-day recovery period." %}</p>
+        <label class="form-field">{% translate "Operation" %} <select data-field="secret_operation">
+          <option value="set">{% translate "Create or update" %}</option><option value="copy">{% translate "Copy between managers" %}</option><option value="delete">{% translate "Delete" %}</option>
         </select></label>
-        <label class="form-field">Gestor de destino <select data-field="secret_provider">
-          <option value="">Selecciona un gestor habilitado</option>
+        <label class="form-field">{% translate "Destination manager" %} <select data-field="secret_provider">
+          <option value="">{% translate "Select an enabled manager" %}</option>
           {% for provider in secret_providers %}
             {% if provider == "hashicorp_vault" %}<option value="{{ provider }}">HashiCorp Vault</option>
             {% elif provider == "aws_secrets_manager" %}<option value="{{ provider }}">AWS Secrets Manager</option>
@@ -109,20 +124,20 @@
             {% elif provider == "google_secret_manager" %}<option value="{{ provider }}">Google Secret Manager</option>{% endif %}
           {% endfor %}
         </select></label>
-        <label class="form-field">Nombre o ruta <input data-field="secret_name" maxlength="256"></label>
+        <label class="form-field">{% translate "Name or path" %} <input data-field="secret_name" maxlength="256"></label>
         <div data-secret-operation="set">
-          <label class="form-field">Origen del valor <select data-field="secret_value_source">
-            <option value="input">Valor efímero al ejecutar</option><option value="environment">Variable de entorno autorizada</option>
+          <label class="form-field">{% translate "Value source" %} <select data-field="secret_value_source">
+            <option value="input">{% translate "Ephemeral value at execution" %}</option><option value="environment">{% translate "Authorized environment variable" %}</option>
           </select></label>
-          <label class="form-field" data-secret-value-source="input">Clave del valor efímero <input data-field="secret_input_key" maxlength="64" pattern="[a-z][a-z0-9_\-]*"></label>
-          <label class="form-field" data-secret-value-source="environment">Variable autorizada <select data-field="secret_environment_variable">
-            <option value="">Selecciona una variable autorizada</option>
+          <label class="form-field" data-secret-value-source="input">{% translate "Ephemeral value key" %} <input data-field="secret_input_key" maxlength="64" pattern="[a-z][a-z0-9_\-]*"></label>
+          <label class="form-field" data-secret-value-source="environment">{% translate "Authorized variable" %} <select data-field="secret_environment_variable">
+            <option value="">{% translate "Select an authorized variable" %}</option>
             {% for environment_name in secret_environment_names %}<option value="{{ environment_name }}">{{ environment_name }}</option>{% endfor %}
           </select></label>
         </div>
         <div data-secret-operation="copy">
-          <label class="form-field">Gestor de origen <select data-field="secret_source_provider">
-            <option value="environment">Variable de entorno autorizada</option>
+          <label class="form-field">{% translate "Source manager" %} <select data-field="secret_source_provider">
+            <option value="environment">{% translate "Authorized environment variable" %}</option>
             {% for provider in secret_providers %}
               {% if provider == "hashicorp_vault" %}<option value="{{ provider }}">HashiCorp Vault</option>
               {% elif provider == "aws_secrets_manager" %}<option value="{{ provider }}">AWS Secrets Manager</option>
@@ -130,54 +145,54 @@
               {% elif provider == "google_secret_manager" %}<option value="{{ provider }}">Google Secret Manager</option>{% endif %}
             {% endfor %}
           </select></label>
-          <label class="form-field">Nombre de origen <input data-field="secret_source_name" maxlength="256"></label>
+          <label class="form-field">{% translate "Source name" %} <input data-field="secret_source_name" maxlength="256"></label>
         </div>
         <div data-secret-operation="delete">
-          <label class="form-field">Escribe el nombre o la ruta exacta para autorizar su eliminación <input data-field="secret_confirm_name" maxlength="256" autocomplete="off"></label>
+          <label class="form-field">{% translate "Enter the exact name or path to authorize its deletion" %} <input data-field="secret_confirm_name" maxlength="256" autocomplete="off"></label>
         </div>
       </div>
       <div data-action="evaluate_policy">
-        <label class="form-field">Origen del escaneo <select data-field="policy_scope">
-          <option value="scan">Escaneo existente</option><option value="step">Paso de escaneo anterior</option>
+        <label class="form-field">{% translate "Scan source" %} <select data-field="policy_scope">
+          <option value="scan">{% translate "Existing scan" %}</option><option value="step">{% translate "Previous scan step" %}</option>
         </select></label>
-        <label class="form-field" data-policy-scope="scan">Escaneo <select data-field="policy_scan">
-          <option value="">Selecciona un escaneo</option>
+        <label class="form-field" data-policy-scope="scan">{% translate "Scan" %} <select data-field="policy_scan">
+          <option value="">{% translate "Select a scan" %}</option>
           {% for scan in scans %}<option value="{{ scan.pk }}" data-project="{{ scan.asset.project_id }}">#{{ scan.pk }} · {{ scan.asset.name }} · {{ scan.created_at }}</option>{% endfor %}
         </select></label>
-        <label class="form-field" data-policy-scope="step">Identificador del paso de escaneo <input data-field="policy_step" maxlength="64"></label>
-        <p class="field-help">El paso falla si el resultado coincide con alguna opción seleccionada. Sin selección, solo evalúa; un resultado desconocido no equivale a correcto.</p>
-        <label class="form-field form-field--check"><input type="checkbox" data-policy-fail="fail"> Fallar si hay incumplimiento</label>
-        <label class="form-field form-field--check"><input type="checkbox" data-policy-fail="warn"> Fallar si hay advertencia</label>
-        <label class="form-field form-field--check"><input type="checkbox" data-policy-fail="unknown"> Fallar si el resultado es desconocido</label>
-        <label class="form-field form-field--check"><input type="checkbox" data-policy-fail="pass"> Fallar si el resultado es correcto</label>
+        <label class="form-field" data-policy-scope="step">{% translate "Scan step identifier" %} <input data-field="policy_step" maxlength="64"></label>
+        <p class="field-help">{% translate "The step fails if the result matches a selected option. Without a selection it only evaluates; an unknown result does not mean success." %}</p>
+        <label class="form-field form-field--check"><input type="checkbox" data-policy-fail="fail"> {% translate "Fail on non-compliance" %}</label>
+        <label class="form-field form-field--check"><input type="checkbox" data-policy-fail="warn"> {% translate "Fail on warning" %}</label>
+        <label class="form-field form-field--check"><input type="checkbox" data-policy-fail="unknown"> {% translate "Fail on unknown result" %}</label>
+        <label class="form-field form-field--check"><input type="checkbox" data-policy-fail="pass"> {% translate "Fail on passing result" %}</label>
       </div>
       <div data-action="report">
-        <label class="form-field">Origen del informe <select data-field="report_scope">
-          <option value="asset">Activo</option><option value="scan">Escaneo existente</option><option value="step">Paso de escaneo anterior</option>
+        <label class="form-field">{% translate "Report source" %} <select data-field="report_scope">
+          <option value="asset">{% translate "Asset" %}</option><option value="scan">{% translate "Existing scan" %}</option><option value="step">{% translate "Previous scan step" %}</option>
         </select></label>
-        <label class="form-field" data-scope="asset">Activo <select data-field="report_asset">
-          <option value="">Selecciona un activo</option>
+        <label class="form-field" data-scope="asset">{% translate "Asset" %} <select data-field="report_asset">
+          <option value="">{% translate "Select an asset" %}</option>
           {% for asset in assets %}<option value="{{ asset.pk }}" data-project="{{ asset.project_id }}">{{ asset.name }} · {{ asset.project.name }}</option>{% endfor %}
         </select></label>
-        <label class="form-field" data-scope="scan">Escaneo <select data-field="report_scan">
-          <option value="">Selecciona un escaneo</option>
+        <label class="form-field" data-scope="scan">{% translate "Scan" %} <select data-field="report_scan">
+          <option value="">{% translate "Select a scan" %}</option>
           {% for scan in scans %}<option value="{{ scan.pk }}" data-project="{{ scan.asset.project_id }}">#{{ scan.pk }} · {{ scan.asset.name }} · {{ scan.created_at }}</option>{% endfor %}
         </select></label>
-        <label class="form-field" data-scope="step">Identificador del paso de escaneo <input data-field="report_step" maxlength="64"></label>
-        <label class="form-field">Formato <select data-field="format">
+        <label class="form-field" data-scope="step">{% translate "Scan step identifier" %} <input data-field="report_step" maxlength="64"></label>
+        <label class="form-field">{% translate "Format" %} <select data-field="format">
           <option value="html">HTML</option><option value="pdf">PDF</option><option value="json">JSON</option><option value="csv">CSV</option><option value="xlsx">XLSX</option><option value="markdown">Markdown</option><option value="sarif">SARIF</option>
         </select></label>
-        <label class="form-field form-field--check"><input type="checkbox" data-field="include_packages"> Incluir paquetes (HTML, PDF, Markdown o XLSX)</label>
-        <label class="form-field form-field--check"><input type="checkbox" data-field="include_evidence"> Incluir evidencias</label>
-        <label class="form-field form-field--check"><input type="checkbox" data-field="include_licenses"> Incluir licencias</label>
-        <label class="form-field form-field--check"><input type="checkbox" data-field="include_project_metrics"> Incluir métricas</label>
+        <label class="form-field form-field--check"><input type="checkbox" data-field="include_packages"> {% translate "Include packages (HTML, PDF, Markdown or XLSX)" %}</label>
+        <label class="form-field form-field--check"><input type="checkbox" data-field="include_evidence"> {% translate "Include evidence" %}</label>
+        <label class="form-field form-field--check"><input type="checkbox" data-field="include_licenses"> {% translate "Include licenses" %}</label>
+        <label class="form-field form-field--check"><input type="checkbox" data-field="include_project_metrics"> {% translate "Include metrics" %}</label>
       </div>
-      <label class="form-field">Depende de <input data-field="depends_on" placeholder="paso_1, paso_2"></label>
-      <label class="form-field">Condición: identificador de un paso anterior (opcional) <input data-field="condition_step" maxlength="64"></label>
-      <label class="form-field">Estado requerido <select data-field="condition_status"><option value="succeeded">Correcto</option><option value="failed">Fallido</option></select></label>
-      <label class="form-field">Reintentos confirmados <input data-field="retries" type="number" value="0" min="0" max="3"></label>
-      <label class="form-field form-field--check"><input type="checkbox" data-field="continue_on_error"> Continuar tras un error</label>
-      <div class="card-footer"><button class="button button--quiet" type="button" data-remove-step>Quitar paso</button></div>
+      <label class="form-field">{% translate "Depends on" %} <input data-field="depends_on" placeholder="paso_1, paso_2"></label>
+      <label class="form-field">{% translate "Condition: identifier of a previous step (optional)" %} <input data-field="condition_step" maxlength="64"></label>
+      <label class="form-field">{% translate "Required status" %} <select data-field="condition_status"><option value="succeeded">{% translate "Succeeded" %}</option><option value="failed">{% translate "Failed" %}</option></select></label>
+      <label class="form-field">{% translate "Confirmed retries" %} <input data-field="retries" type="number" value="0" min="0" max="3"></label>
+      <label class="form-field form-field--check"><input type="checkbox" data-field="continue_on_error"> {% translate "Continue after an error" %}</label>
+      <div class="card-footer"><button class="button button--quiet" type="button" data-remove-step>{% translate "Remove step" %}</button></div>
     </fieldset>
   </template>
   {{ initial_definition|json_script:"workflow-initial-definition" }}

@@ -1,78 +1,82 @@
 {% extends "web/base.html" %}
+{% load i18n %}
 {% block title %}SBOM · CicloSec{% endblock %}
 {% block content %}
-  {% include "web/partials/page_heading.html" with eyebrow="Inventario de software" title="SBOM" description="Consulta los componentes normalizados del último inventario o de un escaneo concreto." only %}
-  {% if request.user.is_superuser %}<p><a href="{% url 'sbom-imports' %}">Administrar importaciones SBOM</a></p>{% endif %}
-  {% if request.user.is_superuser %}<p><a href="{% url 'admin:inventory_licensegroup_changelist' %}">Administrar grupos de licencias</a></p>{% endif %}
-  <section class="panel data-panel" data-card-title="Inventario SBOM" data-card-help="Selecciona un activo o escaneo para consultar componentes, servicios y licencias del inventario disponible.">
+  {% translate "Software inventory" as heading_eyebrow %}
+  {% translate "Review normalized components from the latest inventory or a specific scan." as heading_description %}
+  {% include "web/partials/page_heading.html" with eyebrow=heading_eyebrow title="SBOM" description=heading_description only %}
+  {% if request.user.is_superuser %}<p><a href="{% url 'sbom-imports' %}">{% translate "Manage SBOM imports" %}</a></p>{% endif %}
+  {% if request.user.is_superuser %}<p><a href="{% url 'admin:inventory_licensegroup_changelist' %}">{% translate "Manage license groups" %}</a></p>{% endif %}
+  <section class="panel data-panel" data-card-title="{% translate 'SBOM inventory' %}" data-card-help="{% translate 'Select an asset or scan to review components, services and licenses in the available inventory.' %}">
     <form class="filter-form" method="get">
       {% include "web/partials/form_fields.html" with form=form only %}
-      <button class="button button--primary" type="submit">Consultar inventario</button>
+      <button class="button button--primary" type="submit">{% translate "View inventory" %}</button>
     </form>
     {% if result %}
       {% if result.sbom_format %}
-        <p class="panel-subtitle">{{ result.sbom_format|upper }} · Escaneo #{{ result.scan_run_id }} · {{ result.total }} componentes · Generado {{ result.sbom_generated_at|date:"DATETIME_FORMAT" }}</p>
-        {% if can_export_licenses %}<p><a href="{% url 'api-inventory-licenses-export' %}?asset_id={{ result.asset_id }}{% if result.scan_run_id %}&amp;scan_run_id={{ result.scan_run_id }}{% endif %}">Descargar CSV de licencias</a></p>{% endif %}
+        <p class="panel-subtitle">{{ result.sbom_format|upper }} · {% blocktranslate with id=result.scan_run_id %}Scan #{{ id }}{% endblocktranslate %} · {% blocktranslate count count=result.total %}{{ count }} component{% plural %}{{ count }} components{% endblocktranslate %} · {% blocktranslate with date=result.sbom_generated_at|date:"DATETIME_FORMAT" %}Generated {{ date }}{% endblocktranslate %}</p>
+        {% if can_export_licenses %}<p><a href="{% url 'api-inventory-licenses-export' %}?asset_id={{ result.asset_id }}{% if result.scan_run_id %}&amp;scan_run_id={{ result.scan_run_id }}{% endif %}">{% translate "Download license CSV" %}</a></p>{% endif %}
         {% if result.source_status == 'matched' %}
-          <p class="field-help">La referencia coincide con la fuente registrada; el contenido de una rama o etiqueta puede haber cambiado.</p>
+          <p class="field-help">{% translate "The reference matches the registered source; branch or tag contents may have changed." %}</p>
         {% elif result.source_status == 'changed' %}
-          <p class="field-help">El SBOM corresponde a una fuente diferente o ausente. Se conserva como evidencia histórica.</p>
+          <p class="field-help">{% translate "The SBOM corresponds to a different or missing source. It is retained as historical evidence." %}</p>
         {% elif result.source_status == 'unknown' %}
-          <p class="field-help">No se puede verificar la fuente de este SBOM. Se conserva como evidencia histórica.</p>
+          <p class="field-help">{% translate "The source of this SBOM cannot be verified. It is retained as historical evidence." %}</p>
         {% endif %}
         <div class="table-wrap"><table class="data-table">
-          <thead><tr><th>Componente</th><th>Versión</th><th>Ecosistema</th><th>Relación</th><th>Alcance</th></tr></thead>
+          <thead><tr><th>{% translate "Component" %}</th><th>{% translate "Version" %}</th><th>{% translate "Ecosystem" %}</th><th>{% translate "Relationship" %}</th><th>{% translate "Scope" %}</th></tr></thead>
           <tbody>{% for component in result.items %}<tr>
-            <td class="asset-name">{{ component.name }}</td><td>{{ component.version|default:"Desconocida" }}</td>
-            <td>{{ component.ecosystem }}</td><td>{{ component.relationship }}</td><td>{{ component.scope|default:"—" }}</td>
-          </tr>{% empty %}<tr><td class="empty-state" colspan="5">El SBOM existe, pero no contiene componentes. Esto no demuestra que el activo no tenga dependencias.</td></tr>{% endfor %}</tbody>
+            <td class="asset-name">{{ component.name }}</td><td>{% if component.version %}{{ component.version }}{% else %}{% translate "Unknown" %}{% endif %}</td>
+            <td>{{ component.ecosystem }}</td><td>{% if component.relationship == "direct" %}{% translate "Direct dependency" %}{% elif component.relationship == "transitive" %}{% translate "Transitive dependency" %}{% elif component.relationship == "unknown" %}{% translate "Unknown relationship" %}{% else %}{{ component.relationship }}{% endif %}</td><td>{% if component.scope == "required" %}{% translate "Required scope" %}{% elif component.scope == "optional" %}{% translate "Optional scope" %}{% elif component.scope == "excluded" %}{% translate "Excluded scope" %}{% else %}{{ component.scope|default:"—" }}{% endif %}</td>
+          </tr>{% empty %}<tr><td class="empty-state" colspan="5">{% translate "The SBOM exists but contains no components. This does not prove that the asset has no dependencies." %}</td></tr>{% endfor %}</tbody>
         </table></div>
-        {% include "web/partials/pagination.html" with pagination=pagination label="Paginación del SBOM" only %}
-        <h2>Servicios declarados</h2>
+        {% translate "SBOM pagination" as sbom_pagination_label %}
+        {% include "web/partials/pagination.html" with pagination=pagination label=sbom_pagination_label only %}
+        <h2>{% translate "Declared services" %}</h2>
         {% if service_inventory %}
-          <p class="panel-subtitle">{{ service_inventory.total }} servicios{% if service_inventory.total > service_inventory.items|length %} · Se muestran los primeros {{ service_inventory.items|length }}{% endif %}</p>
+          <p class="panel-subtitle">{% blocktranslate count count=service_inventory.total %}{{ count }} service{% plural %}{{ count }} services{% endblocktranslate %}{% if service_inventory.total > service_inventory.items|length %} · {% blocktranslate with count=service_inventory.items|length %}Showing the first {{ count }}{% endblocktranslate %}{% endif %}</p>
           <div class="table-wrap"><table class="data-table">
-            <thead><tr><th>Servicio</th><th>Proveedor</th><th>Versión</th><th>Autenticado</th><th>Frontera de confianza</th><th>Endpoints</th><th>Flujos de datos</th></tr></thead>
+            <thead><tr><th>{% translate "Service" %}</th><th>{% translate "Provider" %}</th><th>{% translate "Version" %}</th><th>{% translate "Authenticated" %}</th><th>{% translate "Trust boundary" %}</th><th>{% translate "Endpoints" %}</th><th>{% translate "Data flows" %}</th></tr></thead>
             <tbody>{% for service in service_inventory.items %}<tr>
               <td class="asset-name">{{ service.name }}{% if service.group %}<br>{{ service.group }}{% endif %}{% if service.description %}<br>{{ service.description }}{% endif %}</td>
               <td>{{ service.provider_name|default:"—" }}</td>
               <td>{{ service.version|default:"—" }}</td>
-              <td>{{ service.authenticated|yesno:"Sí,No,Desconocido" }}</td>
-              <td>{{ service.x_trust_boundary|yesno:"Sí,No,Desconocida" }}</td>
+              <td>{% if service.authenticated == True %}{% translate "Yes" %}{% elif service.authenticated == False %}{% translate "No" %}{% else %}{% translate "Unknown status" %}{% endif %}</td>
+              <td>{% if service.x_trust_boundary == True %}{% translate "Yes" %}{% elif service.x_trust_boundary == False %}{% translate "No" %}{% else %}{% translate "Unknown" %}{% endif %}</td>
               <td>
-                {% if service.endpoints_redacted %}{{ service.endpoint_count }} ocultos{% if can_export_licenses %}<br><a href="/api/inventory/services/?asset_id={{ result.asset_id }}{% if result.scan_run_id %}&amp;scan_run_id={{ result.scan_run_id }}{% endif %}&amp;include_endpoints=true">Consultar URLs</a>{% endif %}{% else %}{% for endpoint in service.endpoints %}{{ endpoint }}{% if not forloop.last %}<br>{% endif %}{% empty %}—{% endfor %}{% endif %}
+                {% if service.endpoints_redacted %}{% blocktranslate count count=service.endpoint_count %}{{ count }} hidden{% plural %}{{ count }} hidden{% endblocktranslate %}{% if can_export_licenses %}<br><a href="/api/inventory/services/?asset_id={{ result.asset_id }}{% if result.scan_run_id %}&amp;scan_run_id={{ result.scan_run_id }}{% endif %}&amp;include_endpoints=true">{% translate "View URLs" %}</a>{% endif %}{% else %}{% for endpoint in service.endpoints %}{{ endpoint }}{% if not forloop.last %}<br>{% endif %}{% empty %}—{% endfor %}{% endif %}
               </td>
-              <td>{% for flow in service.data_flows %}{{ flow.classification|default:"Sin clasificación" }} · {{ flow.flow|default:"flujo sin especificar" }}{% if not forloop.last %}<br>{% endif %}{% empty %}—{% endfor %}</td>
-            </tr>{% empty %}<tr><td class="empty-state" colspan="7">El SBOM existe, pero no declara servicios.</td></tr>{% endfor %}</tbody>
+              <td>{% for flow in service.data_flows %}{% if flow.classification %}{{ flow.classification }}{% else %}{% translate "Unclassified" %}{% endif %} · {% if flow.flow == "inbound" %}{% translate "Inbound" %}{% elif flow.flow == "outbound" %}{% translate "Outbound" %}{% elif flow.flow == "bi-directional" %}{% translate "Bidirectional" %}{% elif flow.flow == "unknown" %}{% translate "Unknown flow direction" %}{% elif flow.flow %}{{ flow.flow }}{% else %}{% translate "unspecified flow" %}{% endif %}{% if not forloop.last %}<br>{% endif %}{% empty %}—{% endfor %}</td>
+            </tr>{% empty %}<tr><td class="empty-state" colspan="7">{% translate "The SBOM exists but declares no services." %}</td></tr>{% endfor %}</tbody>
           </table></div>
         {% endif %}
-        <h2>Declaraciones de licencia</h2>
-        {% if license_catalog %}<p class="field-help">Catálogo SPDX {{ license_catalog.spdx_version }} · {{ license_catalog.attribution }}</p>{% endif %}
+        <h2>{% translate "License declarations" %}</h2>
+        {% if license_catalog %}<p class="field-help">{% blocktranslate with version=license_catalog.spdx_version %}SPDX catalog {{ version }}{% endblocktranslate %} · {{ license_catalog.attribution }}</p>{% endif %}
         {% if licenses %}
           <div class="table-wrap"><table class="data-table">
-            <thead><tr><th>Componente</th><th>Expresión</th><th>Estado</th><th>Procedencia</th><th>Ubicación</th><th>Catálogo</th></tr></thead>
+            <thead><tr><th>{% translate "Component" %}</th><th>{% translate "Expression" %}</th><th>{% translate "Status" %}</th><th>{% translate "Provenance" %}</th><th>{% translate "Location" %}</th><th>{% translate "Catalog" %}</th></tr></thead>
             <tbody>{% for component in licenses.items %}
               {% for declaration in component.declarations %}
                 <tr>
                   <td class="asset-name">{{ component.name }}{% if component.version %} {{ component.version }}{% endif %}</td>
                   <td>{{ declaration.normalized_expression|default:"—" }}</td>
-                  <td>{{ declaration.status }}</td>
-                  <td>{{ declaration.provenance }}</td>
+                  <td>{% if declaration.status == "valid" %}{% translate "Recognized SPDX expression" %}{% elif declaration.status == "custom" %}{% translate "Custom LicenseRef expression" %}{% elif declaration.status == "unknown" %}{% translate "Unknown or unrecognized" %}{% elif declaration.status == "invalid" %}{% translate "Invalid expression" %}{% elif declaration.status == "no_assertion" %}NOASSERTION{% elif declaration.status == "none" %}NONE{% else %}{{ declaration.status }}{% endif %}</td>
+                  <td>{% if declaration.provenance == "cyclonedx_id" %}{% translate "CycloneDX license ID" %}{% elif declaration.provenance == "cyclonedx_expression" %}{% translate "CycloneDX expression" %}{% elif declaration.provenance == "cyclonedx_name" %}{% translate "CycloneDX custom name" %}{% elif declaration.provenance == "spdx_declared" %}SPDX licenseDeclared{% elif declaration.provenance == "not_declared" %}{% translate "Not declared" %}{% else %}{{ declaration.provenance }}{% endif %}</td>
                   <td>{{ declaration.source_location }}</td>
                   <td>SPDX {{ declaration.catalog.spdx_version }} · {{ declaration.catalog.attribution }}</td>
                 </tr>
               {% empty %}
-                <tr><td class="asset-name">{{ component.name }}</td><td>—</td><td>unknown</td><td colspan="3">No existe evidencia de declaración para este componente.</td></tr>
+                <tr><td class="asset-name">{{ component.name }}</td><td>—</td><td>{% translate "Unknown" %}</td><td colspan="3">{% translate "No declaration evidence exists for this component." %}</td></tr>
               {% endfor %}
-            {% empty %}<tr><td class="empty-state" colspan="6">No hay declaraciones de licencia para esta página.</td></tr>{% endfor %}</tbody>
+            {% empty %}<tr><td class="empty-state" colspan="6">{% translate "There are no license declarations on this page." %}</td></tr>{% endfor %}</tbody>
           </table></div>
-          <p class="field-help">La clasificación describe el análisis de sintaxis e identificadores; no constituye una conclusión jurídica.</p>
+          <p class="field-help">{% translate "The classification describes syntax and identifier analysis; it is not a legal conclusion." %}</p>
         {% endif %}
       {% else %}
-        <p class="empty-state">No existe un SBOM para la selección indicada.</p>
+        <p class="empty-state">{% translate "There is no SBOM for the selected scope." %}</p>
       {% endif %}
     {% else %}
-      <p class="empty-state">Selecciona un activo para consultar su inventario.</p>
+      <p class="empty-state">{% translate "Select an asset to view its inventory." %}</p>
     {% endif %}
   </section>
 {% endblock %}

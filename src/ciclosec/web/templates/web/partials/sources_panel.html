@@ -1,8 +1,9 @@
-<section class="panel sources-panel" aria-labelledby="sources-title">
+{% load i18n %}
+<section class="panel sources-panel" aria-labelledby="sources-title" data-card-help="{% translate 'Summarizes each provider’s status and last known success. Freshness does not guarantee complete coverage.' %}">
   <div class="section-heading">
     <div>
-      <p class="eyebrow">Inteligencia</p>
-      <h2 id="sources-title">Frescura de fuentes</h2>
+      <p class="eyebrow">{% translate "Intelligence" %}</p>
+      <h2 id="sources-title">{% translate "Source freshness" %}</h2>
     </div>
   </div>
   <ul class="source-list">
@@ -21,7 +22,7 @@
         {% endif %}
       </li>
     {% empty %}
-      <li class="empty-state">No hay proveedores configurados.</li>
+      <li class="empty-state">{% translate "No providers configured." %}</li>
     {% endfor %}
   </ul>
 </section>

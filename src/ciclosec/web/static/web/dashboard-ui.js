@@ -1,7 +1,11 @@
 (() => {
   "use strict";
 
-  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  const messages = document.getElementById("ui-translations").dataset;
+  const formatMessage = (message, values) => message.replace(
+    /\{(\w+)\}/g, (match, key) => Object.hasOwn(values, key) ? String(values[key]) : match,
+  );
+  const collator = new Intl.Collator(document.documentElement.lang, { numeric: true, sensitivity: "base" });
   let tabSequence = 0;
   let refreshQueued = false;
 
@@ -102,8 +106,8 @@
     const help = document.createElement("details");
     help.className = "card-help";
     const summary = document.createElement("summary");
-    summary.setAttribute("aria-label", `Ayuda: ${title}`);
-    summary.title = `Ayuda: ${title}`;
+    summary.setAttribute("aria-label", `${document.body.dataset.helpLabel}: ${title}`);
+    summary.title = `${document.body.dataset.helpLabel}: ${title}`;
     const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
     icon.classList.add("icon");
@@ -160,7 +164,7 @@
       document.body.classList.toggle("sidebar-collapsed", collapsed);
       document.body.classList.toggle("sidebar-expanded", !collapsed);
       sidebarToggle.setAttribute("aria-expanded", String(!collapsed));
-      const label = collapsed ? "Desplegar menú" : "Plegar menú";
+      const label = collapsed ? sidebarToggle.dataset.expandLabel : sidebarToggle.dataset.collapseLabel;
       sidebarToggle.setAttribute("aria-label", label);
       sidebarToggle.title = label;
       sidebarToggle.querySelector(".nav-label").textContent = label;
@@ -227,8 +231,11 @@
     const tabList = document.createElement("div");
     tabList.className = "content-tab-list";
     tabList.setAttribute("role", "tablist");
-    tabList.setAttribute("aria-label", root.dataset.tabsLabel || "Secciones");
-    const initialIndex = readTabIndex(groupKey, 0);
+    tabList.setAttribute("aria-label", root.dataset.tabsLabel || messages.sections);
+    const requestedIndex = root.dataset.initialTab
+      ? panels.findIndex((panel) => panel.dataset.tabId === root.dataset.initialTab)
+      : -1;
+    const initialIndex = requestedIndex >= 0 ? requestedIndex : readTabIndex(groupKey, 0);
     const selectedIndex = Number.isInteger(initialIndex) && initialIndex >= 0 && initialIndex < panels.length
       ? initialIndex
       : 0;
@@ -249,7 +256,7 @@
     panels.forEach((panel, index) => {
       const title = panel.dataset.tabTitle ||
         panel.querySelector("h2, h3, h4")?.textContent.trim() ||
-        `Sección ${index + 1}`;
+        formatMessage(messages.section, { number: index + 1 });
       const button = document.createElement("button");
       const panelId = `dashboard-panel-${tabSequence}-${index}`;
       const buttonId = `dashboard-tab-${tabSequence}-${index}`;
@@ -324,19 +331,19 @@
     const searchLabel = document.createElement("label");
     searchLabel.className = "table-tools__search";
     const searchCaption = document.createElement("span");
-    searchCaption.textContent = "Filtrar esta página";
+    searchCaption.textContent = messages.filterPage;
     const search = document.createElement("input");
     search.type = "search";
-    search.placeholder = "Buscar en los resultados…";
-    search.setAttribute("aria-label", "Filtrar las filas de esta tabla");
+    search.placeholder = messages.searchResults;
+    search.setAttribute("aria-label", messages.filterRows);
     searchLabel.append(searchCaption, search);
 
     const sizeLabel = document.createElement("label");
     sizeLabel.className = "table-tools__size";
     const sizeCaption = document.createElement("span");
-    sizeCaption.textContent = "Filas por página";
+    sizeCaption.textContent = messages.rowsPerPage;
     const pageSize = document.createElement("select");
-    pageSize.setAttribute("aria-label", "Filas por página");
+    pageSize.setAttribute("aria-label", messages.rowsPerPage);
     [10, 25, 50, 100].forEach((size) => {
       const option = document.createElement("option");
       option.value = String(size);
@@ -345,7 +352,7 @@
     });
     const allOption = document.createElement("option");
     allOption.value = "all";
-    allOption.textContent = "Todas";
+    allOption.textContent = messages.all;
     pageSize.append(allOption);
     sizeLabel.append(sizeCaption, pageSize);
 
@@ -357,14 +364,14 @@
     const previous = document.createElement("button");
     previous.type = "button";
     previous.className = "button button--quiet";
-    previous.textContent = "Anterior";
-    previous.setAttribute("aria-label", "Página anterior de la tabla");
+    previous.textContent = messages.previous;
+    previous.setAttribute("aria-label", messages.previousTablePage);
     const pageStatus = document.createElement("span");
     const next = document.createElement("button");
     next.type = "button";
     next.className = "button button--quiet";
-    next.textContent = "Siguiente";
-    next.setAttribute("aria-label", "Página siguiente de la tabla");
+    next.textContent = messages.next;
+    next.setAttribute("aria-label", messages.nextTablePage);
     pagination.append(previous, pageStatus, next);
     controls.append(searchLabel, sizeLabel, summary, pagination);
 
@@ -383,7 +390,7 @@
         sortButton.type = "button";
         sortButton.className = "table-sort-button";
         sortButton.textContent = label;
-        sortButton.setAttribute("aria-label", `Ordenar por ${label}`);
+        sortButton.setAttribute("aria-label", formatMessage(messages.sortBy, { label }));
         sortButton.addEventListener("click", () => {
           if (sortColumn === index) sortDirection *= -1;
           else {
@@ -420,9 +427,11 @@
         row.hidden = !visibleRows.has(row);
       });
       summary.textContent = filtered.length
-        ? `${filtered.length} de ${rows.length} filas · página ${currentPage + 1} de ${pageCount}`
-        : "No hay resultados para este filtro.";
-      pageStatus.textContent = `Página ${currentPage + 1} / ${pageCount}`;
+        ? formatMessage(rows.length === 1 ? messages.tableSummaryOne : messages.tableSummary, {
+          filtered: filtered.length, total: rows.length, page: currentPage + 1, pages: pageCount,
+        })
+        : messages.noResults;
+      pageStatus.textContent = formatMessage(messages.pageStatus, { page: currentPage + 1, pages: pageCount });
       previous.disabled = currentPage === 0;
       next.disabled = currentPage >= pageCount - 1;
       renderCharts();
@@ -484,7 +493,12 @@
       svg.setAttribute("role", "img");
       svg.setAttribute(
         "aria-label",
-        `${chart.dataset.chartLabel || "Métrica"}: ${points.length} instantáneas, de ${points[0].value} a ${points[points.length - 1].value}.`,
+        formatMessage(points.length === 1 ? messages.chartSummaryOne : messages.chartSummaryOther, {
+          label: chart.dataset.chartLabel || messages.metric,
+          count: points.length,
+          first: points[0].value,
+          last: points[points.length - 1].value,
+        }),
       );
       svg.classList.add("trend-chart__svg");
 

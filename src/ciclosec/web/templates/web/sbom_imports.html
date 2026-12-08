@@ -1,40 +1,44 @@
 {% extends "web/base.html" %}
-{% block title %}Importaciones SBOM · CicloSec{% endblock %}
+{% load i18n %}
+{% block title %}{% translate "SBOM imports" %} · CicloSec{% endblock %}
 {% block content %}
-  {% include "web/partials/page_heading.html" with eyebrow="Inventario de software" title="Importaciones SBOM" description="Importa un inventario JSON sin ejecutar un escaneo de seguridad." only %}
+  {% translate "Software inventory" as heading_eyebrow %}
+  {% translate "SBOM imports" as heading_title %}
+  {% translate "Import a JSON inventory without running a security scan." as heading_description %}
+  {% include "web/partials/page_heading.html" with eyebrow=heading_eyebrow title=heading_title description=heading_description only %}
   <section class="panel data-panel">
-    <h2>Nueva importación</h2>
+    <h2>{% translate "New import" %}</h2>
     <form method="post" enctype="multipart/form-data">
       {% csrf_token %}
       {% include "web/partials/form_fields.html" with form=form only %}
-      <button class="button button--primary" type="submit">Importar</button>
+      <button class="button button--primary" type="submit">{% translate "Import" %}</button>
     </form>
-    <p>La importación se procesa en segundo plano. Los originales pueden contener información sensible.</p>
+    <p>{% translate "The import is processed in the background. Originals may contain sensitive information." %}</p>
   </section>
   <section class="panel data-panel">
-    <h2>Importaciones</h2>
+    <h2>{% translate "Imports" %}</h2>
     <div class="table-wrap"><table class="data-table">
-      <thead><tr><th>ID</th><th>Activo</th><th>Versión</th><th>Estado</th><th>Acciones</th></tr></thead>
+      <thead><tr><th>ID</th><th>{% translate "Asset" %}</th><th>{% translate "Version" %}</th><th>{% translate "Status" %}</th><th>{% translate "Actions" %}</th></tr></thead>
       <tbody>{% for job in page %}<tr>
         <td>{{ job.pk }}</td>
         <td>{{ job.asset.name }}</td>
         <td>{{ job.project_version }}</td>
-        <td>{{ job.get_status_display }}{% if job.error_code %} ({{ job.error_code }}){% endif %}</td>
+        <td>{% if job.status == "accepted" %}{% translate "Accepted" %}{% elif job.status == "processing" %}{% translate "Processing" %}{% else %}{% include "web/partials/scan_status.html" with status=job.status only %}{% endif %}{% if job.error_code %} ({% if job.error_code == "invalid_sbom" %}{% translate "Invalid SBOM" %}{% elif job.error_code == "authorization_revoked" %}{% translate "Authorization revoked" %}{% elif job.error_code == "scope_changed" %}{% translate "Project scope changed" %}{% else %}{{ job.error_code }}{% endif %}){% endif %}</td>
         <td>
           {% if job.status == "succeeded" %}
-            <a href="{% url 'sbom-import-original' job.pk %}">Descargar original</a>
+            <a href="{% url 'sbom-import-original' job.pk %}">{% translate "Download original" %}</a>
           {% elif job.status == "accepted" or job.status == "processing" %}
             <form method="post" action="{% url 'sbom-import-cancel' job.pk %}">
-              {% csrf_token %}<button class="button button--quiet" type="submit" name="confirm" value="true">Cancelar</button>
+              {% csrf_token %}<button class="button button--quiet" type="submit" name="confirm" value="true">{% translate "Cancel" %}</button>
             </form>
           {% endif %}
         </td>
-      </tr>{% empty %}<tr><td colspan="5">No hay importaciones.</td></tr>{% endfor %}</tbody>
+      </tr>{% empty %}<tr><td colspan="5">{% translate "No imports." %}</td></tr>{% endfor %}</tbody>
     </table></div>
     <p>
-      {% if page.has_previous %}<a href="?page={{ page.previous_page_number }}">Anterior</a>{% endif %}
-      Página {{ page.number }} de {{ page.paginator.num_pages }}
-      {% if page.has_next %}<a href="?page={{ page.next_page_number }}">Siguiente</a>{% endif %}
+      {% if page.has_previous %}<a href="?page={{ page.previous_page_number }}">{% translate "Previous" %}</a>{% endif %}
+      {% blocktranslate with number=page.number total=page.paginator.num_pages %}Page {{ number }} of {{ total }}{% endblocktranslate %}
+      {% if page.has_next %}<a href="?page={{ page.next_page_number }}">{% translate "Next" %}</a>{% endif %}
     </p>
   </section>
 {% endblock %}

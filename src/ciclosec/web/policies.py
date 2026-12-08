@@ -8,6 +8,7 @@ from django.db import transaction
 from django.db.models import Prefetch, QuerySet
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.translation import gettext, ngettext
 from django.views.decorators.cache import never_cache
 
 from ciclosec.assets.access import (
@@ -25,6 +26,7 @@ from ciclosec.findings.models import (
 )
 from ciclosec.scans.models import ScanRun
 from ciclosec.web.forms import PolicyViolationReviewForm
+from ciclosec.web.labels import review_error_message
 
 
 @never_cache
@@ -45,7 +47,7 @@ def policy_reviews(request: HttpRequest) -> HttpResponse:
         raw_violation_id = request.POST.get("violation_id", "")
         if raw_violation_id:
             if not raw_violation_id.isdecimal():
-                return HttpResponse("Selecciona una violación disponible.", status=400)
+                return HttpResponse(gettext("Select an available violation."), status=400)
             violation = get_object_or_404(
                 SecurityPolicyViolation.objects.select_related("evaluation__asset"),
                 pk=int(raw_violation_id),
@@ -53,7 +55,7 @@ def policy_reviews(request: HttpRequest) -> HttpResponse:
             )
             form = PolicyViolationReviewForm(request.POST)
             if not form.is_valid():
-                messages.error(request, "Revisa los datos de la decisión.")
+                messages.error(request, gettext("Check the decision details."))
                 evaluations = _policy_evaluations(assets)
                 return render(
                     request,
@@ -81,15 +83,17 @@ def policy_reviews(request: HttpRequest) -> HttpResponse:
                     expires_at=form.cleaned_data["expires_at"],
                 )
             except services.FindingDecisionError as error:
-                messages.error(request, str(error))
+                messages.error(request, review_error_message(str(error)))
                 return redirect("policy-reviews")
             except (PermissionError, DjangoPermissionDenied):
-                return HttpResponse("No tienes permiso para revisar esta violación.", status=403)
-            messages.success(request, "Decisión de política registrada.")
+                return HttpResponse(
+                    gettext("You do not have permission to review this violation."), status=403
+                )
+            messages.success(request, gettext("Policy decision recorded."))
             return redirect("policy-reviews")
         raw_scan_id = request.POST.get("scan_run_id", "")
         if not raw_scan_id.isdecimal():
-            return HttpResponse("Selecciona un escaneo disponible.", status=400)
+            return HttpResponse(gettext("Select an available scan."), status=400)
         scan = get_object_or_404(scans, pk=int(raw_scan_id))
         try:
             result = policies.evaluate_scan_policies(
@@ -99,10 +103,16 @@ def policy_reviews(request: HttpRequest) -> HttpResponse:
                 permission="operate",
             )
         except (PermissionError, DjangoPermissionDenied):
-            return HttpResponse("No tienes permiso para evaluar este proyecto.", status=403)
+            return HttpResponse(
+                gettext("You do not have permission to evaluate this project."), status=403
+            )
         messages.success(
             request,
-            f"Evaluación terminada: {result['outcome']} ({result['policy_count']} políticas).",
+            ngettext(
+                "Evaluation completed: %(outcome)s (%(count)s policy).",
+                "Evaluation completed: %(outcome)s (%(count)s policies).",
+                result["policy_count"],
+            ) % {"outcome": result["outcome"], "count": result["policy_count"]},
         )
         return redirect("policy-reviews")
 

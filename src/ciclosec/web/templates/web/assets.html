@@ -1,37 +1,45 @@
 {% extends "web/base.html" %}
-{% block title %}Activos · CicloSec{% endblock %}
+{% load i18n %}
+{% block title %}{% translate "Assets" %} · CicloSec{% endblock %}
 {% block content %}
+  {% translate "Inventory" as inventory_label %}
+  {% translate "Assets" as assets_label %}
   {% if user.is_staff or user.is_superuser %}
     {% url 'asset-create' as create_url %}
-    {% include "web/partials/page_heading.html" with eyebrow="Inventario" title="Activos" description="Gestiona los activos autorizados para el análisis." action_url=create_url action_label="+ Registrar activo" only %}
+    {% translate "Manage assets authorized for analysis." as assets_description %}
+    {% translate "+ Register asset" as create_label %}
+    {% include "web/partials/page_heading.html" with eyebrow=inventory_label title=assets_label description=assets_description action_url=create_url action_label=create_label only %}
   {% else %}
-    {% include "web/partials/page_heading.html" with eyebrow="Inventario" title="Activos" description="Activos registrados para el análisis." only %}
+    {% translate "Assets registered for analysis." as assets_description %}
+    {% include "web/partials/page_heading.html" with eyebrow=inventory_label title=assets_label description=assets_description only %}
   {% endif %}
-  <section class="panel data-panel" data-card-title="Inventario de activos" data-card-help="Filtra los activos autorizados y abre sus detalles para revisar su configuración y actividad.">
+  <section class="panel data-panel" data-card-title="{% translate 'Asset inventory' %}" data-card-help="{% translate 'Filter authorized assets and open their details to review configuration and activity.' %}">
     <form class="filter-form" method="get" role="search">
       {% include "web/partials/form_fields.html" with form=form only %}
-      <button class="button button--primary" type="submit">Buscar</button>
-      <a class="button button--quiet" href="{% url 'assets' %}">Limpiar</a>
+      <button class="button button--primary" type="submit">{% translate "Search" %}</button>
+      <a class="button button--quiet" href="{% url 'assets' %}">{% translate "Clear" %}</a>
     </form>
-    <p class="panel-subtitle">{{ page.paginator.count }} activos encontrados.</p>
+    <p class="panel-subtitle">{% blocktranslate count count=page.paginator.count %}{{ count }} asset found.{% plural %}{{ count }} assets found.{% endblocktranslate %}</p>
     <div class="table-wrap">
       <table class="data-table">
-        <thead><tr><th>Activo</th><th>Tipo</th><th>Entorno</th><th>Exposición</th><th>Estado</th><th></th></tr></thead>
+        <thead><tr><th>{% translate "Asset" %}</th><th>{% translate "Type" %}</th><th>{% translate "Environment" %}</th><th>{% translate "Exposure" %}</th><th>{% translate "Status" %}</th><th></th></tr></thead>
         <tbody>
-          {% for asset in page %}
+          {% for row in asset_rows %}{% with asset=row.asset %}
             <tr>
               <td class="asset-name"><a href="{% url 'web-asset-detail' asset.pk %}">{{ asset.name }}</a></td>
-              <td>{{ asset.get_kind_display }}</td><td>{{ asset.get_environment_display }}</td>
-              <td>{{ asset.get_exposure_display }}</td>
-              <td>{% if asset.enabled %}<span class="status status--current">Habilitado</span>{% else %}<span class="status status--disabled">Deshabilitado</span>{% endif %}</td>
-              <td><a class="table-link" href="{% url 'web-asset-detail' asset.pk %}">Ver detalle →</a></td>
+              <td>{{ row.kind_label }}</td><td>{{ row.environment_label }}</td>
+              <td>{{ row.exposure_label }}</td>
+              <td>{% if asset.enabled %}<span class="status status--current">{% translate "Enabled" %}</span>{% else %}<span class="status status--disabled">{% translate "Disabled" %}</span>{% endif %}</td>
+              <td><a class="table-link" href="{% url 'web-asset-detail' asset.pk %}">{% translate "View details" %} →</a></td>
             </tr>
+          {% endwith %}
           {% empty %}
-            <tr><td class="empty-state" colspan="6">No hay activos que coincidan con la búsqueda.</td></tr>
+            <tr><td class="empty-state" colspan="6">{% translate "No assets match the search." %}</td></tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
-    {% include "web/partials/pagination.html" with pagination=pagination label="Paginación de activos" only %}
+    {% translate "Asset pagination" as pagination_label %}
+    {% include "web/partials/pagination.html" with pagination=pagination label=pagination_label only %}
   </section>
 {% endblock %}

@@ -1,16 +1,47 @@
-{% load static %}
+{% load static i18n %}
 <!doctype html>
-<html lang="es">
+<html lang="{{ request.LANGUAGE_CODE|default:'es' }}" data-theme="{{ request.web_theme|default:'green' }}">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="dark">
+    <meta name="color-scheme" content="dark light">
     <title>{% block title %}CicloSec{% endblock %}</title>
     <link rel="stylesheet" href="{% static 'web/dashboard.css' %}?v=20261207-5">
+    <link rel="stylesheet" href="{% static 'web/themes.css' %}?v=20261207-2">
     {% block extra_styles %}{% endblock %}
   </head>
-  <body>
-    <a class="skip-link" href="#main-content">Saltar al contenido principal</a>
+  <body data-help-label="{% translate 'Help' %}">
+    <div id="ui-translations" hidden
+      data-sections="{% translate 'Sections' %}"
+      data-section="{% translate 'Section {number}' %}"
+      data-filter-page="{% translate 'Filter this page' %}"
+      data-search-results="{% translate 'Search results…' %}"
+      data-filter-rows="{% translate 'Filter rows in this table' %}"
+      data-rows-per-page="{% translate 'Rows per page' %}"
+      data-all="{% translate 'All' %}"
+      data-previous="{% translate 'Previous' %}"
+      data-next="{% translate 'Next' %}"
+      data-previous-table-page="{% translate 'Previous table page' %}"
+      data-next-table-page="{% translate 'Next table page' %}"
+      data-sort-by="{% translate 'Sort by {label}' %}"
+      data-table-summary="{% translate '{filtered} of {total} rows · page {page} of {pages}' %}"
+      data-table-summary-one="{% translate '{filtered} of {total} row · page {page} of {pages}' %}"
+      data-no-results="{% translate 'No results match this filter.' %}"
+      data-page-status="{% translate 'Page {page} / {pages}' %}"
+      data-metric="{% translate 'Metric' %}"
+      data-chart-summary-one="{% translate '{label}: {count} snapshot, from {first} to {last}.' %}"
+      data-chart-summary-other="{% translate '{label}: {count} snapshots, from {first} to {last}.' %}"
+      data-refresh-failed="{% translate 'Could not refresh the data; retrying automatically.' %}"
+      data-refresh-pending="{% translate 'Refresh pending while you edit or interact with the page.' %}"
+      data-fallback-active="{% translate 'Fallback refresh active.' %}"
+      data-live-active="{% translate 'Live updates active.' %}"
+      data-live-interrupted="{% translate 'Live connection interrupted; fallback refresh active.' %}"
+      data-periodic-fallback="{% translate 'Periodic fallback' %}"
+      data-live="{% translate 'Live' %}"
+      data-last-updated="{% translate '{mode} · Last updated: {time}' %}"
+      data-dashboard-paused="{% translate 'Refresh paused while you interact with the dashboard.' %}"
+      data-scan-unconfirmed="{% translate 'The request could not be confirmed. Check the history before trying again.' %}"></div>
+    <a class="skip-link" href="#main-content">{% translate "Skip to main content" %}</a>
     {% include "web/partials/icon_sprite.html" %}
     <div class="app-shell">
       {% include "web/partials/sidebar.html" %}
@@ -18,10 +49,10 @@
         <header class="topbar">
           <a class="quick-filter" href="{% url 'findings' %}">
             <svg class="icon" aria-hidden="true"><use href="#icon-search"></use></svg>
-            <span>Buscar hallazgos...</span>
+            <span>{% translate "Search findings..." %}</span>
           </a>
           <div class="topbar-actions">
-            <a class="icon-button" href="{% url 'api-dashboard' %}" aria-label="Abrir resumen JSON" title="Resumen JSON">
+            <a class="icon-button" href="{% url 'api-dashboard' %}" aria-label="{% translate 'Open JSON summary' %}" title="{% translate 'JSON summary' %}">
               <svg class="icon" aria-hidden="true"><use href="#icon-code"></use></svg>
             </a>
           </div>
@@ -30,40 +61,40 @@
           <div id="{% block live_content_id %}page-live-content{% endblock %}">
           {% block content %}{% endblock %}
           </div>
-          <footer class="page-footer">CicloSec · Análisis local de activos autorizados</footer>
+          <footer class="page-footer">CicloSec · {% translate "Local analysis of authorized assets" %}</footer>
         </main>
       </div>
     </div>
-    <aside class="status-bar" aria-label="Estado y notificaciones">
+    <aside class="status-bar" aria-label="{% translate 'Status and notifications' %}">
       <div class="status-bar__connection">
         <span class="status-bar__dot" aria-hidden="true"></span>
         {% if active_nav == "dashboard" and summary %}
-          <span id="dashboard-live-sync" aria-live="off">Conectando actualización en directo…</span>
+          <span id="dashboard-live-sync" aria-live="off">{% translate "Connecting live updates…" %}</span>
         {% else %}
-          <span id="page-live-status" role="status">Conectando actualización en directo…</span>
+          <span id="page-live-status" role="status">{% translate "Connecting live updates…" %}</span>
         {% endif %}
       </div>
       <div class="status-bar__messages">
-        <span id="navigation-counts-status" class="status-bar__message status-bar__message--warning" role="status" hidden>Contadores sin actualizar; se reintentará.</span>
+        <span id="navigation-counts-status" class="status-bar__message status-bar__message--warning" role="status" hidden>{% translate "Counts are not up to date; retrying." %}</span>
         {% if active_nav == "dashboard" and summary %}
           <span id="dashboard-live-feedback" class="notice notice--info" role="status" aria-live="polite" hidden></span>
         {% endif %}
         {% for message in messages %}
           <div class="status-bar__message status-bar__message--{{ message.tags }}" role="{% if message.tags == 'error' %}alert{% else %}status{% endif %}">
             <span>{{ message }}</span>
-            <button type="button" class="status-bar__dismiss" data-dismiss-notice aria-label="Cerrar notificación" hidden>×</button>
+            <button type="button" class="status-bar__dismiss" data-dismiss-notice aria-label="{% translate 'Dismiss notification' %}" hidden>×</button>
           </div>
         {% endfor %}
       </div>
       <details class="context-help-panel">
-        <summary class="context-help-panel__toggle"><svg class="icon" aria-hidden="true"><use href="#icon-help"></use></svg> Ayuda</summary>
-        <div class="context-help-panel__content" aria-label="Ayuda de esta página">
+        <summary class="context-help-panel__toggle"><svg class="icon" aria-hidden="true"><use href="#icon-help"></use></svg> {% translate "Help" %}</summary>
+        <div class="context-help-panel__content" aria-label="{% translate 'Help for this page' %}">
           {% include "web/partials/context_help.html" %}
         </div>
       </details>
     </aside>
-    <script src="{% static 'web/dashboard-ui.js' %}?v=20261207-6" defer></script>
-    {% block live_updates %}<script src="{% static 'web/live-updates.js' %}?v=20261207-3" defer></script>{% endblock %}
+    <script src="{% static 'web/dashboard-ui.js' %}?v=20261208-2" defer></script>
+    {% block live_updates %}<script src="{% static 'web/live-updates.js' %}?v=20261208-1" defer></script>{% endblock %}
     {% block scripts %}{% endblock %}
   </body>
 </html>
