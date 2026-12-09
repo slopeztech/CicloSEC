@@ -7,6 +7,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
 from ciclosec.assets.access import visible_assets, visible_findings, visible_scans
+from ciclosec.findings.services import latest_finding_observations
 from ciclosec.scans.models import ReportHistoryEntry, ScanRun
 
 
@@ -20,7 +21,7 @@ def _counts(request: HttpRequest) -> dict[str, int]:
         )
         return {
             "assets": visible_assets(request.user.pk).count(),
-            "findings": visible_findings(request.user.pk).count(),
+            "findings": latest_finding_observations(visible_findings(request.user.pk)).count(),
             "running_scans": visible_scans(
                 request.user.pk, queryset=ScanRun.objects.filter(status=ScanRun.Status.RUNNING)
             ).count(),

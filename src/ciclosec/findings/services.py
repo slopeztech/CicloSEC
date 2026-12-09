@@ -1554,6 +1554,17 @@ def recent_decision_events(finding: Finding) -> list[FindingDecisionEvent]:
     return [event for event in events if isinstance(event, FindingDecisionEvent)]
 
 
+def latest_finding_observations(findings: QuerySet[Finding]) -> QuerySet[Finding]:
+    """Keep the latest observation per asset, source, kind and fingerprint."""
+    latest = Finding.objects.filter(
+        asset_id=OuterRef("asset_id"),
+        source=OuterRef("source"),
+        kind=OuterRef("kind"),
+        fingerprint=OuterRef("fingerprint"),
+    ).order_by("-scan_run_id", "-pk")
+    return findings.filter(pk=Subquery(latest.values("pk")[:1]))
+
+
 def list_finding_summaries(
     *,
     asset_id: int | None,
@@ -1566,6 +1577,7 @@ def list_finding_summaries(
     scan_id: int | None = None,
     sort: str = "recent",
     actor_id: int | None = None,
+    latest_observations: bool = False,
 ) -> dict[str, Any]:
     """Return bounded, redacted finding and risk summaries."""
     if affected_status is not None and affected_status not in Finding.AffectedStatus.values:
@@ -1603,6 +1615,8 @@ def list_finding_summaries(
         .order_by("-created_at", "-id")
     )
     findings = visible_findings(actor_id, queryset=findings)
+    if latest_observations and scan_id is None and finding_id is None:
+        findings = latest_finding_observations(findings)
     if asset_id is not None:
         findings = findings.filter(asset_id=asset_id)
     if affected_status is not None:

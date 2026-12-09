@@ -607,6 +607,18 @@ msgstr "No se pudo crear el directorio temporal. Revisa el espacio y los permiso
 msgid "The repository could not be accessed. Check the reference, permissions and connection."
 msgstr "No se pudo acceder al repositorio. Revisa la referencia, los permisos y la conexión."
 
+msgid "GitHub checkout stage: commit lookup."
+msgstr "Etapa de descarga de GitHub: consulta del commit."
+
+msgid "GitHub checkout stage: archive request."
+msgstr "Etapa de descarga de GitHub: solicitud del archivo."
+
+msgid "GitHub checkout stage: archive download."
+msgstr "Etapa de descarga de GitHub: descarga del archivo."
+
+msgid "GitHub checkout stage: archive extraction."
+msgstr "Etapa de descarga de GitHub: extracción del archivo."
+
 msgid "The repository SBOM could not be generated."
 msgstr "No se pudo generar el SBOM del repositorio."
 
@@ -5024,3 +5036,12 @@ msgstr "Paso marcado como incierto; no se repetirá automáticamente."
 
 msgid "The report is unavailable or has expired."
 msgstr "El informe no está disponible o ha caducado."
+
+msgid "Network and privacy notice"
+msgstr "Aviso de red y privacidad"
+
+msgid "Scheduling rules"
+msgstr "Reglas de programación"
+
+msgid "Technical notes"
+msgstr "Notas técnicas"

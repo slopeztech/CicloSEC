@@ -61,6 +61,7 @@ def get_dashboard_summary(
             limit=FINDING_PAGE_SIZE,
             offset=(findings_page - 1) * FINDING_PAGE_SIZE,
             actor_id=actor_id,
+            latest_observations=True,
         ),
         "sources": sources,
     }

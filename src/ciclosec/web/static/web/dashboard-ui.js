@@ -137,7 +137,7 @@
 
   function enhanceCardForms(root) {
     root.querySelectorAll(".panel form, form.panel, form.option-card").forEach((form) => {
-      if (form.closest("td, th") || form.dataset.cardActionsEnhanced === "true") return;
+      if (form.closest("td, th, .form-actions") || form.classList.contains("schedule-form") || form.dataset.cardActionsEnhanced === "true") return;
       const existing = form.querySelector(":scope > .form-actions");
       if (existing) existing.classList.add("card-footer");
       const actions = Array.from(form.querySelectorAll(":scope > button.button, :scope > a.button"));

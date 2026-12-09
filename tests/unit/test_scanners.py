@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request
 
@@ -1797,6 +1797,70 @@ def test_repository_scan_fails_before_download_and_scanners_if_commit_lookup_fai
     assert "repository_resolved_commit" not in result.metadata
     assert "repository_archive_sha256" not in result.metadata
     assert not result.sbom_documents.exists()
+
+
+@pytest.mark.parametrize(
+    ("failure", "stage", "status"),
+    [
+        ("commit_http", "commit_lookup", 404),
+        ("commit_network", "commit_lookup", None),
+        ("archive_http", "archive_request", 403),
+        ("download_http", "archive_download", 503),
+        ("invalid_archive", "archive_extraction", None),
+    ],
+)
+def test_repository_scan_records_safe_checkout_details(
+    monkeypatch: pytest.MonkeyPatch, failure: str, stage: str, status: int | None
+) -> None:
+    asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
+    Repository.objects.create(
+        asset=asset, owner="example", repository_name="repo", credential_env="TEST_GITHUB_TOKEN"
+    )
+    scan = ScanRun.objects.create(asset=asset, scanner_name="queued")
+    monkeypatch.setenv("TEST_GITHUB_TOKEN", "SECRET_SENTINEL")
+
+    class FakeResponse(io.BytesIO):
+        headers: Message
+
+    class FakeOpener:
+        def open(self, request: Request, timeout: int) -> FakeResponse:
+            url = request.full_url
+            if "/commits/" in url:
+                if failure == "commit_network":
+                    raise URLError("SECRET_SENTINEL")
+                if failure == "commit_http":
+                    raise HTTPError(url, 404, "SECRET_SENTINEL", Message(), None)
+                response = FakeResponse(json.dumps({"sha": "a" * 40}).encode())
+            elif "/zipball/" in url:
+                if failure == "archive_http":
+                    raise HTTPError(url, 403, "SECRET_SENTINEL", Message(), None)
+                headers = Message()
+                headers["Location"] = "https://codeload.github.com/archive?secret=SECRET_SENTINEL"
+                raise HTTPError(url, 302, "SECRET_SENTINEL", headers, None)
+            else:
+                if failure == "download_http":
+                    raise HTTPError(url, 503, "SECRET_SENTINEL", Message(), None)
+                response = FakeResponse(b"not an archive")
+            response.headers = Message()
+            return response
+
+    monkeypatch.setattr(github, "build_opener", lambda *_handlers: FakeOpener())
+    result = services.scan_registered_repository(scan.pk)
+    result.refresh_from_db()
+
+    expected: dict[str, str | int] = {"stage": stage}
+    if status is not None:
+        expected["http_status"] = status
+    assert result.status == ScanRun.Status.FAILED
+    assert result.metadata["diagnostic_codes"] == ["repository_checkout_failed"]
+    assert result.metadata["repository_checkout_failure"] == expected
+    messages = scan_diagnostic_messages(result)
+    assert len(messages) == (3 if status else 2)
+    if status is not None:
+        assert f"HTTP {status}" in messages
+    assert "SECRET_SENTINEL" not in json.dumps(result.metadata)
+    assert "SECRET_SENTINEL" not in result.error_summary
+    assert "SECRET_SENTINEL" not in json.dumps(messages)
 
 
 @pytest.mark.parametrize("change", ["none", "owner", "ref", "credential", "asset", "delete"])

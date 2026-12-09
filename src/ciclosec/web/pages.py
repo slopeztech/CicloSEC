@@ -57,6 +57,7 @@ from ciclosec.findings.models import Finding
 from ciclosec.findings.services import (
     FindingDecisionError,
     effective_finding_decision,
+    latest_finding_observations,
     recent_decision_events,
     review_finding,
     serialize_finding_decision,
@@ -699,6 +700,8 @@ def findings(request: HttpRequest) -> HttpResponse:
             "risk_assessment",
         ),
     )
+    if not form.is_valid() or not form.cleaned_data["scan_id"]:
+        queryset = latest_finding_observations(queryset)
     if form.is_valid():
         query = form.cleaned_data["q"]
         status = form.cleaned_data["status"]
@@ -1027,6 +1030,9 @@ def cancel_queued_scan(request: HttpRequest, pk: int) -> HttpResponse:
 @never_cache
 @login_required
 def intelligence(request: HttpRequest) -> HttpResponse:
+    actor_id = request.user.pk
+    if actor_id is None:
+        raise PermissionDenied
     can_sync = request.user.is_active and (request.user.is_staff or request.user.is_superuser)
     provider_choices = [
         (provider, display_label(PROVIDER_LABELS, provider))
@@ -1047,7 +1053,7 @@ def intelligence(request: HttpRequest) -> HttpResponse:
             "runs": runs,
             "can_sync": can_sync,
             "manual_sync": get_manual_sync_status(actor=request.user) if can_sync else None,
-            "tools": inventory(request.user.pk, include_workers=request.user.is_superuser),
+            "tools": inventory(actor_id, include_workers=request.user.is_superuser),
             "infrastructure": infrastructure(),
         },
     )

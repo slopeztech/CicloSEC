@@ -52,7 +52,11 @@ from ciclosec.scanners.adapters import (
     semgrep_version,
 )
 from ciclosec.scanners.checkov import CHECKOV_SCOPE_WARNING, CHECKOV_VERSION, run_checkov
-from ciclosec.scanners.github import checkout_github_repository, list_dependabot_alerts
+from ciclosec.scanners.github import (
+    GitHubCheckoutError,
+    checkout_github_repository,
+    list_dependabot_alerts,
+)
 from ciclosec.scanners.process import ScannerExecutionError
 from ciclosec.scans.models import ScanRun
 from ciclosec.scans.services import lock_scan_capacity_gate
@@ -887,7 +891,14 @@ def scan_registered_repository(scan_run_id: int) -> ScanRun:
             token,
             root,
         )
-    except ScannerExecutionError:
+    except ScannerExecutionError as error:
+        if isinstance(error, GitHubCheckoutError) and error.stage in {
+            "commit_lookup", "archive_request", "archive_download", "archive_extraction",
+        }:
+            detail: dict[str, str | int] = {"stage": error.stage}
+            if type(error.status) is int and 100 <= error.status <= 599:
+                detail["http_status"] = error.status
+            scan_run.metadata = {**scan_run.metadata, "repository_checkout_failure": detail}
         _record_failure(
             scan_run,
             "Repository checkout failed; check the reference, access, and connection.",

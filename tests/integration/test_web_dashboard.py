@@ -567,6 +567,75 @@ def test_dashboard_severity_chart_uses_filtered_vulnerability_counts(client: Cli
     assert slices["medium"]["offset"] == "60.0000"
 
 
+def test_repeated_findings_are_counted_once_without_losing_scan_history(client: Client) -> None:
+    user = get_user_model().objects.create_user(username="repeated-finding-user")
+    client.force_login(user)
+    asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
+    other_asset = Asset.objects.create(name="other", kind=Asset.Kind.REPOSITORY)
+    old_scan = ScanRun.objects.create(
+        asset=asset, scanner_name="test", status=ScanRun.Status.SUCCEEDED
+    )
+    new_scan = ScanRun.objects.create(
+        asset=asset, scanner_name="test", status=ScanRun.Status.PARTIAL
+    )
+    other_scan = ScanRun.objects.create(asset=other_asset, scanner_name="test")
+    old = Finding.objects.create(
+        asset=asset, scan_run=old_scan, source=Finding.Source.OSV_SCANNER,
+        kind=Finding.Kind.VULNERABILITY, fingerprint="a" * 64, severity="CRITICAL",
+        affected_status=Finding.AffectedStatus.CONFIRMED,
+    )
+    missing_in_partial = Finding.objects.create(
+        asset=asset, scan_run=old_scan, source=Finding.Source.OSV_SCANNER,
+        kind=Finding.Kind.VULNERABILITY, fingerprint="b" * 64, severity="LOW",
+    )
+    latest = Finding.objects.create(
+        asset=asset, scan_run=new_scan, source=Finding.Source.OSV_SCANNER,
+        kind=Finding.Kind.VULNERABILITY, fingerprint="a" * 64, severity="HIGH",
+        affected_status=Finding.AffectedStatus.POTENTIAL,
+    )
+    other_source_scan = ScanRun.objects.create(asset=asset, scanner_name="test")
+    other_source = Finding.objects.create(
+        asset=asset, scan_run=other_source_scan, source=Finding.Source.TRIVY,
+        kind=Finding.Kind.VULNERABILITY, fingerprint="a" * 64, severity="MEDIUM",
+    )
+    other = Finding.objects.create(
+        asset=other_asset, scan_run=other_scan, source=Finding.Source.OSV_SCANNER,
+        kind=Finding.Kind.VULNERABILITY, fingerprint="a" * 64,
+    )
+    for finding in (old, latest):
+        RiskAssessment.objects.create(
+            finding=finding, score=90, level=RiskAssessment.Level.HIGH, policy_version="test",
+        )
+
+    dashboard = client.get("/")
+    assert dashboard.context["summary"]["findings"]["total"] == 4
+    assert dashboard.context["navigation_counts"]["findings"] == 4
+    assert dashboard.context["severity_total"] == 4
+    assert {row["key"]: row["count"] for row in dashboard.context["severity_rows"]} == {
+        "critical": 0, "high": 1, "medium": 1, "low": 1, "unknown": 1,
+    }
+    assert [finding.pk for finding in dashboard.context["urgent_findings"]] == [latest.pk]
+    general = client.get("/findings/")
+    assert {row["finding"].pk for row in general.context["finding_rows"]} == {
+        missing_in_partial.pk, latest.pk, other_source.pk, other.pk,
+    }
+    historical = client.get("/findings/", {"scan_id": old_scan.pk})
+    assert {row["finding"].pk for row in historical.context["finding_rows"]} == {
+        old.pk, missing_in_partial.pk,
+    }
+    filtered = client.get("/", {
+        "asset_id": asset.pk, "affected_status": Finding.AffectedStatus.CONFIRMED,
+    })
+    assert filtered.context["summary"]["findings"]["total"] == 0
+    assert filtered.context["severity_total"] == 0
+
+    api = APIClient()
+    api.force_authenticate(user=user)
+    assert api.get("/api/dashboard/").data["findings"]["total"] == 4
+    assert len(api.get("/api/findings/").data) == 5
+    assert api.get(f"/api/findings/{old.pk}/").status_code == 200
+
+
 def test_dashboard_metrics_identify_filtered_findings_and_empty_coverage(client: Client) -> None:
     user = get_user_model().objects.create_user(username="metrics-user")
     client.force_login(user)
@@ -1564,6 +1633,48 @@ def test_scan_detail_shows_safe_diagnostic_messages(
     assert "secret-warning-value" not in content
     assert "secret-code-value" not in content
     assert "No se dispone de una explicación detallada" in content
+
+
+@pytest.mark.parametrize(
+    ("detail", "stage_message", "http_message"),
+    [
+        ({"stage": "commit_lookup", "http_status": 404}, "consulta del commit", "HTTP 404"),
+        ({"stage": "archive_request"}, "solicitud del archivo", None),
+        ({"stage": "archive_download", "http_status": 503}, "descarga del archivo", "HTTP 503"),
+        ({"stage": "archive_extraction"}, "extracción del archivo", None),
+        ({"stage": "SECRET_SENTINEL", "http_status": 404}, None, None),
+        ({"stage": "commit_lookup", "http_status": "SECRET_SENTINEL"}, "consulta del commit", None),
+        ({"stage": "commit_lookup", "http_status": True}, "consulta del commit", None),
+    ],
+)
+def test_scan_detail_shows_only_safe_checkout_details(
+    client: Client, detail: dict, stage_message: str | None, http_message: str | None
+) -> None:
+    user = get_user_model().objects.create_user(username="checkout-diagnostic-user")
+    client.force_login(user)
+    asset = Asset.objects.create(name="backend", kind=Asset.Kind.REPOSITORY)
+    scan = ScanRun.objects.create(
+        asset=asset,
+        scanner_name="repository-security",
+        status=ScanRun.Status.FAILED,
+        metadata={
+            "diagnostic_codes": ["repository_checkout_failed"],
+            "repository_checkout_failure": detail,
+        },
+    )
+
+    response = client.get(f"/history/{scan.pk}/")
+    content = response.content.decode()
+
+    assert response.status_code == 200
+    assert "No se pudo acceder al repositorio" in content
+    if stage_message:
+        assert stage_message in content
+    if http_message:
+        assert http_message in content
+    else:
+        assert "HTTP 404" not in content
+    assert "SECRET_SENTINEL" not in content
 
 
 def test_scan_detail_distinguishes_empty_source_from_unavailable_source(client: Client) -> None:

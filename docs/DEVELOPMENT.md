@@ -287,6 +287,13 @@ and intelligence-source summaries. It accepts optional `asset_id` and
 `findings_page` page numbers. The dashboard shows at most 20 assets and the 10
 most recent scans and findings per page; navigation preserves active filters.
 Each API page includes its total.
+Dashboard totals, severity counts, urgent findings, navigation counts, and the
+unfiltered findings page show the latest observation for each asset, source,
+kind, and fingerprint. Distinct sources remain separate. Earlier observations
+remain in scan history and in the findings page when filtering by scan ID.
+Findings missing from a later scan remain visible; absence, especially in a
+partial scan, does not establish remediation. The findings API and MCP continue
+to expose individual historical observations.
 `GET /api/assets/{id}/sbom/` returns normalized, paginated components from the
 latest SBOM; use `scan_run_id` to select an earlier scan. The default page size
 is 100 and the maximum is 100. SBOM responses omit raw package URLs and source
@@ -546,6 +553,10 @@ outside the expected GitHub API endpoint; a rejection leaves the scan partial.
 The archive download accepts the initial GitHub API redirect only to
 `codeload.github.com`, without forwarding the token, and rejects subsequent
 redirects. A rejection fails the checkout.
+For new failed checkouts, scan diagnostics include the checkout stage and,
+when available, the HTTP status. They do not retain response bodies, redirect
+URLs, exception text, or credentials. Earlier scans retain their original
+generic diagnostic.
 
 Repository scans do not provide a fully offline workflow: retrieving a
 registered repository and querying Dependabot still require GitHub access. To

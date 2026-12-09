@@ -11,6 +11,7 @@ import zipfile
 import zlib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Literal
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -33,6 +34,31 @@ class RepositoryCheckout:
     root: Path
     archive_sha256: str
     resolved_commit: str
+
+
+CheckoutStage = Literal[
+    "commit_lookup", "archive_request", "archive_download", "archive_extraction"
+]
+
+
+class GitHubCheckoutError(ScannerExecutionError):
+    """A checkout failed at a known stage, optionally with an HTTP status."""
+
+    def __init__(self, message: str, stage: CheckoutStage, status: int | None = None) -> None:
+        super().__init__(message)
+        self.stage = stage
+        self.status = status
+
+
+class _GitHubHTTPError(ScannerExecutionError):
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _checkout_error(stage: CheckoutStage, error: ScannerExecutionError) -> GitHubCheckoutError:
+    status = error.status if isinstance(error, _GitHubHTTPError) else None
+    return GitHubCheckoutError(str(error), stage, status)
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -103,10 +129,11 @@ def _resolve_commit(owner: str, repository: str, ref: str, token: str) -> str:
         rate_remaining = headers.get("X-RateLimit-Remaining") if headers else None
         retry_after = headers.get("Retry-After") if headers else None
         error.close()
-        raise ScannerExecutionError(
+        raise _GitHubHTTPError(
             _http_failure(
                 "commit lookup", status, rate_remaining=rate_remaining, retry_after=retry_after
-            )
+            ),
+            status,
         ) from None
     except (TimeoutError, URLError, OSError):
         raise ScannerExecutionError("GitHub commit lookup failed") from None
@@ -155,7 +182,7 @@ def _request_archive_url(owner: str, repository: str, ref: str, token: str) -> s
             message = _http_failure(
                 "archive request", status, rate_remaining=rate_remaining, retry_after=retry_after
             )
-            raise ScannerExecutionError(message) from None
+            raise _GitHubHTTPError(message, status) from None
         parsed = urlsplit(location)
         if (
             parsed.scheme != "https"
@@ -263,9 +290,16 @@ def checkout_github_repository(
 ) -> RepositoryCheckout:
     """Download and safely extract an authorized GitHub repository snapshot."""
     destination.mkdir(parents=True, exist_ok=True)
-    resolved_commit = _resolve_commit(owner, repository, ref, token)
-    location = _request_archive_url(owner, repository, resolved_commit, token)
+    try:
+        resolved_commit = _resolve_commit(owner, repository, ref, token)
+    except ScannerExecutionError as error:
+        raise _checkout_error("commit_lookup", error) from None
+    try:
+        location = _request_archive_url(owner, repository, resolved_commit, token)
+    except ScannerExecutionError as error:
+        raise _checkout_error("archive_request", error) from None
     digest = hashlib.sha256()
+    stage: CheckoutStage = "archive_download"
     try:
         with tempfile.NamedTemporaryFile(
             prefix="ciclosec-",
@@ -291,6 +325,7 @@ def checkout_github_repository(
                         )
                     archive_file.write(chunk)
                     digest.update(chunk)
+        stage = "archive_extraction"
         source = destination / "source"
         source.mkdir()
         root = _extract_archive(archive_path, source)
@@ -300,11 +335,13 @@ def checkout_github_repository(
     except HTTPError as error:
         status = error.code
         error.close()
-        raise ScannerExecutionError(
-            f"GitHub repository archive download returned HTTP {status}"
+        raise GitHubCheckoutError(
+            f"GitHub repository archive download returned HTTP {status}", stage, status
         ) from None
+    except ScannerExecutionError as error:
+        raise _checkout_error(stage, error) from None
     except (TimeoutError, URLError, OSError, ValueError):
-        raise ScannerExecutionError("GitHub repository archive download failed") from None
+        raise GitHubCheckoutError("GitHub repository archive processing failed", stage) from None
 
 
 def _decode_api_json(payload: bytes) -> list[dict[str, object]]:

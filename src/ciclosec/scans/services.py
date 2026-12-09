@@ -595,6 +595,22 @@ def scan_diagnostic_messages(scan: ScanRun) -> list[str]:
         message = message or _UNKNOWN_DIAGNOSTIC
         if message not in messages:
             messages.append(message)
+    if ScanRun.Diagnostic.REPOSITORY_CHECKOUT_FAILED in codes and isinstance(scan.metadata, dict):
+        detail = scan.metadata.get("repository_checkout_failure")
+        if isinstance(detail, dict):
+            stages = {
+                "commit_lookup": "GitHub checkout stage: commit lookup.",
+                "archive_request": "GitHub checkout stage: archive request.",
+                "archive_download": "GitHub checkout stage: archive download.",
+                "archive_extraction": "GitHub checkout stage: archive extraction.",
+            }
+            stage = detail.get("stage")
+            stage_message = stages.get(stage) if isinstance(stage, str) else None
+            if stage_message:
+                messages.append(stage_message)
+                status = detail.get("http_status")
+                if type(status) is int and 100 <= status <= 599:
+                    messages.append(f"HTTP {status}")
     return messages
 
 

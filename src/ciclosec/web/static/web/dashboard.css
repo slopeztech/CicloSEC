@@ -2724,3 +2724,77 @@ article.card[data-card-enhanced="true"] > footer.card-footer {
 .hero-card .card-footer {
   align-self: stretch;
 }
+
+.detail-grid--stacked {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.detail-list--columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 32px;
+}
+
+.detail-list--columns > div {
+  grid-template-columns: minmax(110px, 0.5fr) minmax(0, 1.5fr);
+}
+
+.detail-list--columns > div:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.collapsible {
+  margin: 12px 0;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  padding: 0 12px;
+}
+
+.collapsible > summary {
+  padding: 10px 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.collapsible[open] > summary {
+  border-bottom: 1px solid var(--border-soft);
+  margin-bottom: 8px;
+}
+
+.collapsible > :not(summary) {
+  margin-top: 0;
+}
+
+.collapsible > ul {
+  padding-left: 18px;
+}
+
+.schedule-form,
+.inline-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 12px 0 0;
+}
+
+.schedule-form > p,
+.schedule-form > input[type="hidden"] {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.schedule-form > label {
+  flex: 1 1 100%;
+}
+
+.form-actions > .inline-action {
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .detail-list--columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

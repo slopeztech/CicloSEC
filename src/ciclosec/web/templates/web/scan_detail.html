@@ -8,7 +8,7 @@
   {% include "web/partials/page_heading.html" with eyebrow=heading_eyebrow title=scan.asset.name description=heading_description only %}
   <section class="panel" data-card-help="{% translate 'Review the status, coverage and result sources for this execution. A partial result does not mean complete coverage.' %}">
     <h2>{% blocktranslate with id=scan.pk %}Scan #{{ id }}{% endblocktranslate %}</h2>
-    <dl class="detail-list">
+    <dl class="detail-list detail-list--columns">
       <div><dt>{% translate "Asset" %}</dt><dd><a href="{% url 'web-asset-detail' scan.asset_id %}">{{ scan.asset.name }}</a></dd></div>
       <div><dt>{% translate "Status" %}</dt><dd><span class="status status--{{ scan.status }}">{% include "web/partials/scan_status.html" with status=scan.status only %}</span></dd></div>
       <div><dt>{% translate "Tool" %}</dt><dd>{{ scan.scanner_name }}</dd></div>
@@ -28,6 +28,8 @@
       <div><dt>{% translate "Warnings" %}</dt><dd>{{ scan.warnings|length }}{% if scan.error_summary %} · {% translate "The execution reported an error" %}{% endif %}</dd></div>
       <div><dt>{% translate "Findings" %}</dt><dd>{{ scan.findings.count }}</dd></div>
     </dl>
+    {% if scan.metadata.repository_archive_sha256 or scan.metadata.repository_resolved_commit or scan.metadata.temporary_directory_retained %}
+    <details class="collapsible"><summary>{% translate "Technical notes" %}</summary>
     {% if scan.metadata.repository_archive_sha256 %}
       <p class="field-help">{% translate "The fingerprint identifies the downloaded archive, not a verified commit or necessarily the final analyzed content." %}</p>
     {% endif %}
@@ -37,8 +39,10 @@
     {% if scan.metadata.temporary_directory_retained %}
       <p class="field-help">{% blocktranslate with name=scan.metadata.temporary_directory_name %}The temporary directory {{ name }} was retained for review. Do not delete it without checking that no process or service is using it.{% endblocktranslate %}</p>
     {% endif %}
+    </details>
+    {% endif %}
     {% if scan.metadata.source_results %}
-      <h3>{% translate "Result sources" %}</h3>
+      <details class="collapsible" open><summary>{% translate "Result sources" %}</summary>
       <ul class="field-help">
         {% for source, result in scan.metadata.source_results.items %}
           <li>
@@ -56,9 +60,10 @@
           </li>
         {% endfor %}
       </ul>
+      </details>
     {% endif %}
     {% if scan.metadata.web_checks %}
-      <h3>{% translate "Web checks" %}</h3>
+      <details class="collapsible" open><summary>{% translate "Web checks" %}</summary>
       <ul class="field-help">
         {% for name, check in scan.metadata.web_checks.items %}
           <li>
@@ -81,6 +86,7 @@
           </li>
         {% endfor %}
       </ul>
+      </details>
       <p class="field-help">{% translate "Redirects are not followed, and unredacted bodies, cookies or headers are not saved. TLS shows only the negotiated protocol." %}</p>
     {% endif %}
     {% if scan.metadata.repository_source_changed %}

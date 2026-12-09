@@ -12,10 +12,10 @@
   {% else %}
     {% include "web/partials/page_heading.html" with eyebrow=detail_label title=asset.name description=detail_description only %}
   {% endif %}
-  <div class="detail-grid">
+  <div class="detail-grid detail-grid--stacked">
     <section class="panel" data-card-help="{% translate 'Review the registered details and configuration of this asset.' %}">
       <h2>{% translate "Information" %}</h2>
-      <dl class="detail-list">
+      <dl class="detail-list detail-list--columns">
         <div><dt>{% translate "Type" %}</dt><dd>{{ kind_label }}</dd></div>
         <div><dt>{% translate "Environment" %}</dt><dd>{{ environment_label }}</dd></div>
         <div><dt>{% translate "Exposure" %}</dt><dd>{{ exposure_label }}</dd></div>
@@ -39,14 +39,14 @@
         {% endif %}
       </dl>
       {% if asset.kind == 'repository' %}
-        {% include "web/partials/repository_network_notice.html" with repository_scanner_use_local_databases=repository_scanner_use_local_databases only %}
+        <details class="collapsible"><summary>{% translate "Network and privacy notice" %}</summary>{% include "web/partials/repository_network_notice.html" with repository_scanner_use_local_databases=repository_scanner_use_local_databases only %}</details>
       {% endif %}
       <div class="form-actions">
         <a class="button button--secondary" href="{% url 'sbom' %}?asset={{ asset.pk }}">{% translate "View SBOM" %}</a>
         <a class="button button--quiet" href="{% url 'findings' %}?asset_id={{ asset.pk }}">{% translate "View findings" %}</a>
         <a class="button button--quiet" href="{% url 'reports' %}?asset_id={{ asset.pk }}">{% translate "Generate report" %}</a>
         {% if user.is_staff or user.is_superuser %}{% if can_scan %}
-          <form method="post" action="{% url 'request-scan' asset.pk %}">
+          <form class="inline-action" method="post" action="{% url 'request-scan' asset.pk %}">
             {% csrf_token %}<input type="hidden" name="asset" value="{{ asset.pk }}">
             <button class="button button--primary" type="submit">{% translate "Request scan" %}</button>
           </form>
@@ -144,7 +144,7 @@
     <section class="panel" data-card-help="{% translate 'Configure or disable scheduling for this asset. The relevant execution services must be running.' %}">
       <h2>{% translate "Scan scheduling" %}</h2>
       <p>{% translate "Status:" %} {% if scan_schedule.status == 'enabled' %}{% translate "Enabled" context "schedule" %}{% elif scan_schedule.status == 'paused' %}{% translate "Paused" %}{% else %}{% translate "Disabled" context "schedule" %}{% endif %}.</p>
-      <p class="field-help">{% blocktranslate with interval=schedule_interval %}Interval: {{ interval }} after completion. Requires active Beat and worker processes. Failed or partial results and source changes pause the schedule, except when the only partial limitation is Checkov's local scope.{% endblocktranslate %}</p>
+      <details class="collapsible"><summary>{% translate "Scheduling rules" %}</summary><p class="field-help">{% blocktranslate with interval=schedule_interval %}Interval: {{ interval }} after completion. Requires active Beat and worker processes. Failed or partial results and source changes pause the schedule, except when the only partial limitation is Checkov's local scope.{% endblocktranslate %}</p></details>
       {% if scan_schedule.status == 'paused' %}
         <p class="field-help">{% if scan_schedule.reason == 'scan_failed_or_partial' %}{% translate "A scan failed or was partial; check the history." %}{% elif scan_schedule.reason == 'scan_cancelled' %}{% translate "The last scheduled scan was cancelled." %}{% elif scan_schedule.reason == 'repository_network_disabled' %}{% translate "Network authorization for repository scanners is disabled in the scheduler process." %}{% elif scan_schedule.reason == 'source_changed' %}{% translate "The source changed and requires new authorization." %}{% elif scan_schedule.reason == 'invalid_source' %}{% translate "The asset or its source is not enabled or configured for scanning." %}{% else %}{% translate "The schedule is in an inconsistent state and requires review." %}{% endif %}</p>
       {% endif %}
@@ -155,7 +155,7 @@
         {% elif scan_schedule.status != 'enabled' and ip_target and not user.is_superuser %}
           <p class="field-help">{% translate "Only an administrator can authorize IP scheduling." %}</p>
         {% elif scan_schedule.status != 'enabled' and scan_schedule.source %}
-          <form method="post" action="{% url 'change-scan-schedule' asset.pk %}">
+          <form class="schedule-form" method="post" action="{% url 'change-scan-schedule' asset.pk %}">
             {% csrf_token %}<input type="hidden" name="enabled" value="true">
             <input type="hidden" name="source_fingerprint" value="{{ scan_schedule.source_fingerprint }}">
             <p class="field-help">{% translate "Source to authorize:" %} {% if scan_schedule.source.kind == 'repository' %}{{ scan_schedule.source.provider }} · {{ scan_schedule.source.owner }}/{{ scan_schedule.source.repository }}@{{ scan_schedule.source.ref }} · {% translate "credential configured" %}{% elif ip_target %}{{ ip_target.address }} · {% translate "ports" %} {{ ip_target.ports|join:", " }}{% elif web_target %}{{ web_target.host }} {% if asset.kind == 'web_service' %}· {{ web_target.scheme }}:{{ web_target.port }}{{ web_target.path_scope }}{% endif %}{% else %}{{ scan_schedule.source.reference }}{% endif %}</p>
@@ -166,7 +166,7 @@
           <p class="field-help">{% translate "Configure and enable a valid source before authorizing the schedule." %}</p>
         {% endif %}
         {% if scan_schedule.status != 'disabled' %}
-          <form method="post" action="{% url 'change-scan-schedule' asset.pk %}">
+          <form class="schedule-form" method="post" action="{% url 'change-scan-schedule' asset.pk %}">
             {% csrf_token %}<input type="hidden" name="enabled" value="false">
             <button class="button button--quiet" type="submit">{% translate "Disable schedule" %}</button>
           </form>

@@ -16,6 +16,7 @@ from ciclosec.assets.access import visible_findings, visible_scans
 from ciclosec.assets.models import Asset
 from ciclosec.common.settings_service import get_effective_config
 from ciclosec.findings.models import Finding, FindingDecision, RiskAssessment
+from ciclosec.findings.services import latest_finding_observations
 from ciclosec.intelligence.models import (
     AdvisoryRecord,
     IntelligenceSource,
@@ -139,9 +140,9 @@ def _dashboard_insights(
     sources: list[dict[str, Any]],
 ) -> dict[str, Any]:
     urgent = (
-        visible_findings(
+        latest_finding_observations(visible_findings(
             actor_id, queryset=Finding.objects.select_related("asset", "risk_assessment")
-        )
+        ))
         .filter(
             risk_assessment__level__in=[RiskAssessment.Level.HIGH, RiskAssessment.Level.CRITICAL]
         )
@@ -253,9 +254,9 @@ def _finding_severity_rows(
     affected_status: str | None,
 ) -> list[dict[str, int | str]]:
     """Count vulnerability severities for the active dashboard filters."""
-    findings = visible_findings(
+    findings = latest_finding_observations(visible_findings(
         actor_id, queryset=Finding.objects.filter(kind=Finding.Kind.VULNERABILITY)
-    )
+    ))
     if asset_id is not None:
         findings = findings.filter(asset_id=asset_id)
     if affected_status is not None:

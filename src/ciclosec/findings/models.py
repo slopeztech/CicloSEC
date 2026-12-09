@@ -110,6 +110,10 @@ class Finding(models.Model):
         indexes = [
             models.Index(fields=["asset", "kind", "severity"]),
             models.Index(fields=["vulnerability", "source"]),
+            models.Index(
+                fields=["asset", "source", "kind", "fingerprint", "-scan_run", "-id"],
+                name="finding_obs_latest_idx",
+            ),
         ]
 
     def __str__(self) -> str:
